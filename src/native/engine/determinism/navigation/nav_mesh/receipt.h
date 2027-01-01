@@ -15,6 +15,10 @@ static int nmesh_exists_native(uint64_t id) {
     return object != NULL;
 #endif
 }
+/* The object is there, wherever it lies. */
+static int nmesh_is_there_native(uint64_t id) {
+    return join_object(id) != NULL;
+}
 /* Index of v in the sorted terms, or -1. */
 static int64_t nmesh_term_find(const uint64_t *a, uint32_t n, uint64_t v) {
     uint32_t lo = 0, hi = n;

@@ -22,7 +22,10 @@
      clients, and player 2's next captain change on it was refused as not owned). Now the person's company is the
      ship's when that ship belongs to a player slot's company (the slot factions the identity step listed,
      md.X4LAN_PlayerIdentity.State.$isPool), else the player faction as in stock (coop, player 1, a game without the
-     gate: the same lines as before). -->
+     gate: the same lines as before).
+
+     A captain assigned to the ship a player steers is busy from the start, for players 2 to 8 as for player 1 (row 524;
+     why, and the captain's own questions: native_gate_player_pilots.xml). -->
 <diff>
  <add sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/set_value[@name='$Perform']" pos="before">
   <set_value name="$X4LAN_Company" exact="if @md.X4LAN_PlayerIdentity.State.$isPool.{'$' + @$selectedobject.owner.id} then $selectedobject.owner else faction.player"/>
@@ -32,6 +35,7 @@
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_if[1]/do_if[1]/@value">if $X4LAN_Company == faction.player then not $actor.isplayerowned else $actor.owner != $X4LAN_Company</replace>
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_if[1]/do_if[1]/set_owner/@faction">$X4LAN_Company</replace>
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_elseif[1]/create_npc_from_template/@owner">$X4LAN_Company</replace>
+ <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_if[1]/set_entity_traits/@busy">$selectedposition == controlpost.aipilot and ($selectedobject.pilot == player.entity or [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$selectedobject} gt 0)</replace>
  <!-- "Proceed with current orders", X4's word to a pilot who waits for its player: for the player's own company, too. -->
  <replace sel="/mdscript/cues/cue[@name='DefaultComm']/actions/do_else[2]/do_if[2]/do_if/do_if/do_if/do_if[1]/@value">($locobject.isplayerowned or (@global.$X4LAN_Companies.{'$' + $locobject.owner.id} == true)) and @$locobject.order.$releasesignal.{1} == 'playerownedship_proceed'</replace>
  <replace sel="/mdscript/cues/cue[@name='AskForWayFinishedHandler']/actions/do_if/signal_cue_instantly[@cue='md.Guidance.NewTarget']">

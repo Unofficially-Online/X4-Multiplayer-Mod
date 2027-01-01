@@ -138,10 +138,15 @@
 //! helps': the sector had no turn more, and could open before the others had made the thing. MEASURED (row 147, s4-0557b-13-walk,
 //! 18653, step 7,040): a rock was told so, and the sector went on only because six ships were otherwise as well. So `takes` says
 //! yes in that step (`comes`). `sown_rg_at_once` counts these, the owner's own: above 0 this was needed and stands.
+//! ONE THAT WENT BACK ON THE PC THAT ANSWERED, before the record's step, it makes as all the others do (`answered_rocks`).
 //! WHAT HANGS ON A ROCK that goes by its place no record tells: each PC hangs it by the rock's name, and one that has just made the
 //! rock does so when it has a body (`strewn`). A look that finds a crystal on its owner's PC alone was taken for one nothing helps,
 //! and the sector opened. So it has one turn and one look more, once in `ASKS_AGAIN` steps (`is_on_rock`). `sown_rg_on_rocks`
 //! counts those, the owner's own.
+//! WHEN NOTHING OF THIS HELPS and a sector would open with a rock on one PC alone, its owner has a last word: see `last_word`.
+//! WHAT ONE PC HAD HEARD OF IT COULD NOT ANSWER for (READING, row 476): a rock the owner asked for was told only if this PC had never told
+//! it or heard of it, for it was taken for one that a turn had told meanwhile. But its owner asks because he has it no more, and a
+//! rock's name comes again. So for a rock that is asked for it does not count that it was told (`is_told_already`).
 //! NOT EVERYTHING OUT OF A REGION HAS WARES. A rock, a wreck and a lockbox keep theirs at `WARES`. But some wrecks that carry a
 //! container are of X4's plain class of objects, which ends where that list would begin (READING: 0x410 bytes, 0x8e041a). MEASURED
 //! (row 62, starts43-long-st, kit 0543, step 4,710): of a thing made in the step before, a piece of an old log row was taken for
@@ -162,9 +167,9 @@ use super::in_fields::{self, Home};
 use super::lacks::Did;
 use super::records::{self, Numbers};
 use super::{
-    Decides, bays, broken_off, cells_anew, crystals, decides, known, launched, leave, local, numbers,
-    offered, open_zones, reach, reserved, rock_ore, salvage, share, strewn, takers, trade, turns, whereto,
-    zones,
+    Decides, answered_rocks, bays, broken_off, broken_since, cells_anew, crystals, decides, known, last_word,
+    launched, leave, local, numbers, offered, open_zones, reach, reserved, rock_ore, salvage, share, strewn,
+    takers, trade, turns, whereto, zones,
 };
 use crate::determinism::attention::view_points;
 use crate::determinism::creation::world_created;
@@ -217,6 +222,8 @@ const HOLDERS: u32 = 15;
 const THEIRS: u32 = 1 << 31;
 /// In the place of a region: the rock is no more. No key is this.
 const ENDED: u64 = u64::MAX;
+/// The same: whoever has the thing lets it go (`last_word`). No key is this either.
+pub(super) const TO_GO_NOW: u64 = u64::MAX - 1;
 /// The random word's domain, "X4LROCKS".
 const DOMAIN: u64 = 0x5834_4c52_4f43_4b53;
 
@@ -433,7 +440,8 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 /// Records behind which the thing is not here: its zone or its region is not, or there was no room. MUST STAY 0, but for what
 /// `OFF_THERE` takes from the others.
 static SHORT: AtomicU64 = AtomicU64::new(0);
-/// Things the owner itself had no more when its record came: its next turn takes them from the others.
+/// Things the owner itself had no more when its record came: its next turn takes them from the others. And on the others those that
+/// `broken_since` holds.
 static GONE: AtomicU64 = AtomicU64::new(0);
 /// Things made here that did not get the owner's name. MUST STAY 0.
 static UNNAMED: AtomicU64 = AtomicU64::new(0);
@@ -554,6 +562,8 @@ static ON_ROCKS: AtomicU64 = AtomicU64::new(0);
 pub(super) fn forget() {
     COUNT.store(0, Relaxed);
     HAVE.clear();
+    HEARD_OF.iter().for_each(|own| own.set(0));
+    HEARD_COUNT.store(0, Relaxed);
     ASKED_COUNT.store(0, Relaxed);
     ASKED.iter().for_each(|own| own.set((0, 0)));
     LOOKED_FOR_COUNT.store(0, Relaxed);
@@ -729,7 +739,16 @@ pub(super) fn takes(key: u64) -> bool {
     AT_ONCE.fetch_add((!waits && is_to_come).into(), Relaxed);
     let is_late = !is_to_come && is_on_rock(thing, key) && is_first(key, gate::tick());
     ON_ROCKS.fetch_add(is_late.into(), Relaxed);
-    is_to_come || is_late
+    // He told it before, and a PC that had put it back into its field since has made none.
+    let is_again = || {
+        let now = gate::tick();
+        let was_asked = is_asked(key, now);
+        let is_told =
+            was_told && is_first(answered_rocks::note_of(key), now) && last_word::tells_again(thing);
+        answered_rocks::told_again(is_told && was_asked);
+        is_told
+    };
+    is_to_come || is_late || is_again()
 }
 
 /// The live `thing` with the key `key` hangs on a rock that goes by its place: who has the rock hangs it, too, some steps later.
@@ -775,7 +794,7 @@ pub(super) const fn comes(waits: bool, was_told: bool, is_told: bool) -> bool {
 }
 
 /// The live thing with the key `key`. Not one X4 only keeps for later.
-fn present(key: u64) -> Option<Address> {
+pub(super) fn present(key: u64) -> Option<Address> {
     let is_away = world_created::is_by_place(key) && !strewn::is_there(key) || strewn::kept(key).is_some();
     if is_away { None } else { leave::here(key) }
 }
@@ -803,6 +822,55 @@ fn asks(key: u64) -> bool {
         notes_asked(key, now);
     }
     is_out
+}
+
+/// This PC, the owner, tells the live `thing` once more, whatever was told of it, for some PC lacks it (`last_word`). False: it can not
+/// be told now.
+pub(super) fn tells_again(thing: Address) -> bool {
+    let told = tells(thing, &Waits::NONE, gate::tick());
+    if let Ok(told) = told {
+        HAVE.add(told.key, 0);
+        watches(thing, told.key);
+    }
+    told.is_ok()
+}
+
+/// The record by which whoever has the thing with the key `key` lets it go.
+pub(super) fn to_go(key: u64) -> Thing {
+    Thing { key, region: TO_GO_NOW, ..Thing::default() }
+}
+
+/// This PC, the owner, tells it. False: there is no room.
+pub(super) fn tells_to_go(key: u64) -> bool {
+    let is_told = |numbers| records::tell(records::REGION, &numbers);
+    records::free() > SPARE && to_go(key).numbers(gate::tick()).is_some_and(is_told)
+}
+
+/// Every PC in the same step: the name `key` is as if nobody had told it. Nor does this PC watch the rock any longer: what it said
+/// of its end a step later would take the one X4 makes anew on the others.
+pub(super) fn forgets(key: u64) {
+    HAVE.lets_go(key, 0);
+    let left = unwatched(&WATCHED[..WATCHED_COUNT.load(Relaxed)], key);
+    WATCHED_COUNT.store(left, Relaxed);
+}
+
+/// Of those `watched` all but the rocks with the key `key` stay, in front: how many.
+pub(super) fn unwatched(watched: &[Cell<[u64; 3]>], key: u64) -> usize {
+    let mut left = 0;
+    for own in watched.iter().map(Cell::get).filter(|own| own[1] != key) {
+        watched[left].set(own);
+        left += 1;
+    }
+    left
+}
+
+/// The live `rock` goes, as at a turn's word (`carried_off`), whoever works its place out. False: it lies there still.
+pub(super) fn rock_goes(rock: Address) -> bool {
+    if in_fields::home(rock) == Some(Home::Field) {
+        return puts_back(rock);
+    }
+    local::by_some(|| leave::ends(rock, component::proposed::KILL_METHOD_REMOVED));
+    true
 }
 
 /// The record that asks for the thing with the key `key`: it has no zone.
@@ -1076,8 +1144,43 @@ fn leaves_there(thing: Address) {
     }
 }
 
+/// Tests only (`last_word::rocks_to_go`): the rocks of other PCs' sectors this one has made by their word: their runtime IDs.
+static HEARD_OF: [Cell<u64>; ROOM] = [const { Cell::new(0) }; ROOM];
+/// How many that were.
+static HEARD_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// See `HEARD_OF`: the live `rock` is one of them.
+fn hears_by_test(rock: Address) {
+    if last_word::rocks_to_go() != 0 {
+        HEARD_OF[HEARD_COUNT.fetch_add(1, Relaxed) % ROOM].set(runtime_of(rock));
+    }
+}
+
+/// See `HEARD_OF`: where this PC's player is in another PC's sector they go back into their field here alone.
+fn goes_away_by_test(tick: u64) {
+    if last_word::rocks_to_go() == 0 || !tick.is_multiple_of(TEST_EVERY / 30) {
+        return;
+    }
+    let mut seats = [(0, 0); view_points::PLAYERS_MAX];
+    let own = view_points::local_slot_now();
+    let seats = view_points::player_sectors(&mut seats);
+    let Some(sector) = seats.iter().find(|&&(slot, _)| slot == own).map(|&(_, sector)| sector) else {
+        return;
+    };
+    for heard in &HEARD_OF {
+        let rock = registry::find(heard.get()).map(Address::of);
+        let rock = rock.filter(|&rock| strewn::lies(rock) && in_fields::home(rock) == Some(Home::Field));
+        let Some(rock) = rock.filter(|rock| local::sector_key(rock.value()) == sector) else { continue };
+        if last_word::rocks_to_go() != 0 && decides(sector) == Decides::Elsewhere && puts_back(rock) {
+            heard.set(0);
+            last_word::went(false);
+        }
+    }
+}
+
 /// This PC tells those that wait, as soon as their zones are told. In front of all that may name one of them.
 pub(super) fn tell(tick: u64) {
+    goes_away_by_test(tick);
     tell_ended(tick);
     tell_refused(tick);
     tell_there(tick);
@@ -1098,6 +1201,16 @@ pub(super) fn tell(tick: u64) {
     COUNT.store(left, Relaxed);
 }
 
+/// A thing that waits to be told is told already (`was_told`), and not for a ship. `is_rock`: it goes by its place, and that it
+/// `is_asked` for says that its owner has it no more, whatever he told of it before.
+pub(super) const fn is_told_already(
+    was_told: bool,
+    is_for_a_ship: bool,
+    [is_asked, is_rock]: [bool; 2],
+) -> bool {
+    was_told && !is_for_a_ship && !(is_asked && is_rock)
+}
+
 /// The thing `own` is told, or nobody has to hear of it. False: once more in the next step.
 fn is_settled(own: &mut Waits, tick: u64) -> bool {
     let Waits { runtime, since, ship, is_asked, .. } = *own;
@@ -1114,8 +1227,14 @@ fn is_settled(own: &mut Waits, tick: u64) -> bool {
         }
         return true;
     };
+    if is_asked && last_word::is_mute() {
+        count(&NO_ANSWERS);
+        return true;
+    }
     // That a turn has told it is no reason: the others may not have said yet that they lack it.
-    if leave::key_by_all(runtime).is_some_and(|key| ship == 0 && has_told(key) || leave::is_dying(key)) {
+    let is_told =
+        |key| is_told_already(has_told(key), ship != 0, [is_asked, world_created::is_by_place(key)]);
+    if leave::key_by_all(runtime).is_some_and(|key| is_told(key) || leave::is_dying(key)) {
         return true;
     }
     let origin = origin_of(thing);
@@ -1130,6 +1249,8 @@ fn is_settled(own: &mut Waits, tick: u64) -> bool {
             HAVE.add(told.key, 0);
             if is_asked {
                 told_there(thing, told.key);
+                let is_one = is_rock(thing) && in_fields::home(thing) == Some(Home::Field);
+                answered_rocks::by_test(|| is_one && puts_back(thing));
             } else {
                 watches(thing, told.key);
             }
@@ -1234,6 +1355,17 @@ pub(super) fn out_of(now: Result<Origin, Lacks>, kept: Option<Origin>) -> Result
     if now == Err(Lacks::Source) { kept.ok_or(Lacks::Source) } else { now }
 }
 
+/// How many hold the live `thing`, without the ropes and the offers each PC counts by itself (`Thing::holders`); 0: out of no region.
+pub(super) fn held(thing: Address) -> u32 {
+    let held = source_of(thing).map_or(0, |source| source.offset(HELD).load_plain::<u32>());
+    without_own(thing, held)
+}
+
+/// Of the `held` of `thing` those this PC does not count by itself.
+fn without_own(thing: Address, held: u32) -> u32 {
+    held.saturating_sub(takers::ropes(thing) + offered::holds(runtime_of(thing)))
+}
+
 /// What the others need to make the live `thing`, which was out of `kept` when that was last known.
 fn read(thing: Address, kept: Option<Origin>) -> Result<Thing, Lacks> {
     let Origin { region, field, area: counts, held } = out_of(origin_of(thing), kept)?;
@@ -1261,7 +1393,7 @@ fn read(thing: Address, kept: Option<Origin>) -> Result<Thing, Lacks> {
         much,
         field,
         area,
-        holders: held.saturating_sub(takers::ropes(thing) + offered::holds(runtime_of(thing))),
+        holders: without_own(thing, held),
         colour: if is_rock(thing) { thing.offset(COLOUR).load_plain::<u32>() } else { 0 },
         ship: 0,
         is_theirs: false,
@@ -1277,8 +1409,8 @@ fn index_of(area: u64, sector: u64) -> Option<u32> {
 
 /// In `source_of`: the runtime ID of the resource area the thing is counted to,
 const AREA: usize = 0x18;
-/// and how many hold the thing.
-const HELD: usize = 0x20;
+/// and how many hold the thing (`holders`).
+pub(super) const HELD: usize = 0x20;
 
 /// The random word a thing is made with, on every PC the same one.
 /// See `KEEPS_OUT`: what another PC told (`is_theirs`) where `who` works things out, a rock or not, with `left` still to come.
@@ -1321,6 +1453,9 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
     if own.region == ENDED {
         return is_ended(own.key, is_own);
     }
+    if own.region == TO_GO_NOW {
+        return last_word::goes(own.key);
+    }
     let was_known = leave::here(own.key).is_some(); // `present` lets go of the name of what lies in the store
     let there = present(own.key);
     if own.zone == 0 {
@@ -1333,20 +1468,34 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
     }
     STORED.fetch_add((!is_own && was_known && there.is_none()).into(), Relaxed);
     broken_off::notes(own.key, own.kind, tick);
-    let thing =
-        if is_own { there } else { there.or_else(|| if keeps_out(&own) { None } else { make(&own, tick) }) };
+    let may_make = answered_rocks::is_to_make(is_own, own.is_theirs, world_created::is_by_place(own.key));
+    // It broke here as on the PC that told it, and that one makes none either.
+    let is_over = may_make && there.is_none() && broken_since::holds(own.key, tick);
+    let has_none = !may_make || is_over;
+    let thing = if has_none {
+        there
+    } else {
+        there.or_else(|| if keeps_out(&own) { None } else { make(&own, tick) })
+    };
     if thing.is_none() {
-        count(if is_own { &GONE } else { &SHORT });
+        count(if has_none { &GONE } else { &SHORT });
+    } else if is_own && there.is_none() {
+        answered_rocks::made(own.key);
     }
-    if is_refused(thing.is_some(), is_own, own.is_theirs, world_created::is_by_place(own.key)) {
+    if is_refused(thing.is_some(), has_none, own.is_theirs, world_created::is_by_place(own.key)) {
         refuses(own.key);
     }
     if !has_told(own.key) {
         HAVE.add(own.key, 0);
     }
     crystals::is_brought(own.key);
-    // Its owner's miners may still cut at it: there it stays as it is, but for one that ends now.
-    if let Some(rock) = thing.filter(|&thing| is_rock(thing) && (!is_own || leave::is_dying(own.key))) {
+    if let Some(rock) = thing.filter(|&thing| !is_own && is_rock(thing)) {
+        hears_by_test(rock);
+    }
+    // Its owner's miners may still cut at it: there it stays as it is, but for one that ends now, and for one that the PC that told
+    // it has just made (`answered_rocks`): that gets what the record says, as everywhere.
+    let is_told = !is_own || there.is_none() || leave::is_dying(own.key);
+    if let Some(rock) = thing.filter(|&thing| is_told && is_rock(thing)) {
         FILLED.fetch_add(takers::set_most(rock.offset(WARES), own.much).into(), Relaxed);
     }
     if own.area == 0

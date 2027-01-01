@@ -1,7 +1,7 @@
 use x4::Address;
 use x4::data::{destructible, physics_body_record};
 
-use super::decks::{Bodies, lies_elsewhere};
+use super::decks::{Bodies, is_of_another_kind, lies_elsewhere};
 
 /// A record of a body in the scene with this number.
 struct Record([u64; 16]);
@@ -11,6 +11,14 @@ impl Record {
         let mut own = [0; 16];
         own[physics_body_record::proposed::SCENE / 8] = scene;
         Self(own)
+    }
+
+    /// One that can be pushed, or not.
+    fn that(is_pushed: bool) -> Self {
+        let mut own = Self::of(0x20);
+        own.0[physics_body_record::proposed::DYNAMIC.offset / 8] |=
+            u64::from(is_pushed) << (physics_body_record::proposed::DYNAMIC.offset % 8 * 8);
+        own
     }
 
     fn at(&self) -> Address {
@@ -37,6 +45,16 @@ fn a_dock_has_a_third_body_and_one_for_looks_from_afar_does_not_count() {
     assert_eq!(Bodies::of(second.at(), dock), Some(Bodies::Two));
     assert_eq!(Bodies::of(third.at(), dock), Some(Bodies::Third));
     assert_eq!(Bodies::of(afar.at(), dock), None);
+}
+
+#[test]
+fn a_deck_that_stands_in_a_ship_that_flies_is_of_another_kind() {
+    let (flies, stands) = (Record::that(true), Record::that(false));
+    assert!(is_of_another_kind(stands.at(), [Some(flies.at()), None]));
+    assert!(is_of_another_kind(flies.at(), [Some(stands.at()), Some(flies.at())]));
+    assert!(!is_of_another_kind(flies.at(), [Some(flies.at()), None]));
+    assert!(!is_of_another_kind(stands.at(), [Some(stands.at()), None]));
+    assert!(!is_of_another_kind(stands.at(), [None, None]));
 }
 
 #[test]

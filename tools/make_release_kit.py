@@ -63,7 +63,8 @@ RELEASE_PATTERN = re.compile(r'[0-9a-f]{12}-[0-9a-f]{12}')
 HOST_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 HOST_NAME = re.compile(rf'{HOST_LABEL}(?:\.{HOST_LABEL})*')
 # Tracked folders a release kit leaves out of repo/: tests, research reports, native C/C++/Rust engine sources,
-# historical native RE docs, C/C++ third-party sources, CI workflows, and developer-only tools/dev subtrees. Nothing a
+# historical native RE docs, C/C++ third-party sources, CI workflows, the packages' own pictures (the installer and the
+# Linux package carry those themselves), and developer-only tools/dev subtrees. Nothing a
 # player's PC runs reads them (only developer tools in a git checkout do: tools/dev/check.py, build_native_gate.py,
 # Linux preload builder, showcase tools), and the kit's VERIFY and manifest list what it holds.
 REPO_LEFT_OUT = (
@@ -74,6 +75,7 @@ REPO_LEFT_OUT = (
     'docs/native',
     'third_party',
     '.github',
+    'tools/pictures',
     'tools/dev/showcase',
     'tools/dev/inplace_proto',
     'tools/dev/linux_people',
@@ -599,12 +601,12 @@ def kit_text(release, master, python, crypto, sessions=()):
         '4. In the game: Escape, "Multiplayer session": the players, the join code (Copy), how the game is',
         '   connected, Leave.',
         '   A second player on the same PC: Start menu, "X4 Online (second window)".',
-        '   The helper behind this starts with Windows (Start menu: X4 Online). It puts a small menu extension into',
+        '   The helper behind this starts with Windows. It puts a small menu extension into',
         '   X4\'s extensions folder; with it X4 counts as modified, as with any extension. Removing the installer',
         '   removes both. Your own profile, saves and settings are not touched.',
         '',
         'Play (from this folder, without the installer)',
-        '- Start helper.pyw with python' + chr(92) + 'pythonw.exe, then press Play in Steam.',
+        '- Start helper.pyw with python' + chr(92) + 'pythonw.exe: X4 opens on the Multiplayer page.',
         '',
         'Hosting',
         '- The host\'s PC takes UDP 47000 and TCP 47001. While hosting, the launcher asks the router for them (UPnP,',

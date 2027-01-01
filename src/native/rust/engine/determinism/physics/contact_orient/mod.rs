@@ -15,3 +15,6 @@ mod state;
 mod status_write;
 mod stub_write;
 mod types;
+
+pub use order_compute::rank_body;
+pub use types::RANK_BODY_ID;

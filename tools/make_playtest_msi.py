@@ -20,8 +20,8 @@ Two kinds of kit, two products (a newer installer replaces an older one of the s
   GitHub tag is v0.23.0), else it comes from release.json's build time. The kit must match its
   manifest and hold nothing private (make_release_kit.verify and private_files), or no installer is made. Its
   ready-made host sessions (make_release_kit.py --sessions, --prebuild-sessions: the manifest's files under sessions/)
-  are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "X4 Online" (the
-  helper), "X4 Online (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
+  are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "X4 Online" and
+  "X4 Online (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
   "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)", in its own Permanent component so upgrades
   update the shortcut in place and preserve Windows Explorer's icon position without recreating one the player deleted).
   When an install with a window ends, a window
@@ -76,6 +76,8 @@ DESKTOP_SHORTCUT_COMPONENT_ID = '{A4C7E291-5B83-4D6E-9F12-7E3A8C5D4B20}'
 DESKTOP_SHORTCUT_KEY_ID = 'DesktopShortcutKey'
 DESKTOP_SHORTCUT_EXISTS = 'DESKTOP_SHORTCUT_EXISTS'
 DESKTOP_SHORTCUT_CONDITION = 'NOT OLDPRODUCTS OR ' + DESKTOP_SHORTCUT_EXISTS
+ICON = 'X4Online.ico'   # the Icon table's row: the picture on the shortcuts and in Windows' list of installed apps
+ICON_FILE = Path(__file__).resolve().parent / 'pictures' / 'x4-online.ico'   # our own drawing, 16 to 256 pixels
 COMPONENT_REGISTRY_KEYPATH = 0x0004   # msidbComponentAttributesRegistryKeyPath
 COMPONENT_PERMANENT = 0x0010          # msidbComponentAttributesPermanent
 COMPONENT_64BIT = 0x0100              # msidbComponentAttributes64bit (matches msilib.Directory.start_component)
@@ -565,6 +567,7 @@ INSTALLED_WINDOW = 'X4 Online (installed)'   # the installed shortcut the last s
 SHOW_INSTALLED_CONDITION = 'NOT REMOVE AND UILevel > 2'   # any install with a window (basic UI is 3), never a silent one
 # helper.pyw --installed's arguments: this version and the older product an upgrade replaced (empty for a first install)
 INSTALLED_ARGUMENTS = '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'
+HELPER_ONLY = 'X4 Online (helper)'   # the installed shortcut that starts a release's helper alone (steamplay.helper_shortcut)
 KEEP_SESSIONS_SEQUENCE = 1396   # right after StopRunning (1390) / PerfAfterStop (1395), before InstallValidate (1400) and RemoveExistingProducts (1510)
 # KeepSessions' Python, run by the installed (older) release's own pythonw.exe (KITPYTHON): every sessions\host-*
 # folder in SAVED_INSTALLDIR, INSTALLDIR, or KITPYTHON's own kit root is atomically renamed host-*.kept in-place
@@ -612,10 +615,11 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
         ('StopRunning', 34 | 0x40, 'LocalAppDataFolder', stop_command(product.name)),   # waits; result does not matter
         ('StopHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove'),    # waits for it; its result does not matter
         ('RecordInstallPerf', 34 | 0x40, 'INSTALLDIR', record_install_perf_command(run_helper, file_count)),
-        # Started and left running, through Explorer and the Start menu entry: what the installer starts itself
+        # Started and left running, through Explorer and an installed shortcut: what the installer starts itself
         # inherits its redirection guard and cannot follow the folder links of a game view (Win32 error 448 in X4).
-        ('StartHelper', 34 | 0xC0, 'INSTALLDIR',
-         '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + product.name + '.lnk"'),
+        # A release's Start menu entry opens X4: its helper has a shortcut of its own, in the install folder.
+        ('StartHelper', 34 | 0xC0, 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "' +
+         ('[INSTALLDIR]' + HELPER_ONLY if release_kit else '[ProgramMenuFolder]' + product.name) + '.lnk"'),
     ])
     if release_kit:
         msilib.add_data(db, 'CustomAction', [
@@ -684,9 +688,13 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                                          # the install folder is the value's name, so a dev tree finds none
                                          ('KitVersion', 1, KIT_VERSION_KEY, '[INSTALLDIR]', '[ProductVersion]',
                                           install.component)])
+        # A release's "X4 Online" in the Start menu opens X4 as the desktop's does: as the helper alone it did nothing, for the
+        # helper runs since the log-in (31 Dec: a player's X4 had crashed, and X4 Online "did not start again").
         msilib.add_data(db, 'Shortcut', [
             ('HelperMenu', 'ProgramMenuFolder', short, install.component, pythonw,
-             '"[INSTALLDIR]helper.pyw"', 'Start the multiplayer helper (then press Play in Steam)', None, None, None, 1, 'INSTALLDIR')])
+             '"[INSTALLDIR]helper.pyw"' + (' --play' if release_kit else ''),
+             'X4 in its multiplayer profile, on the Multiplayer page' if release_kit else
+             'Start the multiplayer helper (then press Play in Steam)', None, None, None, 1, 'INSTALLDIR')])
         if release_kit:   # X4 in its multiplayer profile on the Multiplayer page: host or join there without a restart
             play = '"[INSTALLDIR]helper.pyw" --play'
             # Dedicated Permanent component with a stable ComponentId and HKCU Registry KeyPath so an upgrade's
@@ -712,6 +720,9 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                  None, 1, 'INSTALLDIR'),
                 ('PlayOnlineDesktop', 'DesktopFolder', short, DESKTOP_SHORTCUT_COMPONENT, pythonw, play,
                  'X4 in its multiplayer profile, on the Multiplayer page', None, None, None, 1, 'INSTALLDIR'),
+                ('HelperOnly', 'INSTALLDIR', 'X4HELP|' + HELPER_ONLY, install.component, pythonw,
+                 '"[INSTALLDIR]helper.pyw" --quiet', 'The helper behind Play in Steam, when the installer finishes',
+                 None, None, None, 1, 'INSTALLDIR'),
                 ('InstalledWindow', 'INSTALLDIR', 'X4INST|' + INSTALLED_WINDOW, install.component, pythonw,
                  INSTALLED_ARGUMENTS, 'The window that says X4 Online is installed, when the installer finishes',
                  None, None, None, 1, 'INSTALLDIR')])
@@ -725,6 +736,18 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
             (key, folder, short, install.component, '[INSTALLDIR]PLAY.cmd', None, "Start X4 with the Multiplayer entry in its main menu",
              None, None, None, 1, 'INSTALLDIR')
             for key, folder in (('PlayDesktop', 'DesktopFolder'), ('PlayMenu', 'ProgramMenuFolder'))])
+
+
+def add_icon(msilib, db):
+    """Our own picture on every shortcut that opens X4 Online, and in Windows' list of installed apps (until 1 Jan 2027 they
+    showed Python's, for pythonw.exe is what they start). Windows Installer keeps the picture beside the product's own
+    files and writes the shortcuts anew on an upgrade, so one of an older version gets it too. "Remove ..." keeps the
+    picture of Windows Installer, which it starts."""
+    msilib.add_data(db, 'Icon', [(ICON, msilib.Binary(str(ICON_FILE)))])
+    msilib.add_data(db, 'Property', [('ARPPRODUCTICON', ICON)])
+    view = db.OpenView(f"UPDATE `Shortcut` SET `Icon_` = '{ICON}', `IconIndex` = 0 WHERE `Target` <> '[SystemFolder]msiexec.exe'")
+    view.Execute(None)
+    view.Close()
 
 
 REMOVE_ON_INSTALL_AND_REMOVE = 3   # RemoveFile.InstallMode: when the component is installed, and when it is removed
@@ -825,6 +848,7 @@ def build(kit, out, name=None, version=None):
     add_cleanup(msilib, db, install, folders)
     folders.clear()   # its folders hold the database open
     add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release_kit=release is not None)
+    add_icon(msilib, db)
     cab.commit(db)
     db.Commit()
     del db

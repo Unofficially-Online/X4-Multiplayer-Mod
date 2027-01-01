@@ -122,6 +122,7 @@ class GameHost:
         self.manifest = None           # lightweight manifest ({dlcs, mods, base_start, mode, ...}) while pending
         self.players = {}          # slot -> Player
         self.slot_keys = {}        # a continued game: slot -> key of its saved player's chat name (savedgames.name_key)
+        self.place_keys = {}       # the same with the places of friends who have no name (nethost.given_keys)
         self.pending = []          # (Lines, ip, local, since)
         self.away = {}             # slot -> (step, monotonic time): left for X4's restart or with an error
         self.host_name = ''        # the host's chat name, and a continued game's slot_info (netplay.slot_info): the
@@ -586,7 +587,7 @@ class GameHost:
             return False
         from . import rejoin
         slot = self.slot_for(hello)
-        whose = self.slot_keys.get(slot)
+        whose = self.place_keys.get(slot)
         return bool(whose) and whose != (hello.get('name_key') or rejoin.slot_key(slot))   # (without a name: as place_of_another)
 
     def room_word(self, hello):

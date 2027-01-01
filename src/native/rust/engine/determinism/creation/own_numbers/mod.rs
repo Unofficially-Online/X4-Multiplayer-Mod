@@ -133,4 +133,5 @@ fn fields(row: &mut Row<'_>) {
     watch::fields(row);
     super::named_numbers::fields(row);
     super::dead_objects::fields(row);
+    crate::determinism::flight::rope_state::fields(row);
 }

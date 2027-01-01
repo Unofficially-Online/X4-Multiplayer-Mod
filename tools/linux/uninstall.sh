@@ -116,7 +116,7 @@ for entry in "$data"/*; do
   fi
 done
 rm -rf "$data/lanes" "$data/.installing-"*
-rm -f "$data/current" "$data/x4-online" "$data/installed.txt" "$data/uninstall.sh"
+rm -f "$data/current" "$data/x4-online" "$data/x4-online.png" "$data/installed.txt" "$data/uninstall.sh"
 if [ "$purge" -eq 1 ]; then
   say "Removing $data (--purge removes kept multiplayer saves, settings, and logs, including $kept_root)."
   chmod -R u+w "$data" 2>/dev/null || true

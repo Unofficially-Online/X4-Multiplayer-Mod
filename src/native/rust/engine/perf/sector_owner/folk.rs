@@ -143,13 +143,14 @@ pub(super) fn note(key: u64, runtime: u64) {
     }
     let writer = || Writer::new(&WORDS, leave::key_by_all, |_| ());
     let compared = || writer().for_comparing();
+    let ordered = || orders::comparing(&WORDS);
     let works = Works::find();
     asks::of_things(LETTER, key, |write| {
         let mut thing = |what: Thing, number: u64| write(what.name(), number);
         let pilot = pilot::of(own).filter(|_| pilot::is_ship(own));
         if pilot.is_some() {
             let mut at = 0;
-            orders::each(own, compared, |number, says| {
+            orders::each(own, ordered, |number, says| {
                 thing(Thing::Order(at), says);
                 thing(Thing::Number(at), number);
                 at += 1;

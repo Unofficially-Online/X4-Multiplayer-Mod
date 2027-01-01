@@ -129,6 +129,7 @@ static void ttow_world(void) {
     ttow_vtable[TOW_ZONE_HIGHWAY_SLOT / 8] = (void *)ttow_is_highway;
     memcpy(ttow_tug, &vtable, 8);
     memcpy(ttow_zone, &vtable, 8);
+    memcpy(ttow_space, &vtable, 8); /* a place, no zone: the witness of row 523 asks it (tow_tell) */
     memcpy(ttow_tug + TOW_PARENT, &zone, 8);
     memcpy(ttow_load + TOW_PARENT, &space, 8);
 }

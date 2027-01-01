@@ -4,6 +4,7 @@
 use x4::data::{cue, mission_entry, mission_manager, script};
 use x4::{Address, lockstep};
 
+use super::active_set::active_of;
 use super::c_api::{self, MISSION_ENTRY_BYTES, MODULE_NAME_BYTES, sample_into, sample_u32, sample_u64};
 use super::owners_find::slot_of;
 use super::state::{STATE, count};
@@ -231,6 +232,20 @@ pub(crate) fn display_guidance_record(slot: u32) -> u64 {
         }
     }
     0
+}
+
+/// Read only: the active mission slot k's player has on this client, its own course on client k first, as an entry of the
+/// manager's list. None: there is none, or it cannot be read.
+pub(crate) fn shown_entry(k: u32) -> Option<Address> {
+    let mut active = 0;
+    if !active_of(k, &mut active) {
+        return None;
+    }
+    let (m, s) = (c_api::mission_manager(), k as usize);
+    let course = STATE.course.at(s);
+    let is_course = course != 0 && STATE.course_base.at(s) == active && mission_present(m, course);
+    let index = mission_index(m, if is_course { course } else { active })?;
+    missions_of(m).map(|(begin, _)| begin.offset(index * MISSION_ENTRY_BYTES))
 }
 
 /// Stock X4 `MissionManager` active guidance record lookup matching `0x775fe0..0x776016` (`0` when none).

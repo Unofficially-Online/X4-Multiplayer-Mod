@@ -7,6 +7,7 @@ use std::vec;
 use x4::data::{cue, script};
 use x4::{Address, Cell};
 
+use super::aimed::{HIT, Meant, hearing};
 use super::looks::{
     ANSWER_IS_OBJECT, GIVEN, Known, Later, MOST, Same, WAYS, divide, give, is_of_a_course, of_events,
 };
@@ -89,6 +90,24 @@ fn an_event_put_off_holds_its_values() {
     assert_eq!(own.values[..3], values[..3]);
     own.hold();
     assert_eq!([text, list].map(|at| at.load_plain::<u64>()), [2, 4]);
+}
+
+/// THE FAULT (weighed526-0595w5a): X4's script of a player's hits looks at who was hit and is put off; what the sector's owner had
+/// said of the hit was gone when it heard of it again, and each PC weighed it by its own guns. Now the script keeps that, and has it
+/// while it hears once more; one that hears of something else, or of a hit nothing was said of, keeps nothing.
+#[test]
+fn a_hit_put_off_keeps_what_was_said_of_it() {
+    let said = Meant { victim: 0x8003_ac65_7f32_5df9, aims: true, ..Meant::NONE };
+    let hears = |keyword: u32| {
+        let mut script = [0; 12];
+        (script[1], script[3]) = (9001, keyword.into());
+        Later::of(stays(&script)).meant
+    };
+    let kept = Cell::new([Meant::NONE; 2]);
+    hearing((said, 5), || kept.set([hears(HIT), hears(HIT + 1)]));
+    assert_eq!(kept.get(), [said, Meant::NONE]);
+    assert_eq!(hears(HIT), Meant::NONE);
+    hearing((kept.get()[0], 5), || assert_eq!(hears(HIT), said, "put off once more"));
 }
 
 /// A script that looked on its own clock has no event: whatever stands in the form stays there.

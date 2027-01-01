@@ -11,6 +11,16 @@
 //! dock here at such a crossing did go over.
 //! THE CURE. In the record's step every PC gives such a ship X4's controller first (`gives`), by the function its pilot's
 //! order to fly comes to. Its owner's has one. `X4MP_SECTOR_WHEEL=0` leaves that out, for the red game.
+//! ONLY A SHIP GETS IT (row 601). A mission's script moves a whole station into another sector (`warp`), and between two sectors of
+//! one owner that is a crossing like a ship's. It was given a controller that steers as well. X4 makes a station's body as one that
+//! stands for good, and then it was to be one that moves: X4 wrote a speed where such a body has no place for one, and ended
+//! (READING, 0x51bd40, 0xbf3b0, 0x13c4d90; five classes of ships say of themselves that their body can move). MEASURED (the
+//! public server, 0.29.9.3, 1 January 2027, step 45,751): X4 ended so on both PCs, called from here. That it was the headquarters
+//! is INFERENCE, no row names it: the Terran story moves that station some 20 seconds behind a line of its scientist, and the
+//! line had been spoken 20 seconds before.
+//! A station crosses as a script's warp does, without one. `X4MP_WHEEL_SHIPS=0`: everything gets one, the red game, it ends X4. In
+//! `PERF_NEXT`: `sown_we_no_ship`, things that are no ship and would have got one: above 0 this was needed and stands; `_key` and
+//! `_step`, the last one.
 //! And whether X4 did it is looked at behind every crossing that a record had it make (`came`), also of a ship that is told
 //! whole. Each PC's own: `sown_we_given`, ships that got a controller so; `sown_we_refused`, those X4 left in the sector they
 //! were in, and the first of them, `sown_we_refused_key`, `_step` and `_why`. The goal is 0: such a ship is in two places.
@@ -34,12 +44,18 @@ use x4::data::{component, going_node, universe};
 use x4::{Address, Row, gate, image, net};
 
 use super::events::count;
-use super::{comes_out, leave, local, pieces, wings, wrote};
+use super::{comes_out, leave, local, pieces, pilot, wings, wrote};
 
 /// 0: a ship crosses with what moves it here. On without it.
 const GIVES: &core::ffi::CStr = c"X4MP_SECTOR_WHEEL";
 /// See `GIVES`.
 static IS_OFF: AtomicBool = AtomicBool::new(false);
+/// 0: what is no ship gets one, too.
+const SHIPS: &core::ffi::CStr = c"X4MP_WHEEL_SHIPS";
+/// See `SHIPS`.
+static IS_FOR_ALL: AtomicBool = AtomicBool::new(false);
+/// See above: `sown_we_no_ship`, and the last one's key and step.
+static NO_SHIP: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// See above: `sown_we_given`
 static GIVEN: AtomicU64 = AtomicU64::new(0);
 /// and `sown_we_refused`,
@@ -179,7 +195,9 @@ pub(super) fn forget() {
     let mut text = [0; 4];
     let length = net::environment_variable(GIVES, &mut text) as usize;
     IS_OFF.store(text.get(..length) == Some(b"0"), Relaxed);
-    [&GIVEN, &ASIDE].iter().for_each(|own| own.store(0, Relaxed));
+    let length = net::environment_variable(SHIPS, &mut text) as usize;
+    IS_FOR_ALL.store(text.get(..length) == Some(b"0"), Relaxed);
+    [&GIVEN, &ASIDE].into_iter().chain(&NO_SHIP).for_each(|own| own.store(0, Relaxed));
     REFUSED.forget();
 }
 
@@ -193,6 +211,19 @@ pub(super) fn gives(key: u64, ship: Address) {
     if pieces::steer(core::iter::once(key)) != 0 {
         count(&GIVEN);
     }
+}
+
+/// The live `object` has nothing that steers it, and this code is about to have X4 give it that: whether it may.
+fn is_for(object: Address) -> bool {
+    if pilot::is_or_was_ship(object) {
+        return true;
+    }
+    let runtime = object.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
+    let [times, last @ ..] = &NO_SHIP;
+    count(times);
+    let words = [leave::key_by_all(runtime).unwrap_or(runtime), gate::tick()];
+    last.iter().zip(words).for_each(|(own, word)| own.store(word, Relaxed));
+    IS_FOR_ALL.load(Relaxed)
 }
 
 /// X4 has delivered the crossing of `ship`, whose key is `key`, into the space `target`, by a record. `before` was looked at
@@ -237,4 +268,17 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_we_given", GIVEN.load(Relaxed)).u64("sown_we_refused", refused);
     row.u64("sown_we_aside", ASIDE.load(Relaxed));
     row.hex_u64("sown_we_refused_key", key).u64("sown_we_refused_step", tick).u64("sown_we_refused_why", why);
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    let [times, key, step] = NO_SHIP.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_we_no_ship", times).hex_u64("sown_we_no_ship_key", key).u64("sown_we_no_ship_step", step);
+}
+
+/// What session/own_snap/steers_of.h asks.
+mod to_c {
+    x4::c_api_function! {
+        [] x4sown wheel_for(object: usize) -> u32 = super::is_for(x4::Address::new(object)).into()
+    }
 }

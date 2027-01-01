@@ -32,6 +32,11 @@
 //! 1e545 had 137 states on PC 2 and 129 on PC 1, the eight more were these two for four units, and all that was named for both
 //! bays from then on came in the same steps on both PCs. A unit may have come on on one PC alone while the sector had an owner,
 //! so these two are in none of the three numbers either: `sown_ag_lit`, in `PERF_NOW`, how many here, each PC's own.
+//! NOR ARE THE LAMPS THAT SAY WHETHER A SHIP IS EXPECTED, four states more (`LAMPS`). MEASURED (153 games on the 0595 kits):
+//! `sown_ag_sum` was unlike in 53, in 24 of them before a parting or without one; in yardwork522-0595w3-yard-red and
+//! yard535-0595w8-4 each bay named two states more on one PC, and they were these. In X4's files 15 parts of bays have them, light
+//! cones and lamps, all without collision, and of what waits for the state of a part nothing waits for these (READING). A lamp may
+//! be lit on one PC alone. What is unlike in the sum from now on is something else.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::named_animation_state::proposed as of_state;
@@ -67,6 +72,9 @@ static ASIDE: AtomicU64 = AtomicU64::new(0);
 static LIT: AtomicU64 = AtomicU64::new(0);
 /// X4's numbers of the names of these: it comes on, and it is on.
 const COMES_ON: [u64; 2] = [0xec6e_0d24_39a4_2fef, 0xd84f_062d_0377_207b];
+/// The same of the lamps of a bay: a ship is expected, on the way there and there, and it is no longer, the same two.
+const LAMPS: [u64; 4] =
+    [0x3e17_740c_65cc_af88, 0xa785_a686_ae4d_fbeb, 0x765c_bf40_a3da_c08b, 0x6259_54a3_b081_6bc2];
 
 /// Another session begins.
 pub(super) fn forget() {
@@ -146,7 +154,7 @@ fn named(unit: Address, picked: Address, [is_second, picks_again]: [bool; 2], no
         let waits = from > now;
         if is_aside {
             count(&ASIDE);
-        } else if switches_on(state) {
+        } else if is_light(state) {
             count(&LIT);
         } else {
             count(&BAYS);
@@ -160,9 +168,9 @@ fn named(unit: Address, picked: Address, [is_second, picks_again]: [bool; 2], no
     }
 }
 
-/// The state with the name `state` is one of the two that switch a unit on. See the head.
-pub(super) fn switches_on(state: u64) -> bool {
-    COMES_ON.contains(&state)
+/// The state with the name `state` is one of the two that switch a unit on, or one of a lamp. See the head.
+pub(super) fn is_light(state: u64) -> bool {
+    COMES_ON.contains(&state) || LAMPS.contains(&state)
 }
 
 /// The letter of a test's lines about states named for bays,

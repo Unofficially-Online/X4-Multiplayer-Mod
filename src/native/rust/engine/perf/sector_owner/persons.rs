@@ -53,7 +53,8 @@
 //! Not covered: how far it is to a place in a lift, for only a PC with somebody near moves it; and who
 //! walks still when their sector is everybody's again and goes on alone (`sown_ps_left`: those for whom there was no room in
 //! `underway`, or a save).
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::script_property_number::proposed as property;
 use x4::data::{class_id, component, container, npc, positional, script_ask, static_movement_controller};
@@ -68,7 +69,8 @@ use super::trade::sites::{self, Site};
 use super::values::Reader;
 use super::{
     Decides, afoot, agents, answers, attention, built, clips, decides, floors, hangs, leave, local, looks,
-    news, pilot, records, seated, seats, sent, spots, told, travel, underway, unseen, ways, welds, who_moved,
+    news, pilot, records, seated, seats, sent, spots, told, travel, turns, underway, unseen, ways, welds,
+    who_moved,
 };
 use crate::determinism::attention::view_points;
 use crate::determinism::scripts::radar::target_asks::people;
@@ -293,6 +295,13 @@ static TURNS: AtomicU64 = AtomicU64::new(0);
 static AT_ONCE: AtomicU64 = AtomicU64::new(0);
 /// What scripts every PC runs did to people without its showing in their dice: the same on every PC.
 pub(super) static DICE: AtomicU64 = AtomicU64::new(0);
+/// People whose owner's `GONE` arrived after a common script sent them off anew: kept in `sent` from their `GONE`
+/// place. The same on every PC.
+static GONE_SENT: AtomicU64 = AtomicU64::new(0);
+/// Off, the same on every PC, for the red game: such people are in no list, as before, and `GONE_SENT` says how many.
+const GONE_SWITCH: &CStr = c"X4MP_GONE_SENT";
+/// See `GONE_SWITCH`.
+static DROPS_GONE: AtomicBool = AtomicBool::new(false);
 /// Times a story every PC runs wanted somebody sent through a transporter: the same on every PC.
 static CARRIED: AtomicU64 = AtomicU64::new(0);
 /// Animations of somebody who has no body here: each PC's own number.
@@ -415,11 +424,13 @@ pub(super) fn forget() {
     }
     ACTOR.set(None);
     BEGINS.set(None);
-    for own in
-        [&TOLD, &TOLD_SUM, &ASKS, &SUM, &HANDS, &WHERE, &PUTS, &OLD, &LEFT, &MISSING, &LATE, &DICE, &CARRIED]
-    {
+    for own in [
+        &TOLD, &TOLD_SUM, &ASKS, &SUM, &HANDS, &WHERE, &PUTS, &OLD, &LEFT, &MISSING, &LATE, &DICE, &CARRIED,
+        &GONE_SENT,
+    ] {
         own.store(0, Relaxed);
     }
+    DROPS_GONE.store(turns::number(GONE_SWITCH) == Some(0), Relaxed);
     sent::forget();
     ways::forget();
     welds::forget();
@@ -807,7 +818,14 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
         if state & GONE != 0 && underway::teller(sector).is_none() {
             if held.is_none() {
                 KEPT.left(runtime);
-                unseen::goes(own, key, person, unseen::is_off_since(runtime, said));
+                let is_off = unseen::is_off_since(runtime, said);
+                unseen::goes(own, key, person, is_off);
+                if let Some(from) = gone_leaves_sent(is_off, person) {
+                    count(&GONE_SENT);
+                    if !DROPS_GONE.load(Relaxed) {
+                        sent::leaves(runtime, sector, || Some(from), is_gone);
+                    }
+                }
             }
             continue; // of one who goes on they say more
         }
@@ -827,6 +845,12 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
 /// What was `said` in this step of somebody a script has `put` somewhere in that one is of before that.
 pub(super) fn is_old(said: u32, put: Option<f64>) -> bool {
     put.is_some_and(|put| f64::from(said) < put)
+}
+
+/// When an owner's `GONE` arrives after a common script sent the person off (`is_off`), `sent_off` skipped `sent::leaves`
+/// because they were still in `KEPT`. Keep their last agreed `person` in `sent` until the owner speaks again or a script puts them.
+pub(super) const fn gone_leaves_sent(is_off: bool, person: Person) -> Option<Person> {
+    if is_off && person.parent != 0 { Some(person) } else { None }
 }
 
 /// Those a script every PC runs has put somewhere, and in which step last.
@@ -991,9 +1015,18 @@ pub(super) extern "C" fn on_walk(
     near_row::put(Put::Walks, who, walk, |()| true);
 }
 
-/// The live `person` is on the way to somewhere on this PC.
-pub(super) fn walks(person: Address) -> bool {
-    is_person(person) && person.offset(WALKING).load_plain::<u8>() != 0
+/// Whether a live person is on a way: X4's speed mark (`WALKING`), or a pending walk (`clips::has_way`)
+/// when going slower than 0.2 m/s (start, turn, final bit before sitting). Second: by `has_way` alone.
+pub(super) const fn is_on_a_way(walking: bool, has_way: bool) -> (bool, bool) {
+    (walking || has_way, !walking && has_way)
+}
+
+/// The live `person` is on the way to somewhere on this PC: `(on_way, by_way_only)`.
+pub(super) fn walks(person: Address) -> (bool, bool) {
+    if !is_person(person) {
+        return (false, false);
+    }
+    is_on_a_way(person.offset(WALKING).load_plain::<u8>() != 0, clips::has_way(person))
 }
 
 /// X4 sends who stands in a transporter through it: the station, where it writes who goes, the room and the place in it from
@@ -1583,4 +1616,9 @@ pub(super) fn more_fields(row: &mut Row<'_>) {
     ] {
         row.u64(name, value.load(Relaxed));
     }
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_ps_gone_sent", GONE_SENT.load(Relaxed));
 }

@@ -14,6 +14,7 @@ use x4::hook::Code;
 use x4::{Address, Cell, Row, guard, image, os, patch};
 
 use super::{pipe_path, traffic_early};
+use crate::determinism::flight::spline_phase::beside;
 use crate::players::slots::pilot_present::c_api as present;
 
 /// Who uses the two places.
@@ -23,9 +24,11 @@ pub(crate) enum User {
     Paths = 0,
     /// X4's traffic pass (perf/traffic_early).
     Traffic = 1,
+    /// The routes ships asked for (determinism/flight/spline_phase/beside).
+    Routes = 2,
 }
 /// How many.
-const USERS: usize = 2;
+const USERS: usize = 3;
 
 /// A user's work behind the world update and before the job engine.
 type Work = [fn(); 2];
@@ -45,6 +48,7 @@ pub(crate) fn behind_step() {
     let begin = || {
         pipe_path::early::behind_step();
         traffic_early::behind_step();
+        beside::behind_step(); // (reads nothing of a player's: an open scope is no hindrance)
     };
     let wanted = pipe_path::early::wanted() || traffic_early::wanted();
     outside_picture(wanted && present::is_open(), || present::scope_leave(), begin, present::scope_enter);

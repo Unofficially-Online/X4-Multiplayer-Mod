@@ -118,6 +118,7 @@ rva type_getter  0x974020  status=proposed  -- U::ProductionStartedEvent::GetTyp
 const type_production_started  0x175  status=proposed  -- event type number of ProductionStartedEvent
 
 class station
+function work_out_size  0x8013f0  pin=0  status=proposed  -- slot 978: its size from its modules (READING)
 function hack_module  0x443850  pin=0  status=proposed  -- the station's module hacked (comment only)
 rva get_bounds  0x7eb460  status=proposed  -- U::Station vfunc 662: the bounds getter (lea rax,[rcx+0xc90])
 const bounds_size  0x24  status=proposed  -- a bounding struct: centre, extents, radius

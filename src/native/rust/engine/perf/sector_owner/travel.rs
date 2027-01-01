@@ -65,20 +65,27 @@ use super::values::{self, Maker, Reader, Writer};
 use super::{
     PLAN, adrift, afoot, arrivals, attention, awaited, back, banks, bends, boarded, boarding_pods,
     boarding_waits, boards, bodied, books, borders, broken_ore, built, chairs, clicks_wait, craft, crossed,
-    dock_notes, dock_watch, equal, events, every_step, exhaust, flies, fought, given_back, glides, granted,
-    greetings, hand_models, happened, highways, hit_here, homeward, how_hard, hushed, in_fields, influences,
-    jams, joiners, jumps, just_open, kept, kids, knew, known, launch_ends, leave, level, local, meanwhile,
-    melts, mend, missed, missiles, numbers, octrees, offered, open_zones, order_names, orders, owner_now,
-    passes, people_list, persons, plans_apart, played_waits, poses, props, published, radars, reach, remains,
-    roads, rooms_go, rooms_ready, salvage, same_places, saves, scans, settled, shots, signs, spaces, spots,
-    standing, stock, stores, strewn, sums, takers, ties, to_and_fro, told, touches, trade, traffic, turned,
-    turns, unnamed, waits, whole_words, whose, wings, worn, yard_ends, zones,
+    dock_notes, dock_pairs, dock_watch, equal, events, every_step, exhaust, flies, fought, fronts,
+    given_back, glides, granted, greetings, hand_models, handed_near, happened, highways, hit_here, holders,
+    home_hears, homeward, how_hard, hushed, in_fields, influences, jams, joiners, jumps, just_open, kept,
+    kids, knew, known, later_places, launch_ends, leave, level, local, lone, meanwhile, melts, mend, minds,
+    missed, missiles, numbers, octrees, offered, open_zones, order_names, orders, owner_now, passes,
+    people_list, persons, plans_apart, played_waits, poses, price_memory, props, published, radars, reach,
+    remains, returning, roads, rooms_go, rooms_ready, salvage, same_places, saves, scans, settled, shots,
+    signs, spaces, spots, standing, stock, stores, strewn, sums, takers, ties, to_and_fro, told, touches,
+    trade, traffic, triggers, turned, turns, unattended, unnamed, unsteered, waits, waits_first, whole_words,
+    whose, wings, worn, yard_ends, zones,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
+use crate::determinism::creation::world_created::reads_guard;
 use crate::players::factions::faction_present;
 
 /// For a test game in which nobody flies: `<sector key>:<first step>:<last step>[,..]`, a player who is not there.
 const TEST_SWITCH: &CStr = c"X4MP_SECTOR_TRAVEL";
+/// For a test only, on every PC: the last record about a sector is settled, and written so many steps later, as if its trip took
+/// that much longer. Whoever comes in meanwhile comes between the record and its step (row 565). `N`, or `N:MACRO` for the
+/// sector of that macro alone: a sector's key is another one in every game.
+const EARLY_SWITCH: &CStr = c"X4MP_TEST_SAYS_EARLY";
 /// Such players at most.
 const TEST_MAX: usize = 4;
 /// `rank` in `look`: so much and more has a sector no player is in or sees.
@@ -218,6 +225,11 @@ enum Full {
 /// The kinds of `Full`.
 const FULL: usize = Full::Others as usize + 1;
 
+/// See `EARLY_SWITCH`: the steps.
+static SAYS_EARLY: AtomicU64 = AtomicU64::new(0);
+/// In `Leave::said`: that record is not settled.
+const NOT_SAID: u32 = 2;
+
 /// A sector this PC hands over.
 struct Leave {
     /// Its place, `NO_PLACE` for none.
@@ -241,6 +253,14 @@ struct Leave {
     ended: AtomicBool,
     /// and that the last record is told.
     last_told: AtomicBool,
+    /// What its owner went by as it settled that one: see `said_to_fly`;
+    said: AtomicU32,
+    /// what it says of the sector (`flies::say`, `missed::say`),
+    number: AtomicU64,
+    /// and since which step that is settled.
+    said_in: AtomicU64,
+    /// The sector flew on here since its turn was read standing, or since it began to leave.
+    moved: AtomicBool,
     /// A player waits for it (`awaited`).
     is_quick: AtomicBool,
     /// Its objects were listed before its last turn, for a resync: they are listed once more behind it (`is_as_listed`).
@@ -263,10 +283,27 @@ impl Leave {
             settled_from: AtomicU64::new(0),
             ended: AtomicBool::new(false),
             last_told: AtomicBool::new(false),
+            said: AtomicU32::new(NOT_SAID),
+            number: AtomicU64::new(0),
+            said_in: AtomicU64::new(0),
+            moved: AtomicBool::new(false),
             is_quick: AtomicBool::new(false),
             is_early: AtomicBool::new(false),
             times: timed::Times::new(),
         }
+    }
+
+    /// After step `tick`: what the last record says of its sector `key` at `place` is settled, once. True: it may be written.
+    fn says(&self, key: u64, place: usize, tick: u64) -> bool {
+        if self.said.load(Relaxed) == NOT_SAID {
+            let counts = equal::in_ships(self.list());
+            let number = flies::say(key, counts, self.moved.load(Relaxed)) | missed::say(place, key, tick);
+            self.number.store(number, Relaxed);
+            self.said_in.store(tick, Relaxed);
+            self.said.store(flies::closes(key).into(), Relaxed);
+        }
+        let steps = SAYS_EARLY.load(Relaxed);
+        steps == 0 || tick >= self.said_in.load(Relaxed) + steps || !is_to_be_early(key)
     }
 
     /// It is the sector at `place`.
@@ -314,6 +351,8 @@ impl Leave {
         self.open.store(0, Relaxed);
         self.ended.store(false, Relaxed);
         self.last_told.store(false, Relaxed);
+        self.said.store(NOT_SAID, Relaxed);
+        self.moved.store(false, Relaxed);
         self.is_quick.store(false, Relaxed);
         self.is_early.store(false, Relaxed);
     }
@@ -341,8 +380,10 @@ static WORDS: [Cell<u32>; WORDS_MAX] = [const { Cell::new(0) }; WORDS_MAX];
 
 /// Of `LEAVES`, those that are some.
 static LEAVING: AtomicUsize = AtomicUsize::new(0);
-/// A player waits for one of them: everything else of this PC does, too.
+/// A player waits for one of them,
 static IS_QUICK: AtomicBool = AtomicBool::new(false);
+/// and everything else of this PC does, too.
+static OTHERS_REST: AtomicBool = AtomicBool::new(false);
 /// `LISTS` had no room for the sector asked for last: until others have gone nothing waits for it.
 static NO_ROOM: AtomicBool = AtomicBool::new(false);
 /// Since when nobody is to own a sector (`is_closed`); 0: some are to,
@@ -492,6 +533,7 @@ pub(super) fn forget() {
     JOINING.store(0, Relaxed);
     save(0);
     awaited::forget();
+    waits_first::forget();
     boarded::forget();
     boarding_waits::forget();
     boarding_pods::forget();
@@ -504,6 +546,17 @@ pub(super) fn forget() {
     let length = net::environment_variable(TEST_SWITCH, &mut text) as usize;
     let tests = text.get(..length).and_then(tests).unwrap_or_default();
     TESTS.iter().zip(tests).for_each(|(to, test)| to.set(test));
+    let length = net::environment_variable(EARLY_SWITCH, &mut text) as usize;
+    let steps = text.get(..length).and_then(|text| text.split(|&letter| letter == b':').next());
+    SAYS_EARLY.store(steps.and_then(number).unwrap_or(0), Relaxed);
+}
+
+/// `EARLY_SWITCH` is for the sector `key`.
+fn is_to_be_early(key: u64) -> bool {
+    let mut text = [0u8; 256];
+    let length = net::environment_variable(EARLY_SWITCH, &mut text) as usize;
+    let name = text.get(..length).and_then(|text| text.split(|&letter| letter == b':').nth(1));
+    name.is_none_or(|name| leave::here(key).is_some_and(|sector| reads_guard::has_macro(sector, name)))
 }
 
 /// The players of a test in `text`; None: it is no such text.
@@ -652,9 +705,14 @@ fn starts_each(used: usize) -> usize {
     }
 }
 
-/// This PC hands a sector over a player waits for: it does nothing else for others until then.
+/// This PC hands a sector over a player waits for: that one goes as fast as it can.
 pub(super) fn is_quick_now() -> bool {
     IS_QUICK.load(Relaxed) && !NO_ROOM.load(Relaxed)
+}
+
+/// And all other sectors of this PC's rest for it: not for ever (`waits_first`).
+pub(super) fn others_rest() -> bool {
+    OTHERS_REST.load(Relaxed) && is_quick_now()
 }
 
 /// It is the sector at `place`, or one of them.
@@ -692,6 +750,18 @@ pub(super) fn is_awaited(place: usize) -> bool {
     awaited::somebody() && homes(gate::tick()).any(waits)
 }
 
+/// The slots somebody plays in (bit slot - 1), and how many people have still to begin their scripts. The same on every PC.
+pub(super) fn who_has_to_begin() -> [u64; 2] {
+    [THERE.load(Relaxed).into(), STARTS_USED.load(Relaxed) as u64]
+}
+
+/// Somebody waits for a sector of this PC's.
+pub(super) fn awaits_own() -> bool {
+    let own = view_points::local_slot_now();
+    let is_own = |home: usize| PLAN.named(home).is_some_and(|(_, slot)| slot != 0 && slot == own);
+    awaited::somebody() && homes(gate::tick()).any(|(slot, home)| is_own(home) && is_anothers(slot, home))
+}
+
 /// The sector `key`, which has an owner, is to be everybody's as soon as it can be: somebody waits for it, or all are wanted. The
 /// same on every PC.
 pub(super) fn is_opened(key: u64) -> bool {
@@ -718,7 +788,9 @@ fn quicken() {
         first = first
             .or_else(|| leave.is_quick.load(Relaxed).then(|| (turns::at(place), leave.ended.load(Relaxed))));
     }
-    IS_QUICK.store(first.is_some() && !is_closed(), Relaxed);
+    let is_one = first.is_some() && !is_closed();
+    IS_QUICK.store(is_one, Relaxed);
+    OTHERS_REST.store(waits_first::rest(gate::tick(), is_one), Relaxed);
     if let Some((at, have_ended)) = first.filter(|_| is_quick_now()) {
         awaited::count_step(at, have_ended);
     }
@@ -932,6 +1004,30 @@ pub(super) fn leaves(place: usize) -> bool {
     leave_of(place).is_some()
 }
 
+/// The record that hands the sector `key` over is settled here and not heard yet: whether the sector flew through its last turns
+/// then (`flies::closes`). None: there is none.
+pub(super) fn said_to_fly(key: u64) -> Option<bool> {
+    if LEAVING.load(Relaxed) == 0 {
+        return None;
+    }
+    let said = PLAN.place_of(key).and_then(leave_of)?.said.load(Relaxed);
+    (said != NOT_SAID).then_some(said != 0)
+}
+
+/// This PC's sector `key` flies on though it has its last turns (`flies::closes`): the others have it as it was read.
+pub(super) fn flies_on(key: u64) {
+    if let Some(leave) = PLAN.place_of(key).and_then(leave_of) {
+        leave.moved.store(true, Relaxed);
+    }
+}
+
+/// This PC's sector at `place` begins to be read for a turn while it stands: all will have it as it is.
+pub(super) fn is_read_standing(place: usize) {
+    if let Some(leave) = leave_of(place) {
+        leave.moved.store(false, Relaxed);
+    }
+}
+
 /// This PC hands over some sector whose people's scripts it has begun to end, on every PC.
 pub(super) fn ends_people() -> bool {
     LEAVING.load(Relaxed) != 0 && PLAN.part(&LEAVES).iter().any(Leave::ends_people)
@@ -1098,6 +1194,7 @@ pub(super) fn go(tick: u64, there: u32) {
     calls.next();
     salvage::step(tick, joining != 0);
     remains::step(tick, joining != 0);
+    later_places::step();
     rooms_ready::step(tick, there, joining != 0);
     plans_apart::step(joining != 0);
     calls.next();
@@ -1173,6 +1270,7 @@ pub(super) fn go(tick: u64, there: u32) {
     boarded::look();
     how_hard::look();
     calls.next();
+    waits_first::turns_go(tick, owned() != 0, turns::one_was_done());
     // Who arrives without a flight is seen at once.
     if who_waits(tick) || tick.is_multiple_of(LOOK_EVERY) {
         let from = os::performance_counter();
@@ -1184,7 +1282,7 @@ pub(super) fn go(tick: u64, there: u32) {
     let waits = there.count_ones() > 1 && !is_closed() && give(tick, own, there);
     GIVES.store(waits, Relaxed);
     calls.next();
-    let goes_on = |leave: &&Leave| !is_quick_now() || leave.is_quick.load(Relaxed);
+    let goes_on = |leave: &&Leave| !others_rest() || leave.is_quick.load(Relaxed);
     let from = os::performance_counter();
     PLAN.part(&LEAVES).iter().filter(goes_on).for_each(|leave| hand_over(leave, tick, from));
     calls.next();
@@ -1204,6 +1302,7 @@ pub(super) fn go(tick: u64, there: u32) {
     calls.next();
     clicks_wait::say();
     scans::say();
+    price_memory::say();
     say_over();
     if MAY_BE_LEFT.load(Relaxed) {
         say_after(tick);
@@ -1329,6 +1428,7 @@ fn free(place: usize) {
             }
             craft::opens(place, &MET[..met]);
             strewn::ends_shot_at(&MET[..met]);
+            strewn::opens_without(gate::tick(), &MET[..met]);
             in_fields::opens(&MET[..met]);
             broken_ore::opens(key, &MET[..met]);
         }
@@ -1686,10 +1786,12 @@ fn hand_over(leave: &Leave, tick: u64, began: i64) {
             turns::once_more(place, tick);
         }
         return;
+    } else if !leave.says(key, place, tick) {
+        return; // a test's trip is longer
     } else {
         leave.last_told.store(true, Relaxed);
         broken_ore::says_all(key, leave.list());
-        let number = flies::say(key, equal::in_ships(leave.list())) | missed::say(place, key, tick);
+        let number = leave.number.load(Relaxed);
         pieces::post_part(records::HANDED, tick, [key, hurries().into(), number], |room| {
             let mut piece = pieces::Writing::bare(room);
             piece.part(|room| yard_ends::write(leave.list(), room))?;
@@ -1698,7 +1800,10 @@ fn hand_over(leave: &Leave, tick: u64, began: i64) {
     };
     match sent {
         Some(bytes) => BYTES.fetch_add(bytes as u64, Relaxed),
-        None => LOST.fetch_add(1, Relaxed),
+        None => {
+            leave.said.store(NOT_SAID, Relaxed);
+            LOST.fetch_add(1, Relaxed)
+        }
     };
     WRITE_US.fetch_max(us_since(from), Relaxed);
 }
@@ -2289,6 +2394,7 @@ fn handed(slot: u32, numbers: &Numbers) -> Option<()> {
         meanwhile::is_over(place);
         if let Some(leave) = leave_of(place).filter(|_| slot == view_points::local_slot_now()) {
             leave.last_told.store(false, Relaxed);
+            leave.said.store(NOT_SAID, Relaxed);
         }
         return Some(());
     }
@@ -2310,6 +2416,7 @@ fn everybodys(
     let mut calls = every_step::HANDED.begin();
     // A save has one PC's world: every sector is proved before it.
     let opens_now = mend::opens_all() && !is_closed();
+    let number = number.map(|own| flies::for_all(key, own));
     let stands = number.filter(|&own| !opens_now && equal::is_to_stand(key, flies::says_so(own)));
     // Where it opens in this step, proved or not, no other step lets go what waits.
     looks::go(if stands.is_none() { Same::One(key) } else { played_waits::behind(key, true) });
@@ -2322,22 +2429,29 @@ fn everybodys(
         if slot == view_points::local_slot_now() {
             turns::end_untold(key, stands.is_some());
         }
-        zones::end_strays(key);
+        zones::end_strays(key, stands.is_none());
     }
     open_zones::handed(key);
+    triggers::handed(key);
     PLAN.give(place, 0);
+    handed_near::begins(key, if stands.is_some() { slot } else { 0 });
     if is_equal {
         back::at_once(place);
     }
     wings::opens(key);
     waits::opens(key);
+    fronts::opens(key); // before what steers a ship is asked for what it keeps
     kept::opens(key, stands.is_some_and(flies::says_so));
+    if stands.is_none() {
+        unsteered::opens(key);
+    }
     let is_own = slot == view_points::local_slot_now();
     calls.next();
     let met = came(place, key, stands.map_or(granted::Step::Opens, |_| granted::Step::HandedOver(is_own)))?;
     yard_ends::set(yards); // behind the ends of the traffic
     if stands.is_none() {
         yard_ends::opens(&MET[..met]);
+        returning::opens(&MET[..met]);
     }
     calls.next();
     if !flies::has_flown(place) {
@@ -2354,6 +2468,8 @@ fn everybodys(
         hand_models::handed(&MET[..met]);
         adrift::handed(&MET[..met]);
         PLAN.give(place, slot);
+        lone::handed(key, slot);
+        handed_near::ends();
         if !flies::says_so(number) {
             missiles::stood(&MET[..met]);
         }
@@ -2401,12 +2517,17 @@ fn everybodys(
     }
     calls.go_to(every_step::OPENS + 2);
     attention::opens(key, slot);
+    handed_near::ends(); // from here on `just_open` holds it back
     calls.next();
     craft::opens(place, &MET[..met]);
     plans_apart::opens(&MET[..met]);
     calls.next();
     strewn::ends_shot_at(&MET[..met]);
+    strewn::opens_without(gate::tick(), &MET[..met]);
     in_fields::opens(&MET[..met]);
+    if !hurries() {
+        holders::opens(key, &MET[..met]);
+    }
     broken_ore::opens(key, &MET[..met]);
     octrees::opens(key, is_equal && octrees::are_alike(&equal::trees(place)));
     calls.next();
@@ -2557,6 +2678,9 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
     calls.next();
     trade::air::lands(Some(key));
     traffic::handed(&MET[..count], !hurries());
+    if !hurries() {
+        returning::handed(&MET[..count]); // behind the ends of the traffic
+    }
     calls.next();
     radars::handed(place, leave::here(key)?, &MET[..count]);
     calls.next();
@@ -2566,8 +2690,11 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
     }
     calls.next();
     banks::handed(leave::here(key)?, &MET[..count]);
+    dock_pairs::go(&MET[..count], step == granted::Step::Opens); // behind the end of the scripts
+    home_hears::go(&MET[..count]); // so is this
     if step == granted::Step::Opens {
         passes::opens(key);
+        minds::opens(&MET[..count]);
     }
     calls.next();
     missiles::handed(&MET[..count]);
@@ -2624,6 +2751,7 @@ fn taken(numbers: &Numbers) -> Option<()> {
             }
             calls.next();
             afoot::gets_owner(key);
+            fronts::taken(key);
             PLAN.give(place, slot);
             to_and_fro::given(place, FREE_SINCE[place].load(Relaxed), gate::tick());
             turns::begins(place);
@@ -2732,6 +2860,9 @@ fn begin(start: &Start, works: &Works) {
         }
         match start.script {
             PILOT => {
+                if let Some(ship) = ship {
+                    unattended::pilot_begins(gate::tick(), ship, start.object);
+                }
                 pilot::start(person);
                 true
             }

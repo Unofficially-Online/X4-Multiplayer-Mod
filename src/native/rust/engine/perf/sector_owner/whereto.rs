@@ -135,6 +135,11 @@ pub(super) fn is_left_unnamed(zone: u64) {
     FIELDS.add(zone);
 }
 
+/// The zone with the runtime ID `zone` is one of a rock field's that got no name here.
+pub(super) fn is_of_a_field(zone: u64) -> bool {
+    FIELDS.has(zone)
+}
+
 /// Whether a zone without a name gets that of its place when a ship goes into it: one `of_a_field`, for any other gets its own at
 /// the end of a step. Where nobody works the sector out, as `who` says, the others would hear of it by no record.
 pub(super) const fn gets_one(who: Decides, of_a_field: bool) -> bool {

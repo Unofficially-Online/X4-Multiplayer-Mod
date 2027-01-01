@@ -396,7 +396,7 @@ impl Gun {
     }
 
     /// The live `gun` with the key `key`.
-    fn of(key: u64, gun: Address) -> Self {
+    pub(super) fn of(key: u64, gun: Address) -> Self {
         let aim = controller_of(gun).map(|own| {
             Aim(
                 own.offset(gun_controller::proposed::AIMED.offset).load_plain::<u32>(),

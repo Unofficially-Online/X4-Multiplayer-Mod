@@ -187,6 +187,8 @@ static void test_gate_dll_main(void) {
         SetEnvironmentVariableA("X4MP_NOISE_WORD", NULL);
         assert(GetEnvironmentVariableA("X4MP_TUNNEL_WORD", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_TUNNEL_WORD", NULL);
+        assert(GetEnvironmentVariableA("X4MP_MONEY_WORD", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_MONEY_WORD", NULL);
     }
     {
         char value[8];
@@ -217,6 +219,11 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_OBSERVE_SPEED", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_OBSERVE_SPEED", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_ROPE_LIVE", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_ROPE_LIVE", NULL);
     }
     {
         char value[8];

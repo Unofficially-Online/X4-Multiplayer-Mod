@@ -50,6 +50,11 @@ type StartWithFn = extern "C" fn(Address, *const Called, Address, Address, Addre
 /// Who calls a script when no script does: the value X4 gives itself for that (0x31be558). It names the caller in what X4 logs.
 static NOBODY: [u64; 2] = [0x1b, 0x113];
 
+/// See `NOBODY`.
+pub(super) fn nobody() -> Address {
+    Address::new(NOBODY.as_ptr() as usize)
+}
+
 /// Pilots started anew with one ship, at most.
 const PILOTS: usize = 128;
 /// Parts looked into below each other, at most: ship, dock, bay, ship, and the same again.
@@ -253,7 +258,7 @@ pub(super) fn start_named(person: Address, name: &[u8]) -> bool {
 pub(super) fn start_with(person: Address, name: &[u8], given: Address) -> bool {
     let director = image::load_global(&ai_director::global::INSTANCE);
     let start = ai_director::proposed::function::START_SCRIPT_WITH.as_c_fn::<StartWithFn>();
-    let nobody = Address::new(NOBODY.as_ptr() as usize);
+    let nobody = nobody();
     !director.is_null() && start(director, Called::of(name).at(), person, given, nobody) != 0
 }
 

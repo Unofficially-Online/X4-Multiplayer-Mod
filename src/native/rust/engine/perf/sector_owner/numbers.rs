@@ -29,6 +29,7 @@ use core::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
 };
 
+use x4::data::ai_order;
 use x4::data::event_source::function::POST_EVENT;
 use x4::hook::Code;
 use x4::patch::{self, CodePage};
@@ -685,6 +686,29 @@ pub(super) fn give_waiting(all: impl Iterator<Item = u64>) {
     all.filter(|&handle| handle != 0 && waits(handle)).for_each(|handle| {
         remove(map, handle);
     });
+}
+
+/// Each order X4 has goes to `each`, which neither makes nor ends one: under the lock of X4's list.
+pub(super) fn each_order(each: impl FnMut(Address)) {
+    let map = image::load_global(LISTS[ORDERS]);
+    if !map.is_null() {
+        let kind = image::address(ai_order::global::VTABLE.rva);
+        X4Lock::at(map.offset(LOCK)).plain(|| each_in(map, kind, each));
+    }
+}
+
+/// Each object in X4's list `map` that is of the kind whose functions stand at `kind`, and says itself that it has the number it
+/// stands under, goes to `each`. The list is not one of orders alone: trades, build tasks, fleets, boardings and what
+/// diplomats do have their numbers from it, too, and what an order keeps its state in is something else in those.
+pub(super) fn each_in(map: Address, kind: Address, mut each: impl FnMut(Address)) {
+    for number in (1..=OWN_LAST).filter(|&number| bank_of(map, number) != 0 && in_use(map, number)) {
+        let object = entry(map, number).load_plain::<Address>();
+        let is_it =
+            |own: [u64; 2]| own[0] == kind.value() as u64 && own[1] as u32 & ((1 << SLOT_BITS) - 1) == number;
+        if !object.is_null() && object.read::<[u64; 2]>().is_some_and(is_it) {
+            each(object);
+        }
+    }
 }
 
 /// See `NEXT`: for the one order X4 is about to make.

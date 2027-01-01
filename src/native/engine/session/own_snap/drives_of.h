@@ -556,6 +556,35 @@ static int64_t own_snap_drives_behind(const join_tables *t, const uint64_t *w, u
     free(records);
     return ok ? (int64_t)with : -1;
 }
+/* A ship was hit here that had never been when its owner wrote it for a crossing. 1: it goes back, 0: it stays (hit_here.rs). */
+extern int32_t x4sown_hit_unsaid(void);
+/* Who was hit for the first time between the writing and the crossing. What was written can not say that a ship never was attacked,
+ * it has no record of it then; so a hit of those steps stayed, and it was at the owner alone. MEASURED (row 528,
+ * yard535-0595w8-3, both logs): b1395 was hit first in 1,252, crossed in 1,267, and when its next sector got an owner in 1,314 it
+ * brought that time on PC 1 and none on PC 2; from there on a script that asks heard two answers. So a ship among these `n` records
+ * of a crossing that has none of a hit counts as never attacked, on every PC.
+ * NO PIECE WITHOUT THE HITS MAY HAVE A SHIP IN IT: the guns of a station, told in a look (guns_of.h), come in here too, and have no
+ * record of a hit; a ship among those would lose its time at each look. None is: forts.rs takes what is no ship. */
+static void own_snap_hits_unsaid(const own_snap_drive_rec *all, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        own_snap_hit_rec never = {.key = all[i].key, .times = {-1.0, -1.0, -1.0}, .mark = OWN_SNAP_HIT_MARK}, own;
+        own_snap_drive_rec put;
+        uint64_t runtime = 0;
+        uint32_t said = 0;
+        own_snap_runtimes(&never.key, 1, &runtime);
+        unsigned char *const ship = runtime ? join_object(runtime) : NULL;
+        if (!ship || !own_snap_drive_class(ship, OWN_SNAP_SHIP_CLASS) || !own_snap_hit_of(never.key, ship, &own)) {
+            continue;
+        }
+        while (said < n && !(all[said].key == never.key && all[said].on == OWN_SNAP_HIT_MARK)) {
+            said++;
+        }
+        if (said == n && x4sown_hit_unsaid()) {
+            memcpy(&put, &never, sizeof(put));
+            (void)own_snap_hit_put(ship, &put);
+        }
+    }
+}
 /* The list behind the state of a ship is taken in; *size: the bytes of the state before it. 0: it does not fit. */
 static int own_snap_drives_from(const unsigned char *bytes, size_t *size) {
     own_snap_drive_rec *records = malloc(*size ? *size : 1u);
@@ -570,6 +599,7 @@ static int own_snap_drives_from(const unsigned char *bytes, size_t *size) {
     own_snap_tows_put(records, found > 0 ? n : 0, NULL);
     own_snap_parks_put(records, found > 0 ? n : 0, NULL);
     own_snap_aims_put(records, found > 0 ? n : 0, NULL);
+    own_snap_hits_unsaid(records, found > 0 ? n : 0);
     own_snap_drives_put(records, found > 0 ? n : 0, NULL);
     free(records);
     return found >= 0;

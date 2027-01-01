@@ -16,6 +16,7 @@ fn ticks_to_us(ticks: i64, frequency: i64) -> u64 {
 pub fn begin() {
     SIM_STARTED.set(os::performance_counter());
     crate::perf::step_gap::entered();
+    crate::perf::step_parts::worker_begins();
 }
 
 /// The FrameTick wait: the frame's length noted, the start cleared; nothing without a start.
@@ -28,4 +29,5 @@ pub fn end() {
     SIM_US.set(ticks_to_us(now.wrapping_sub(SIM_STARTED.get()), frequency));
     SIM_STARTED.set(0);
     crate::perf::step_gap::ended();
+    crate::perf::step_parts::worker_waits();
 }

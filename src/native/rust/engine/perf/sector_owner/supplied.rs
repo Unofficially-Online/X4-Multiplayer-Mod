@@ -18,6 +18,17 @@
 //! neither by itself: its owner tells (`SUPPLY`, `APART`), and in the record's step it does it on every PC. The wait is
 //! that of any record, less than a second or two.
 //!
+//! A DRONE THAT COMES HOME UNEXPECTED is taken apart by any ship and any building place, too (READING, 0x4d9b50 and 0x42c720, which
+//! every container has), and until row 591 they did so on each PC by themselves. MEASURED (r60on-dayAr-0595w17-1, world 2): the
+//! building place SGP-366 had 50 energy cells more in its hold at 10,428, and at 15,143 1 drone component and 10 smart chips more
+//! among its supplies, on the PC alone that did not work its sector out: together what one transport drone is made of. It had the same
+//! drones at home on both. r60on-dayA-0595w14-1, 58,415: a transport ship with a drone component and 50 cells among its supplies on
+//! one PC alone. So taking apart is told of whoever has a name for all (`leaves`): the owner tells, and every PC does it in the
+//! record's step. `X4MP_DRONES_APART=0`, the host's: stations and supply ships alone, as before.
+//! `sown_su_others`: what the others took apart so, and `sown_su_gone`: told of somebody who was not there any more, both the same
+//! on every PC and part of this. NOT COVERED: what such ships and places MAKE of these wares, each PC by its own numbers of drones.
+//! `sown_su_alone`, each PC's own, counts that in sectors with an owner: unlike numbers say that it parts their supplies.
+//!
 //! WHICH DRONES ARE OUT is told without those in traffic that one PC alone has (`traffic`), but X4 counts these as out, too.
 //! And of a kind it has too many of X4 takes apart only what is at home (READING, 0x429ad0). MEASURED (near34-wheelred, between
 //! 13,621 and 13,640; all else in step to the end): one PC had what one drone more is made of among its supplies, and 50 energy
@@ -49,18 +60,20 @@
 //! answers X4 would have given otherwise.
 //! Not covered: ships of other factions, whose missiles no script of X4's asks for; and what a script or a player's click
 //! has just added or taken, until the next record, but for what a ship lays out.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::c::Opaque;
 use x4::data::component;
 use x4::data::property_path::proposed as property_path;
+use x4::data::ware_amounts::proposed::COUNT;
 use x4::{Address, Cell, Row, gate, guard, lockstep, registry};
 
 use super::events::count;
 use super::stores::{self, THINGS, Thing, Things};
 use super::trade::sites::{self, Site};
 use super::wanted::x4s;
-use super::{Decides, built, decides, hurt, leave, local, pilot, records, stock, trade};
+use super::{Decides, built, decides, hurt, leave, local, pilot, records, stock, trade, turns};
 use crate::players::factions::faction_present;
 
 /// X4 adds what the station `station` wants for its supplies to what it buys: the station, the list.
@@ -174,6 +187,18 @@ static ASKED: [Cell<[u64; 2]>; TOLD_LATELY] = [const { Cell::new([0; 2]) }; TOLD
 static WAITED: AtomicU64 = AtomicU64::new(0);
 /// Things taken apart in the step of a record: the same on every PC.
 static APART: AtomicU64 = AtomicU64::new(0);
+/// Those of ships and places that are no stations and have no offers.
+static OTHERS: AtomicU64 = AtomicU64::new(0);
+/// Told of somebody who was gone by then: the same on every PC.
+static GONE: AtomicU64 = AtomicU64::new(0);
+/// What ships and places without offers made by themselves here, in sectors with an owner: each PC has its own.
+static ALONE: AtomicU64 = AtomicU64::new(0);
+/// The switch of `leaves` for whoever has no offers,
+const SWITCH: &CStr = c"X4MP_DRONES_APART";
+/// and whether it is on.
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// In a container: its list of the wares kept for supplies, null without any (READING, 0x428970).
+const WARES: usize = 0xad0;
 
 /// X4's numbers of what a script asks for: `ammostorage`, `units` and `availableunits`, which are those that are not out.
 const ASKED_FOR: [u32; 3] = [0x29, 0x532, 0x48];
@@ -197,7 +222,8 @@ pub(super) fn forget() {
         .for_each(|own| own.store(0, Relaxed));
     KEPT.whose.iter().for_each(|own| own.set((0, 0)));
     ASKED.iter().for_each(|own| own.set([0; 2]));
-    APART.store(0, Relaxed);
+    [&APART, &OTHERS, &GONE].into_iter().for_each(|own| own.store(0, Relaxed));
+    IS_ON.store(turns::number(SWITCH) != Some(0), Relaxed);
     SUM.store(0, Relaxed);
     BEGUN.store(0, Relaxed);
 }
@@ -335,11 +361,21 @@ pub(super) extern "C" fn on_wish(station: Address, list: Address) -> usize {
 /// The key of `station` when it does nothing about its supplies by itself, 0 when its owner is another PC. None: it lies in
 /// a sector of everybody's, or nobody else has it.
 fn waits(station: Address) -> Option<u64> {
-    let there = decides(local::sector_key(station.value()));
-    if there == Decides::Everyone || !stock::has_offers(station) {
+    if stock::has_offers(station) { told_of(station) } else { None }
+}
+
+/// See `waits`; this is asked where `object` is to take something apart, and holds for whoever has a name for all.
+fn leaves(object: Address) -> Option<u64> {
+    if IS_ON.load(Relaxed) { told_of(object) } else { waits(object) }
+}
+
+/// See `waits`, whatever `object` is.
+fn told_of(object: Address) -> Option<u64> {
+    let there = decides(local::sector_key(object.value()));
+    if there == Decides::Everyone {
         return None;
     }
-    let key = leave::key_told(runtime_of(station))?;
+    let key = leave::key_told(runtime_of(object))?;
     count(&WAITED);
     Some(if there == Decides::Here { key } else { 0 })
 }
@@ -349,10 +385,33 @@ fn make(station: Address) -> usize {
     as_told(station, || sites::original::<MakeFn>(Site::Supplies)(station))
 }
 
+/// See `make`, for a `station` that does it on each PC by itself: what it has more of then is counted where its sector has an
+/// owner. Most keep no such wares and are not looked at.
+fn make_here(station: Address) -> usize {
+    let wares = station.offset(WARES).load_plain::<Address>();
+    let is_watched = !wares.is_null()
+        && wares.offset(COUNT).load_plain::<usize>() != 0
+        && !stock::has_offers(station)
+        && decides(local::sector_key(station.value())) != Decides::Everyone;
+    let before = is_watched.then(|| stores::counted(station)).flatten();
+    let answer = make(station);
+    if let Some((before, now)) = before.and_then(|before| Some((before, stores::counted(station)?))) {
+        ALONE.fetch_add(more(now.all(), before.all()), Relaxed);
+    }
+    answer
+}
+
+/// So many things more there are by `own` than by `told`.
+pub(super) fn more(own: &[Thing], told: &[Thing]) -> u64 {
+    let mut many = 0;
+    stores::each_apart(own, told, true, |own, told| many += u64::from(own.all.saturating_sub(told.all)));
+    many
+}
+
 /// The wares `station` keeps for its supplies have changed, or one of its drones came home.
 pub(super) extern "C" fn on_make(station: Address) -> usize {
     match waits(station) {
-        None => return make(station),
+        None => return make_here(station),
         Some(key) if key != 0 && stock::is_due(&ASKED, key, gate::tick()) => {
             records::tell(trade::SUPPLY, &[key, 0, 0, 0, 0, 0, 0, 0]);
         }
@@ -399,7 +458,7 @@ pub(super) extern "C" fn on_apart(
     let Some(name) = stores::name_of(thing) else {
         return own();
     };
-    match waits(station) {
+    match leaves(station) {
         None => return own(),
         Some(0) => {}
         Some(key) => {
@@ -412,10 +471,17 @@ pub(super) extern "C" fn on_apart(
 /// Do `trade::APART`.
 pub(super) fn go_apart(numbers: &records::Numbers) -> Option<()> {
     let [key, name, number, marks, ..] = *numbers;
-    let (station, thing) = (leave::here(key)?, stores::macro_of(name)?);
+    let Some(station) = leave::here(key) else {
+        count(&GONE);
+        return Some(());
+    };
+    let thing = stores::macro_of(name)?;
     let [a, b, c] = unpacked(marks);
     sites::original::<ApartFn>(Site::Apart)(station, thing, number as u32, 0, a, b, c);
     APART.fetch_add(number, Relaxed);
+    if !stock::has_offers(station) {
+        OTHERS.fetch_add(number, Relaxed);
+    }
     Some(())
 }
 
@@ -579,6 +645,13 @@ pub(super) fn fields(row: &mut Row<'_>) {
     }
     row.hex_u64("sown_sp_sum", SUM.load(Relaxed));
     row.hex_u64("sown_sp_begun", BEGUN.load(Relaxed));
+}
+
+/// The part of the row with the youngest counters.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    for (name, own) in [("sown_su_others", &OTHERS), ("sown_su_gone", &GONE), ("sown_su_alone", &ALONE)] {
+        row.u64(name, own.load(Relaxed));
+    }
 }
 
 /// The part of `PERF_FRESH`: what scripts are told of it. All but the last are the same on every PC.

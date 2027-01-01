@@ -2,7 +2,7 @@
 use x4::Address;
 
 use super::Decides;
-use super::ways::{grain, heard, only, root, speaks};
+use super::ways::{beside, grain, heard, only, root, speaks};
 
 /// X4 takes the first of the two that the beginning is in, and only the first when a way ends in what it begins in.
 #[test]
@@ -32,6 +32,23 @@ fn one_pc_speaks_for_all() {
         assert_eq!(all(|_| Decides::Everyone), usize::from(first != 0));
         assert_eq!(all(|own| if own == 3 { Decides::Here } else { Decides::Elsewhere }), 1);
         assert!(first == 0 || speaks(Decides::Everyone, first, first));
+    }
+}
+
+/// Somebody stands beside those who go on by one PC's word where every PC asks about a place nobody owns, and nowhere else is it
+/// looked for.
+#[test]
+fn who_stands_beside_one_is_looked_for_only_where_it_counts() {
+    assert_eq!(beside(Decides::Everyone, true, || Some(7)), Some(7));
+    assert_eq!(beside(Decides::Everyone, true, || None), None);
+    let never = || unreachable!("nobody is looked for");
+    for (decides, is_common) in [
+        (Decides::Everyone, false),
+        (Decides::Here, true),
+        (Decides::Elsewhere, true),
+        (Decides::Here, false),
+    ] {
+        assert_eq!(beside(decides, is_common, never), None);
     }
 }
 

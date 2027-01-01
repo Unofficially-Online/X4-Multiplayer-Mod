@@ -15,7 +15,8 @@
 //! That costs more than it saves, so only the games that prove it name it; 1 reads in the wait alone.
 //! NOT for a sector that is handed over, whose ships may fly while it is read, and not while a save, somebody who joins or a
 //! resync is near (`QUIET`).
-//! `X4MP_SECTOR_WAIT`: 0 as before (unset, until these games had no difference), 1, 2. Each PC may have its own.
+//! `X4MP_SECTOR_WAIT`: 0 as before (unset, until these games had no difference), 1, 2. Each PC may have its own. By turns in one
+//! game: `X4MP_AB_OF=sector_wait` (`perf::ab`); a sector that was left in an on half is still read in the waits behind it.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -24,6 +25,8 @@ use x4::{Row, gate, os};
 use super::pieces::us_since;
 use super::turns::{self, Doors};
 use super::{carried, hold, saves, travel};
+use crate::determinism::flight::spline_phase::beside;
+use crate::perf::ab::{self, Change};
 use crate::presentation::render::render_frames;
 
 /// See the head.
@@ -75,6 +78,9 @@ static US: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 /// and the microseconds of these portions: by so much the next steps began later at most.
 static LATE_US: AtomicU64 = AtomicU64::new(0);
+/// Waits in which nothing was read, for X4's thread still worked out ships' routes (`X4MP_ROUTES_BESIDE`): none are expected, it
+/// is home before X4's job engine, and both waits lie behind that.
+static ROUTES: AtomicU64 = AtomicU64::new(0);
 /// Orders carried out in waits: their ships were given them behind the turns. Goal 0.
 static ORDERS: AtomicU64 = AtomicU64::new(0);
 /// Objects compared,
@@ -89,7 +95,9 @@ pub(super) fn forget() {
     MODE.store(turns::number(SWITCH).filter(|&mode| mode <= TWICE).unwrap_or(OFF), Relaxed);
     IS_LEFT.store(false, Relaxed);
     EACH_US.store(FIRST_US, Relaxed);
-    let all = [&OPEN, &KEPT, &NOW, &LAST_US, &SPARED, &LOUD, &LEFT, &NONE, &PORTIONS, &US, &LATE, &LATE_US];
+    let all = [
+        &OPEN, &KEPT, &NOW, &LAST_US, &SPARED, &LOUD, &LEFT, &NONE, &PORTIONS, &US, &LATE, &LATE_US, &ROUTES,
+    ];
     all.into_iter().chain([&ORDERS, &COMPARED, &UNLIKE]).chain(&FIRST).for_each(|own| own.store(0, Relaxed));
 }
 
@@ -111,7 +119,7 @@ pub(super) const fn of_late(each: u64, us: u64) -> u64 {
 /// See `is_quiet`. Every step asks.
 fn is_quiet_now(tick: u64) -> bool {
     let is_near = saves::is_on() || hold::is_near() || travel::all_leave() || travel::hurries();
-    if is_near || travel::is_quick_now() {
+    if is_near || travel::others_rest() {
         LOUD.store(tick, Relaxed);
     }
     is_quiet(tick, LOUD.load(Relaxed))
@@ -136,7 +144,7 @@ pub(super) fn closes(doors: &Doors) {
 
 /// Behind step `tick`: a sector that stands still was chosen and listed just now. It is left for the wait.
 pub(super) fn takes(tick: u64) -> bool {
-    if MODE.load(Relaxed) == OFF || !is_quiet_now(tick) {
+    if MODE.load(Relaxed) == OFF || !ab::on(Change::SectorWait) || !is_quiet_now(tick) {
         return false;
     }
     let spared = SPARED.load(Relaxed);
@@ -169,6 +177,10 @@ pub(crate) fn read(room: u64) -> bool {
     let is_twice = MODE.load(Relaxed) == TWICE;
     let looked = if is_twice { KEPT.load(Relaxed).saturating_sub(1) } else { PORTION.into() };
     let may = tick != 0 && looked != 0 && fits(room, EACH_US.load(Relaxed)) && gate::on_frame_thread();
+    if may && beside::is_out() {
+        ROUTES.fetch_add(1, Relaxed);
+        return false;
+    }
     if !may || render_frames::passes_run() {
         LAST_US.store(0, Relaxed);
         return false;
@@ -217,7 +229,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_iw_left", LEFT.load(Relaxed)).u64("sown_iw_none", NONE.load(Relaxed));
     row.u64("sown_iw_portions", PORTIONS.load(Relaxed)).u64("sown_iw_us", US.load(Relaxed));
     row.u64("sown_iw_late", LATE.load(Relaxed)).u64("sown_iw_late_us", LATE_US.load(Relaxed));
-    row.u64("sown_iw_orders", ORDERS.load(Relaxed));
+    row.u64("sown_iw_orders", ORDERS.load(Relaxed)).u64("sown_iw_routes", ROUTES.load(Relaxed));
     row.u64("sown_iw_twice", COMPARED.load(Relaxed)).u64("sown_iw_unlike", UNLIKE.load(Relaxed));
     row.hex_u64("sown_iw_first", FIRST[0].load(Relaxed));
     row.hex_u64("sown_iw_parts", FIRST[1].load(Relaxed));

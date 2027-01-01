@@ -152,6 +152,7 @@ static uintptr_t hitn_cast(void *system, unsigned char *result, const float *ori
     uintptr_t value =
             original(system, result, origin, ray, HITN_TAIL(&tail)); /* exactly once, all fifteen arguments */
     if (bullet && result) {
+        hitn_border_cast(bullet, result);
         hitn_after_cast(original, bullet, system, result, origin, ray, &tail);
     }
     return value;

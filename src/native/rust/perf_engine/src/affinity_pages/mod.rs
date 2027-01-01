@@ -131,10 +131,13 @@ pub fn mode() -> u32 {
     }
 }
 
-/// Intel's fast and slow cores are left to the system unless the switch is set by hand: no PC of that kind has timed
-/// the pins yet, and the system's own scheduler knows which cores are the fast ones.
+/// Left to the system unless the switch is set by hand. Intel's fast and slow cores: no PC of that kind has timed the pins yet,
+/// and the system's own scheduler knows which cores are the fast ones. And a PC whose equal cores share one cache: MEASURED
+/// (29 Dec, 8 cores, one X4 with the pins and one without, then the other way round), without them the path pass is 0.6 ms a
+/// step shorter, for a helper held to one core waits when that core is busy. Where there are two caches the pins stay: they
+/// keep the step in one of them, and nobody has timed it without.
 const fn left_alone(kind: TopologyKind, by_itself: bool) -> bool {
-    by_itself && matches!(kind, TopologyKind::Hybrid)
+    by_itself && matches!(kind, TopologyKind::Hybrid | TopologyKind::Homogeneous)
 }
 
 /// Publish the computed `PlacementPlan` and topology archetype for status-row reporting.
@@ -345,13 +348,14 @@ pub fn restore() -> bool {
     true
 }
 
-/// Append compact `aff*` telemetry fields when `X4MP_CORE_ISOLATION` is active, or that a hybrid PC was left alone.
+/// Append compact `aff*` telemetry fields when `X4MP_CORE_ISOLATION` is active, or that the PC was left alone.
 pub fn fields(row: &mut Row<'_>) {
     let current = MODE.load(Relaxed);
     if current == UNREAD || current == 0 {
-        if left_alone(TopologyKind::from_u32(KIND.load(Relaxed)), BY_ITSELF.load(Relaxed)) {
+        let kind = TopologyKind::from_u32(KIND.load(Relaxed));
+        if left_alone(kind, BY_ITSELF.load(Relaxed)) {
             row.u64("aff", 0);
-            row.text("aff_k", TopologyKind::Hybrid.as_str());
+            row.text("aff_k", kind.as_str());
         }
         return;
     }

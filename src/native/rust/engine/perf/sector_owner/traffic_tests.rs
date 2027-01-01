@@ -7,11 +7,11 @@ use x4::data::{zone, zone_traffic_container as network};
 
 use super::traffic::{
     drones_in, goes_on, is_a_scripts, is_in, is_in_another, is_nobodys, is_on, is_theirs, lets_go, others_in,
-    trade_of, turn_in,
+    returning, runs_out, trade_of, turn_in,
 };
 
 /// Words of X4's memory that stay where they are.
-type Words = Box<[usize]>;
+pub(super) type Words = Box<[usize]>;
 
 /// `count` words, all 0.
 fn words(count: usize) -> Words {
@@ -22,11 +22,11 @@ fn at(own: &[usize]) -> usize {
     own.as_ptr() as usize
 }
 
-extern "C" fn is_repair(_: Address, kind: u32) -> u8 {
+pub(super) extern "C" fn is_repair(_: Address, kind: u32) -> u8 {
     [1, 5, 6, 8].contains(&kind).into()
 }
 
-extern "C" fn is_build(_: Address, kind: u32) -> u8 {
+pub(super) extern "C" fn is_build(_: Address, kind: u32) -> u8 {
     [1, 2, 5, 8].contains(&kind).into()
 }
 
@@ -38,16 +38,16 @@ extern "C" fn is_fight(_: Address, kind: u32) -> u8 {
     [1, 4, 5].contains(&kind).into()
 }
 
-extern "C" fn is_trade(_: Address, kind: u32) -> u8 {
+pub(super) extern "C" fn is_trade(_: Address, kind: u32) -> u8 {
     [1, 7].contains(&kind).into()
 }
 
 /// What answers which kind a traffic is of.
-type Kind = extern "C" fn(Address, u32) -> u8;
+pub(super) type Kind = extern "C" fn(Address, u32) -> u8;
 
 /// A traffic of this `kind` with one of the ship `runtime` in it, which has `many` drones of the macro `thing` there. `all`
 /// keeps its memory.
-fn traffic(all: &mut Vec<Words>, kind: Kind, runtime: usize, many: usize, thing: usize) -> usize {
+pub(super) fn traffic(all: &mut Vec<Words>, kind: Kind, runtime: usize, many: usize, thing: usize) -> usize {
     let mut keep = |own: Words| {
         all.push(own);
         at(&all[all.len() - 1])
@@ -69,7 +69,7 @@ fn traffic(all: &mut Vec<Words>, kind: Kind, runtime: usize, many: usize, thing:
 }
 
 /// A zone with these `traffics` in its list; `is_here`: X4 has them in the list's own room.
-fn zone_with(all: &mut Vec<Words>, traffics: &[usize], is_here: bool) -> Address {
+pub(super) fn zone_with(all: &mut Vec<Words>, traffics: &[usize], is_here: bool) -> Address {
     let mut list = words(network::proposed::OBJECTS_COUNT / 8 + 1);
     let first = network::proposed::OBJECTS / 8;
     let own_room = network::proposed::OBJECTS_INLINE_CAPACITY as usize;
@@ -123,19 +123,65 @@ fn the_drones_of_a_ship_are_found() {
     let empty = words(zone::proposed::TRAFFIC_CONTAINER / 8 + 1);
     let mut found = vec![];
     let zones = zones.into_iter().chain([Address::new(at(&empty))]);
-    drones_in(zones, 5, |thing, many| found.push((thing.value(), many)));
+    drones_in(zones, 5, None, |thing, many| found.push((thing.value(), many)));
     assert_eq!(found, [(0x1000, 3), (0x2000, 2)]);
 }
 
-/// A traffic goes on until its time to be over has come; below 0 it has none.
+/// THE FAULT: the owner told a drone as out that had built and was on its way home. It took the drone home, and the others counted
+/// it as out for good. One that still builds is out for everybody.
+#[test]
+fn who_has_built_and_is_on_the_way_home_is_not_told_as_out() {
+    let mut all = vec![];
+    let there = [traffic(&mut all, is_build, 5, 4, 0x1000), traffic(&mut all, is_build, 5, 2, 0x2000)];
+    Address::new(there[0] + 0xe0).store_plain(99.5f64);
+    let zone = zone_with(&mut all, &there, true);
+    let of = |home: Option<f64>| {
+        let mut found = vec![];
+        drones_in([zone].into_iter(), 5, home, |thing, many| found.push((thing.value(), many)));
+        found
+    };
+    assert_eq!(of(Some(100.0)), [(0x1000, 4)]);
+    assert!(of(Some(99.0)).is_empty() && of(None).is_empty());
+}
+
+/// On their way home are the drones of a traffic that is over, whatever they did, but for those that bring goods: these have a
+/// deal to end. Not those of one that goes on, nor those that are nobody's.
+#[test]
+fn the_drones_on_their_way_home_are_found() {
+    let mut all = vec![];
+    let mut is_over = |kind: Kind, runtime: usize, many: usize| {
+        let own = traffic(&mut all, kind, runtime, many, 0x1000 + runtime);
+        Address::new(own + 0xe0).store_plain(99.5f64);
+        own
+    };
+    let mut there = vec![
+        is_over(is_repair, 5, 3),
+        is_over(is_build, 6, 2),
+        is_over(is_trade, 7, 4),
+        is_over(is_fight, 0, 1),
+        is_over(is_repair, 8, 0),
+    ];
+    there.push(traffic(&mut all, is_repair, 9, 1, 0x1009));
+    let zone = zone_with(&mut all, &there, true);
+    let mut found = vec![];
+    returning(zone, 100.0, |_, home, thing, many| found.push((home, thing.value(), many)));
+    assert_eq!(found, [(5, 0x1005, 3), (6, 0x1006, 2)]);
+    found.clear();
+    returning(zone, 99.0, |_, home, thing, many| found.push((home, thing.value(), many)));
+    assert!(found.is_empty());
+}
+
+/// A traffic goes on until its time to be over has come; below 0 it has none. It runs out while it has one that is to come.
 #[test]
 fn a_traffic_that_is_over_is_left_alone() {
     let mut own = words(0x290 / 8);
     let mut goes = |over: f64| {
         own[0xe0 / 8] = over.to_bits() as usize;
-        goes_on(Address::new(at(&own)), 100.0)
+        let own = Address::new(at(&own));
+        [goes_on(own, 100.0), runs_out(own, 100.0)]
     };
-    assert_eq!([goes(-1.0), goes(100.5), goes(100.0), goes(0.0)], [true, true, false, false]);
+    let all = [goes(-1.0), goes(100.5), goes(100.0), goes(0.0)];
+    assert_eq!(all, [[true, false], [true, true], [false, false], [false, false]]);
 }
 
 /// A set of X4's at `set`, with these runtime IDs in their order: the first hangs on the second, the third on that, too, and any

@@ -163,7 +163,7 @@ pub(super) const fn came(itself: bool, above: bool, aboard: bool, is_person: boo
 }
 
 /// What the live thing at `own` is in, from the nearest on.
-fn above(own: Address) -> impl Iterator<Item = Address> {
+pub(super) fn above(own: Address) -> impl Iterator<Item = Address> {
     let parent = |of: &Address| {
         of.offset(component::PARENT.offset).read::<Address>().filter(|parent| !parent.is_null())
     };

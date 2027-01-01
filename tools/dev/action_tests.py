@@ -19970,6 +19970,141 @@ class LiveStream:
 SCENARIOS[LiveStream.name] = LiveStream
 
 
+class StreamBar:
+    """A player's report (31 Dec): after a live stream the bar at the top of the screen (X4's TopLevelMenu, its tabs) was gone
+    until the player had got up and sat down again. Two players far apart. The streamer (--presser) opens the stream as a
+    person does: the map, the right click on a ship, Live Stream; holds it; ends it by Escape (--end map: by the map's key);
+    then touches nothing. Each streamer's reading is a MENU_STATE row and a picture of both windows: before, during, after,
+    at the end. Wanted: the bar is open before and after (--docked: Ship Interactions), one row UI_REPLAY_SEAT at=scene in
+    the streamer's log and none in the other's, and the other player's own menus the same all the time. --open key: X4's
+    cinematic camera key instead of the map. --cure off: the red twin, the same scene with native_gate_scene_bar=false; it
+    passes when the bar is gone after the stream, with no menu_close word of its own. The pictures (HUD and bar as before
+    the stream; nothing of it on the other screen) are for a person to read."""
+    name = 'streambar'
+    minutes = 4
+    marks = ('before', 'during', 'after', 'end')
+    LIMIT = 6000
+    STOP_SCENE, MAP_KEY = 0xa5, 0x71     # X4's keys that end a full-screen scene: Escape, and the map's while one runs
+    sets = Hack.sets
+
+    @staticmethod
+    def more_sets(a):
+        return [] if a.cure == 'on' else ['native_gate_scene_bar=false']
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--presser', type=int, choices=(1, 2), default=2, help='the player who opens the live stream')
+        s.add_argument('--open', choices=('map', 'key'), default='map', help="the map's Live Stream, or X4's cinematic camera key")
+        s.add_argument('--end', choices=('escape', 'map'), default='escape', help='the key that ends the stream')
+        s.add_argument('--docked', action='store_true', help='the streamer docks first')
+        s.add_argument('--station', default=Hack.STATION, help='--docked: saved ID of the station')
+        s.add_argument('--hold', type=int, default=300, help='ticks of the stream before the key')
+        s.add_argument('--cure', choices=('on', 'off'), default='on', help='off: the red twin, native_gate_scene_bar=false')
+
+    @staticmethod
+    def length(a):
+        return 9 if a.docked else StreamBar.minutes
+
+    @staticmethod
+    def limit(a):
+        return 14000 if a.docked else StreamBar.LIMIT
+
+    @staticmethod
+    def chain(k, a):
+        if k != a.presser:
+            steps = [('before', 'op', 'menu_state', 'before')]
+            span, every = (a.hold + 10500, 600) if a.docked else (a.hold + 1200, 150)
+            for i in range(span // every):
+                steps += [('o%d_w' % i, 'wait', every), ('o%d' % i, 'op', 'menu_state', 'other')]
+            return steps
+        key = lambda code: ('op', 'input_local', 'action', code, 0)      # noqa: E731
+        steps = [('dock', 'until', '^docked', 'dock_station', a.station, 9000), ('dock_w', 'wait', 240)] if a.docked else []
+        steps += [('before', 'op', 'menu_state', 'before'), ('before_w', 'wait', 150)]       # its picture: no map on it yet
+        if a.open == 'map':
+            steps += [('map', 'op', 'menu_open', 'MapMenu'), ('map_up', 'poll', '^shown=true', 5, 300, 'menu_look', 'MapMenu'),
+                      ('map_w', 'wait', 60), ('stream', 'op', 'interact_do', k, 'livestream')]
+        else:
+            steps += [('stream',) + key(LiveStream.CINEMATIC_KEY)]
+        steps += [('stream_w', 'wait', 60), ('during', 'op', 'menu_state', 'during'), ('hold', 'wait', a.hold),
+                  ('stop',) + key(StreamBar.STOP_SCENE if a.end == 'escape' else StreamBar.MAP_KEY), ('stop_w', 'wait', 90)]
+        if a.end == 'map':      # that key opens the map too; its own close brings the bar
+            steps += [('map_seen', 'op', 'menu_state', 'map'), ('map_off', 'op', 'menu_close', 'MapMenu'), ('map_off_w', 'wait', 60)]
+        return steps + [('after', 'op', 'menu_state', 'after'), ('after_w', 'wait', 300), ('end', 'op', 'menu_state', 'end')]
+
+    @staticmethod
+    def watch(a):
+        return []
+
+    @staticmethod
+    def plan(a):
+        # the other player is put into another cluster (canonical: in every plan at one tick), then both begin at one tick
+        warp = (100, 'sector_warp', 3 - a.presser) + LiveStream.APART
+        return [[warp, (360, 'chain', StreamBar.limit(a), StreamBar.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def state(client, step):
+        """The MENU_STATE of a step: {'open': ..., 'top': ..., 'docked': ..., 'full': ..., 'scene': ...}, {} without one."""
+        row = last_answer(client, step)
+        return dict(re.findall(r'(\w+)=(\S+)', row['text'])) if row else {}
+
+    @staticmethod
+    def report(check, clients, a):
+        p, o = a.presser, 3 - a.presser
+        bar, held_by = ('DockedMenu', 'docked') if a.docked else ('TopLevelMenu', 'top')
+        states = {step: StreamBar.state(clients[p], step) for step in ('before', 'during', 'after', 'end')}
+
+        def words(s):
+            return ' '.join('%s=%s' % (key, s.get(key, '-')) for key in ('open', 'top', 'docked', 'full', 'scene'))
+
+        def there(s):
+            return bar in s.get('open', '').split(',') and s.get(held_by) == 'true' and s.get('full') == 'false'
+
+        check('before', there(states['before']), "player %d's %s before the stream: %s" % (p, bar, words(states['before'])))
+        sent = last_answer(clients[p], 'stream')
+        ok = bool(sent) and (a.open == 'key' or 'clicked' in sent['text'] and 'error=' not in sent['text'])
+        check('stream', ok, 'player %d, %s: %s' % (p, "the map's Live Stream" if a.open == 'map' else 'the cinematic camera key', shown(clients[p], 'stream')))
+        check('during', states['during'].get('full') == 'true' and states['during'].get('scene') == str(p),
+              "a full-screen scene of player %d's runs: %s" % (p, words(states['during'])))
+        red = a.cure == 'off' and not a.docked and a.end == 'escape'     # X4 itself brings the dock menu back, and the map's close the bar
+        for step in ('after', 'end'):
+            s = states[step]
+            if red:
+                check('red', s.get('open') == '-' and s.get('top') == 'false' and s.get('full') == 'false',
+                      "without the cure the bar is gone ('%s'): %s" % (step, words(s)))
+            else:
+                check(step, there(s), "player %d's %s after the stream: %s" % (p, bar, words(s)))
+        other = [StreamBar.state(clients[o], step) for step in clients[o]['steps'] if step == 'before' or re.match(r'o\d+$', step)]
+        menus = sorted({(s.get('open'), s.get('top'), s.get('docked')) for s in other}, key=str)
+        check('other', len(other) > 2 and len(menus) == 1, "player %d's own menus over %d readings (one kind wanted): %s" % (o, len(other), menus))
+
+    @staticmethod
+    def logs_report(check, logs, a):
+        p, o = a.presser, 3 - a.presser
+        marks = ('UI_REPLAY_SEAT tick=', 'MENU_STATE at=', 'UI_REPLAY_LOCAL what=AddUITriggeredEvent args=TopLevelMenu/', 'UI_REPLAY_APPLIED tick=')
+        rows = {k: [text for _, text in gate_rows(logs[k - 1], marks)] for k in PLAYERS}
+        asked = {k: [x for x in rows[k] if x.startswith('UI_REPLAY_SEAT') and ' at=scene ' in x] for k in PLAYERS}
+        check('asked', len(asked[p]) == (a.cure == 'on') and not asked[o],
+              "the question at the scene's end, client %d: %s; client %d: %s" % (p, asked[p] or 'none', o, asked[o] or 'none'))
+        if a.cure == 'on' and not a.docked and a.end == 'escape':
+            check('opened', bool(asked[p]) and asked[p][-1].endswith('opened:TopLevelMenu'), 'the bar was opened again by it: %s' % (asked[p] or 'no row'))
+        # What took the bar: between the reading before the stream and the one during it, its openings on this screen and its
+        # own closes. An opening with no close after it was ended by the stream call's autoclose, which says no word.
+        at = [next((i for i, x in enumerate(rows[p]) if x.startswith('MENU_STATE at=%s ' % step)), None) for step in ('before', 'during')]
+        if None in at:
+            check.note('took', 'no reading before and during the stream')
+            return
+        part = ['opened' if x.startswith('UI_REPLAY_LOCAL') else 'closed' for x in rows[p][at[0]:at[1]]
+                if x.startswith('UI_REPLAY_LOCAL') or (' slot=%d ' % p in x and 'AddUITriggeredEvent(TopLevelMenu,menu_close)' in x)]
+        text = "the bar's words from 'before' to 'during': %s" % (', '.join(part) or 'none')
+        if a.cure == 'off' and not a.docked and a.open == 'map':
+            check('took', bool(part) and part[-1] == 'opened', text + ' (wanted: the last one an opening, so nothing closed it in the ordinary way)')
+        else:
+            check.note('took', text)
+
+
+SCENARIOS[StreamBar.name] = StreamBar
+
+
 class Hyperion:
     """Each player in a separate sector. Map Teleport to the bridge, Fast Travel to the docked fighter,
     its lift to the deck, the hangar lift up and back, the deck transporter to the bridge and the exit walk.

@@ -93,7 +93,11 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
     if in_window(call, outcome) {
         window_row_write(call, context.class, outcome);
     }
-    update_marks::read(call.out);
+    // A call from inside another one's walk is a part of that one's answer: whether it is made at all hangs on what this
+    // worker has kept (`places_kept`), so it leaves no mark of its own.
+    if c_api::dock_depth() == 0 {
+        update_marks::read(call.site, call.a, call.b, call.out);
+    }
     result
 }
 
@@ -154,6 +158,19 @@ pub fn call_from_x4_frame(call: &Call, vel: Address, include_vel: u8) -> Address
         manager: x4::image::load_global(&pathing_manager::global::INSTANCE),
     };
     call_resolve(call, &context)
+}
+
+/// The 6-arg call once more beside X4's own, for a comparison: its answer alone, no count, no row, no mark.
+pub(super) fn compose_alone(call: &Call, vel: Address) {
+    let context = Context {
+        class: c_api::thread_class(),
+        tls: x4::tls::x4_block(),
+        native: NativeFn::Frame { func: c_api::frame_function(), vel, include_vel: 1 },
+        gtr: c_api::gtr_function(),
+        manager: x4::image::load_global(&pathing_manager::global::INSTANCE),
+    };
+    let mut outcome = Outcome::OUTSIDE;
+    call_compose(&context, call, &mut outcome);
 }
 
 /// Site 22 (`space_box`: `0xe90fd8 -> 0x83b850`) hook body.

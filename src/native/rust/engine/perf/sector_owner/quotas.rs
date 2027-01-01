@@ -35,15 +35,29 @@
 //! owner, only its PC knew. The owner tells how many each station has out (`stores`), so every PC takes that number. MEASURED
 //! in a save of the start of a game: the two are the same for all 515 stations with police, 1,250 drones. And in near13-meet,
 //! 1,857, they were 0 on one PC and 13 on the other, for a reason `craft` tells of.
+//! ITS POLICE GO ON (row 500). Where the traffic of a zone is on when something large comes, X4 gives all its groups an end, makes a
+//! new traffic, and takes the police over into it, they alone, with the end they just got (0x82d680, 0x8bb3c0, 0x8a7300; READING).
+//! From then on the group is over there, and its station sends nobody any more. Where the traffic is off it has no end. While a
+//! sector has an owner it is on only where a player looks on, so that is so on one PC. MEASURED (vm2-day0595t-1, a new world, both
+//! logs): e3e opened in 43,722 with player 1 in it. On his PC alone one traffic had run out and one had begun (`_ended`, `_began`
+//! 1 and 0), and one group more was over (`_late` 1 and 0), with names and number of all groups alike and their states not. In
+//! 43,733 his PC made two small ships there and the other one four, each with shared numbers, and the worlds parted. INFERENCE:
+//! that this group was the police; the log did not show the groups. So in that step such a group has no end, on any PC.
+//! One of a station that is gone ends in that step instead, on every PC: nobody would ever take it back (share-audit).
+//! `sown_qu_police` (`PERF_NEXT`), each PC's own: groups of police that had one until then, above 0 this was needed.
+//! `X4MP_POLICE_GO_ON=0`: they keep it and are counted all the same, for a counter-proof. Not covered: a group X4 has taken away
+//! already, for its end had come and its last ship was through: then `_groups` and `_names` are unlike.
 //! `sown_qu_sent`: kinds of police drones there, the same on every PC. `_sent_put`: those with another number until then, each
 //! PC's own. `_sent_none`: those of a station that is not here, left as they are; must be 0.
 //! WHAT IS SEEN: nothing more than before. All pictures of the sector go and come back anew there anyway, and as many as X4 makes
 //! of the same groups, no longer some of them twice.
 //! `sown_qu_due`, `_settled` (zones: the same number), `_groups`, `_names`, `_states` (all groups, by what they are and
 //! by how far they are) are the same on every PC, or the row SECTOR_OWNER_TRAFFIC of that step names the zone and the group.
-//! `_others`, `_others_sum`: the same of the traffic made for something, a trade or a build, that is not over. Each PC's own: `_ended` traffic
-//! that was running out, `_began` traffic and groups of jobs that had begun later than always, `_moved` groups that stood elsewhere; `_was` is made of the
-//! groups as they were: where it is not the same on every PC, this was needed.
+//! `_others`, `_others_sum`: the same of the traffic made for something, a trade or a build, that is not over, and in `PERF_NEXT`
+//! `_other_last`, the last four of these: `step:zone:whose:how many, and the low half of the hash of what`.
+//! Each PC's own: `_ended` traffic that was running out, `_began` traffic and groups of jobs that had begun later than always,
+//! `_moved` groups that stood elsewhere; `_was` is made of the groups as they were: where it is not the same on every PC, this was
+//! needed.
 //! `sown_qu_gone`: groups that were over and went, each PC's own number. `_most`: how many the fullest traffic has then, the same on
 //! every PC. `_still_on`: zones whose traffic was on in that step, so they were left as they are; must be 0. `_us`: the longest a
 //! sector took, in microseconds.
@@ -52,14 +66,16 @@
 //! no name on every PC; two of them that are alike in all else keep each PC's own order, and `_names` does not show it.
 //! Not covered: a group with an end, such as the drones that build something. X4 counts what is through on the PC where the
 //! traffic is on, and goes by the time elsewhere. All PCs have such a group (`traffic`), but not the same rest of it; the row says so.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{component, r#macro, mass_traffic, std_string, zone};
 use x4::sync::X4Lock;
-use x4::{Address, Cell, Row, gate, image, lockstep, os, registry};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, os, registry};
 
 use super::ahead::now;
 use super::events::count;
+use super::lasts::Lasts;
 use super::pieces::us_since;
 use super::trade::holds;
 use super::wrote;
@@ -178,8 +194,29 @@ static SUMS: [(&str, &AtomicU64); 4] = [
     ("sown_qu_was", &WAS),
 ];
 
+/// `0`: a station's police keep the end X4 gave them.
+const SWITCH: &CStr = c"X4MP_POLICE_GO_ON";
+/// See `SWITCH`.
+static GO_ON: AtomicBool = AtomicBool::new(true);
+/// See `sown_qu_police`.
+static POLICE: AtomicU64 = AtomicU64::new(0);
+
+/// See `sown_qu_other_last`.
+static OTHER_LAST: Lasts<4, 4> = Lasts::new();
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_qu_police", POLICE.load(Relaxed));
+    OTHER_LAST.field(row, "sown_qu_other_last");
+}
+
 /// Another session begins.
 pub(super) fn forget() {
+    POLICE.store(0, Relaxed);
+    OTHER_LAST.clear();
+    let mut text = [0_u8; 2];
+    let length = net::environment_variable(SWITCH, &mut text) as usize;
+    GO_ON.store(text.get(..length) != Some(b"0"), Relaxed);
     ALL.iter().chain(&MORE).chain(&SUMS).for_each(|(_, own)| own.store(0, Relaxed));
 }
 
@@ -394,7 +431,7 @@ fn makes_alike(zone: Address, now: f64) {
         let station = registry::find(station).filter(|_| holds::is_holder(station))?;
         stores::out_of(Address::of(station), thing)
     };
-    alone(own, || sends(own, kind, out));
+    alone(own, || sends(own, now, kind, out));
     let began = own.offset(BEGAN);
     if began.load_plain::<f64>() >= 0.0 {
         began.store_plain(-1.0_f64);
@@ -406,10 +443,12 @@ fn makes_alike(zone: Address, now: f64) {
     settles(zone, own, now);
 }
 
-/// Each station has as many drones of its own in the `traffic` there as it has `out`, asked by its runtime ID and their macro. Such a
-/// group is the only one of macros (`kind`) that is somebody's and has no way of its own.
+/// Each station has as many drones of its own in the `traffic` there as it has `out`, asked by its runtime ID and their macro, and
+/// goes on sending them; those of one that is not there (None) end `now`. Such a group is the only one of macros (`kind`) that is
+/// somebody's and has no way of its own.
 pub(super) fn sends(
     traffic: Address,
+    now: f64,
     kind: impl Fn(Address) -> Option<Address>,
     out: impl Fn(u64, Address) -> Option<u32>,
 ) {
@@ -418,11 +457,14 @@ pub(super) fn sends(
         if whose == 0 || from != 0 || to != 0 {
             continue;
         }
+        let (mut is_police, mut is_gone) = (false, false);
         for quota in traffic::list(group.offset(QUOTAS)).take(QUOTAS_MOST) {
             let Some(thing) = kind(quota) else { continue };
+            is_police = true;
             count(&SENT);
             let Some(many) = out(whose, thing).map(u64::from) else {
                 count(&SENT_NONE);
+                is_gone = true;
                 continue;
             };
             let own = quota.offset(MANY);
@@ -430,6 +472,16 @@ pub(super) fn sends(
                 own.store_plain(many);
                 count(&SENT_PUT);
             }
+        }
+        if !is_police {
+            continue;
+        }
+        let end = group.offset(TIMES + size_of::<f64>());
+        if end.load_plain::<f64>() >= 0.0 {
+            count(&POLICE);
+        }
+        if GO_ON.load(Relaxed) {
+            end.store_plain(if is_gone { now } else { -1.0 });
         }
     }
 }
@@ -490,6 +542,12 @@ fn settles(zone: Address, own: Address, now: f64) {
         };
         // X4 lists the traffic of a zone in the order each PC made it in.
         note("other", name, all);
+        for own in all.iter() {
+            let at = Address::new(own.at);
+            let thing = traffic::list(at.offset(QUOTAS)).next().map_or(0, thing_of);
+            let whose = key(at.offset(PLACES[2]).read::<u64>().unwrap_or(0));
+            OTHER_LAST.add([gate::tick(), name, whose, (own.many << 32) | (thing & 0xffff_ffff)]);
+        }
         let [names, states] = sums(all);
         OTHERS.fetch_add(all.len() as u64, Relaxed);
         OTHERS_SUM.fetch_add(with(with(name, names), states), Relaxed);

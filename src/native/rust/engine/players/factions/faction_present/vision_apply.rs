@@ -24,6 +24,8 @@ static SEEN_TICKS: [AtomicU32; SEEN_SLOTS * COMPANIES] =
     [const { AtomicU32::new(0) }; SEEN_SLOTS * COMPANIES];
 /// Per seen object a bit for each company that takes it for a new one when it sees it next (`look_anew`).
 static SEEN_ANEW: [AtomicU8; SEEN_SLOTS] = [const { AtomicU8::new(0) }; SEEN_SLOTS];
+/// Per seen object a bit for each company from 2 on that had it in sight when it was asked last (`out_of_sight`).
+static SEEN_HELD: [AtomicU8; SEEN_SLOTS] = [const { AtomicU8::new(0) }; SEEN_SLOTS];
 /// The assets that are a company's radar source: runtime IDs, 0 an empty place (the owner update writes).
 static SOURCE_IDS: [AtomicU64; SOURCE_SLOTS] = [const { AtomicU64::new(0) }; SOURCE_SLOTS];
 /// The company of each source, 0 none (no longer a source).
@@ -133,8 +135,13 @@ fn stamp_now() -> u32 {
 
 /// Company `company` saw the object at place `j` within the last FRESH_SECONDS.
 fn fresh(j: usize, company: usize) -> bool {
+    fresh_at(j, company, stamp_now(), c_api::tick_hz())
+}
+
+/// The same at the stamp `now`, with `hz` steps a second.
+fn fresh_at(j: usize, company: usize, now: u32, hz: u32) -> bool {
     let t = SEEN_TICKS[j * COMPANIES + company - 1].load(Ordering::Acquire);
-    t != 0 && stamp_now().wrapping_sub(t) <= FRESH_SECONDS * c_api::tick_hz().max(1)
+    t != 0 && now.wrapping_sub(t) <= FRESH_SECONDS * hz.max(1)
 }
 
 /// X4's source test at the owner update, through our call: X4's answer, or with company vision on a player
@@ -282,11 +289,43 @@ pub(super) fn stamp_at(observer: u64, contacts: Address, count: usize, now: u32)
             continue;
         };
         let is_first = SEEN_TICKS[j * COMPANIES + company - 1].swap(now, Ordering::AcqRel) == 0;
+        let bit = held_bit(company);
+        if SEEN_HELD[j].load(Ordering::Acquire) & bit != bit {
+            SEEN_HELD[j].fetch_or(bit, Ordering::AcqRel);
+        }
         if is_first {
             SEEN[company - 1].fetch_add(1, Ordering::SeqCst);
         }
         if is_anew(j, company) || is_first {
             enqueue_known(id, company as u8);
+        }
+    }
+}
+
+/// The bit of `company` in `SEEN_HELD`; 0 for company 1, whose things out of sight are X4's own affair.
+fn held_bit(company: usize) -> u8 {
+    if company > 1 { 1u8 << (company - 1) } else { 0 }
+}
+
+/// What has left the sight of a company from 2 on since this was asked last: `left` gets its runtime ID and the company, in no
+/// order. No radar of theirs has reported it for `FRESH_SECONDS`.
+pub fn out_of_sight(left: impl FnMut(u64, u32)) {
+    out_of_sight_at(stamp_now(), c_api::tick_hz(), left);
+}
+
+/// The same at the stamp `now`, with `hz` steps a second.
+fn out_of_sight_at(now: u32, hz: u32, mut left: impl FnMut(u64, u32)) {
+    for (j, held) in SEEN_HELD.iter().enumerate() {
+        let held_now = held.load(Ordering::Acquire);
+        if held_now == 0 {
+            continue;
+        }
+        for company in 2..=COMPANIES {
+            let bit = held_bit(company);
+            if held_now & bit != 0 && !fresh_at(j, company, now, hz) {
+                held.fetch_and(!bit, Ordering::AcqRel);
+                left(SEEN_IDS[j].load(Ordering::Acquire), company as u32);
+            }
         }
     }
 }
@@ -749,7 +788,7 @@ pub fn clear() {
     for t in &SEEN_TICKS {
         t.store(0, Ordering::SeqCst);
     }
-    for t in SOURCE_COMPANY.iter().chain(SEEN_ANEW.iter()) {
+    for t in SOURCE_COMPANY.iter().chain(SEEN_ANEW.iter()).chain(SEEN_HELD.iter()) {
         t.store(0, Ordering::SeqCst);
     }
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()).chain(OWN_KNOWN.iter()) {
@@ -763,6 +802,8 @@ pub fn clear() {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use core::ffi::c_void;
 
     use x4::c::{Opaque, c_int};
@@ -773,7 +814,7 @@ mod tests {
     use super::{
         COMPANY_FACTION, CREDITED, PENDING_LEN, SEEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
         credit_covered_sim_with, drain_known_with, either_allowed, live, look_anew, look_anew_at, on,
-        pending, place, stamp_at, sum, view_company,
+        out_of_sight_at, pending, place, stamp_at, sum, view_company,
     };
     use crate::players::factions::faction_present::state::STATE;
 
@@ -1083,6 +1124,45 @@ mod tests {
             STATE.vision_on.set(was_vision);
             STATE.armed.set(was_armed);
             STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// What a company's radars no longer report has left its sight once, three seconds later, and that company's alone; player
+    /// 1's company is X4's own affair. What comes back into sight can leave it again.
+    #[test]
+    fn what_leaves_the_sight_of_a_company_is_said_once() {
+        TEST_LOCK.with_exclusive(|| {
+            let was = [&STATE.vision_on, &STATE.armed, &STATE.discover_on].map(|own| own.is_set());
+            [&STATE.vision_on, &STATE.armed, &STATE.discover_on].iter().for_each(|own| own.set(true));
+            clear();
+            for (id, company) in [(10, 1), (20, 2), (30, 3)] {
+                let s = place(&SOURCE_IDS, id, true).expect("source");
+                SOURCE_COMPANY[s].store(company, Ordering::SeqCst);
+            }
+            let sees = |id: u64, what: &[u64], now: u32| {
+                stamp_at(id, Address::new(what.as_ptr() as usize), what.len(), now);
+            };
+            let left = |now: u32| {
+                let mut all = std::vec::Vec::new();
+                out_of_sight_at(now, 20, |id, company| all.push((id, company)));
+                all.sort_unstable();
+                all
+            };
+            sees(10, &[100, 200], 1_000);
+            sees(20, &[100, 300], 1_000);
+            sees(30, &[300], 1_030);
+            assert!(left(1_060).is_empty(), "all are in sight");
+            assert_eq!(left(1_061), [(100, 2), (300, 2)]);
+            assert!(left(1_061).is_empty(), "it is said once");
+            assert_eq!(left(1_091), [(300, 3)]);
+            sees(20, &[300], 1_100);
+            assert!(left(1_160).is_empty());
+            assert_eq!(left(1_200), [(300, 2)]);
+            sees(20, &[300], 1_300);
+            clear();
+            assert!(left(9_000).is_empty(), "another session has seen nothing");
+            let states = [&STATE.vision_on, &STATE.armed, &STATE.discover_on];
+            states.iter().zip(was).for_each(|(own, was)| own.set(was));
         });
     }
 

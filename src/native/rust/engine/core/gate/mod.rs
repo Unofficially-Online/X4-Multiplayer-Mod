@@ -41,6 +41,8 @@ mod sites_swap;
 mod state;
 mod steps_run;
 mod stops_finish;
+#[cfg(test)]
+mod stops_finish_tests;
 mod terms_check;
 mod thunks_make;
 mod types;

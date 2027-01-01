@@ -1914,7 +1914,7 @@ static void test_nav_octree_told(void) {
     assert(noct_next_index == 2 && !noct_shown_index && noct_index_done(0) && noct_index_done(1));
     test_nt_join(82, 0);
     test_nt_join(83, 1);
-    uint64_t numbers[11];
+    uint64_t numbers[13];
     noct_told_numbers(numbers);
     assert(numbers[0] == 2 && numbers[1] == 2 && !noct_hidden_count && !noct_told_unlike);
     /* Another PC has none, and hears of 0x712: it builds one of the parts of the object its owner's are from, not of those of
@@ -2435,6 +2435,22 @@ static void test_nh_marks(void) {
     assert(noct_parts_mark(&own).names == mark.names && noct_parts_mark(&own).places != mark.places);
     memcpy(turned + NOCT_SNAP_ENTRY, &second, 8);
     assert(noct_parts_mark(&own).names != mark.names);
+    /* The one part the station or its copy has alone is named in the row (row 546). */
+    const noct_parts less = {.parts = parts, .count = 1};
+    const noct_snap whole = {.parts = parts, .count = 2, .state = NOCT_S_CAPTURED},
+                    short_of = {.parts = parts, .count = 1, .state = NOCT_S_CAPTURED};
+    const uint64_t came[2] = {noct_parts_mark(&less).names, mark.names}, went[2] = {came[1], came[0]};
+    own.parts = parts;
+    noct_shape_note_other(8, 7, &own, &short_of, came);
+    assert(noct_shape_other.side == '+' && noct_shape_other.was == 1 && noct_shape_other.now == 2);
+    const char *const end = mast + sizeof(mast) - 1 - NOCT_NAME_SHOWN;
+    assert(!strcmp(noct_shape_other.name, end));
+    noct_shape_note_other(8, 7, &less, &whole, went);
+    assert(noct_shape_other.side == '-' && !strcmp(noct_shape_other.name, end));
+    own.parts = turned;
+    noct_shape_note_other(8, 7, &own, &whole, (const uint64_t[2]){mark.names, noct_parts_mark(&own).names});
+    assert(noct_shape_other.side == '~' && !noct_shape_other.name[0]);
+    noct_shape_other = (noct_otherwise){0};
     /* The fourth float of a vector says nothing, the others do, of the place alone. */
     own.parts = parts;
     parts[NOCT_PART_PLACE + 12] = 9;
@@ -2844,7 +2860,7 @@ static void test_nav_octree_turns(void) {
     noct_told_first(old + 4, 1);
     assert(test_nq_turn() == b0 && !test_nq_turn() && noct_first_taken == 7);
     noct_apart = 0;
-    uint64_t numbers[11];
+    uint64_t numbers[13];
     noct_told_numbers(numbers);
     assert(numbers[8] == 7 && numbers[9] == 2 && !numbers[10]);
     for (unsigned i = 0; i < 5; i++) {
@@ -3030,6 +3046,51 @@ static void test_nav_octree_alone(void) {
     test_nh_builder();
     test_nh_agree(107);
     assert(test_nh_finds() == 13 && !test_nh_refs() && !noct_hidden_count && noct_shape_alone == alone);
+    /* All look, and each look gives one number on every PC: on this one nothing is new, so it is done at once, nothing is asked
+     * of X4, and what is found stays. Then this PC alone finds other parts: one number again, and the old one until all have
+     * the new one. And one of which it has no copy to look at. */
+    uint64_t at = noct_next_index, evens[13];
+    const uint64_t were = noct_shape_renewed, asked = noct_requested, out = noct_published;
+    assert(noct_told_look(0x711, 2) == 1 && noct_told_look(0x711, 2) == 1);
+    test_nh_step(108);
+    assert(noct_next_index == at + 1 && noct_index_done(at) && noct_shape_renewed == were && noct_requested == asked);
+    assert(!noct_stays_count && !noct_shape_asks && test_nh_finds() == 13 && noct_report_at() == at + 1);
+    noct_entry(at)->agreed = 1;
+    test_nh_step(109);
+    assert(noct_entry(at)->shown && noct_published == out && test_nh_finds() == 13 && !noct_hidden_count);
+    test_nh_station.parts = 14;
+    assert(noct_told_look(0x711, 2) == 1);
+    test_nh_step(110);
+    assert(noct_next_index == at + 2 && !noct_index_done(at + 1) && noct_shape_renewed == were + 1 && test_nh_finds() == 13);
+    test_nh_builder();
+    test_nh_agree(111);
+    assert(test_nh_finds() == 14 && !test_nh_refs() && !noct_hidden_count && noct_entry(at + 1)->shown);
+    assert(!noct_told_look(0x711, 3));
+    test_nh_step(112);
+    assert(noct_next_index == at + 3 && noct_index_done(at + 2));
+    noct_told_numbers(evens);
+    assert(evens[11] == 3 && evens[12] == 2);
+    /* Its number does not show yet as all look again, so that look waits; then the sector gets an owner, this PC or another
+     * one: no number on either, not then and not when the octree shows. */
+    test_nh_station.parts = 15;
+    assert(noct_told_look(0x711, 2) == 1);
+    test_nh_step(113);
+    assert(noct_next_index == at + 4 && !noct_index_done(at + 3));
+    for (int whose = 1; whose <= 3; whose += 2) {
+        test_no_alone = 0;
+        assert(noct_told_look(0x711, 2) == 1);
+        test_nh_step(113 + (uint64_t)whose);
+        assert(noct_shape_find(key)->all_look && noct_next_index == at + 4);
+        test_no_alone = whose;
+        test_nh_step(114 + (uint64_t)whose);
+        assert(!noct_shape_find(key)->all_look && noct_next_index == at + 4);
+    }
+    test_no_alone = 0;
+    test_nh_builder();
+    noct_entry(at + 3)->agreed = 1;
+    test_nh_step(118);
+    test_nh_step(119);
+    assert(test_nh_finds() == 15 && noct_next_index == at + 4 && !noct_shape_asks && !test_nh_refs() && !noct_hidden_count);
     noct_join_get_test = NULL;
     noct_join_request_test = NULL;
     noct_own_take_test = NULL;

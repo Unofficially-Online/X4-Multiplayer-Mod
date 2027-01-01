@@ -466,7 +466,7 @@ class SessionEnd(unittest.TestCase):
         self.assertIn('RESTART_IGNORED slot=1 why=running', self.logs(g))
         # the launcher's restart: every client's notice once, and the ended page says it
         g.files['C:/run/restart-state.lua'] = ('return {phase="restarting",text="The host restarts the game from the save '
-                                               'of 16:12: about 3 minutes; X4 closes and comes back by itself.",save={}}')
+                                               'of 16:12: X4 closes and comes back by itself.",save={}}')
         lua.execute('mp_menu_restart_read_at = nil')
         mp.restart.read_at = None
         g.X4LAN_RESTART_UI.watch()
@@ -474,7 +474,7 @@ class SessionEnd(unittest.TestCase):
         told = [n for n in (g.notices[i] for i in range(1, len(g.notices) + 1)) if 'The host restarts the game' in n]
         self.assertEqual(len(told), 1)
         self.assertEqual((mp.ended.title, mp.ended.text), ('Restart.', 'The host restarts the game from the save of 16:12: '
-                                                           'about 3 minutes; X4 closes and comes back by itself.'))
+                                                           'X4 closes and comes back by itself.'))
 
     def test_the_page_says_the_way_back_beside_its_own_words(self):
         lua, install, mp, end_tick = self.run_block(

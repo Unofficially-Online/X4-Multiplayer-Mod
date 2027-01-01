@@ -239,6 +239,8 @@ pub(super) struct Writer<'a> {
     is_compared: bool,
     /// It is for what players of other PCs see: an order goes with the state it has.
     is_shown: bool,
+    /// The object with this runtime ID and this key goes as nothing.
+    is_gone: fn(u64, u64) -> bool,
 }
 
 /// One number for what a writer wrote; 0 for nothing.
@@ -251,7 +253,8 @@ pub(super) fn sum(words: &[Cell<u32>]) -> u64 {
 impl<'a> Writer<'a> {
     /// A writer at the start of `room`.
     pub(super) fn new(room: &'a [Cell<u32>], key: fn(u64) -> Option<u64>, refused: fn(u32)) -> Self {
-        Self { room, count: 0, key, refused, is_event: false, is_compared: false, is_shown: false }
+        let is_gone = |_, _| false;
+        Self { room, count: 0, key, refused, is_event: false, is_compared: false, is_shown: false, is_gone }
     }
 
     /// See `is_event`.
@@ -279,9 +282,20 @@ impl<'a> Writer<'a> {
         self.is_shown
     }
 
-    /// What gives an object its portable key.
-    pub(super) fn namer(&self) -> fn(u64) -> Option<u64> {
-        self.key
+    /// What is `gone` by its runtime ID and its key goes as nothing.
+    pub(super) fn without(self, gone: fn(u64, u64) -> bool) -> Self {
+        Self { is_gone: gone, ..self }
+    }
+
+    /// From here on what is gone goes by its key, too.
+    pub(super) fn with_all(&mut self) {
+        self.is_gone = |_, _| false;
+    }
+
+    /// What gives an object its portable key; None: it goes as nothing.
+    pub(super) fn namer(&self) -> impl Fn(u64) -> Option<u64> + Copy + use<> {
+        let (key, is_gone) = (self.key, self.is_gone);
+        move |runtime| key(runtime).filter(|&name| !is_gone(runtime, name))
     }
 
     /// One word.
@@ -349,6 +363,7 @@ impl<'a> Writer<'a> {
                 });
                 true
             }
+            Form::Object if kind == value::TYPE_COMPONENT => self.short(kind, self.namer()(held)),
             Form::Object => self.short(kind, (self.key)(held)),
             Form::Cue => self.short(kind, Some(held).filter(|&cue| cue != 0 && !routes_resolve::is_own(cue))),
             Form::Entry => self.short(kind, name_hash(object)),
@@ -456,6 +471,17 @@ impl<'a> Writer<'a> {
         }
         true
     }
+}
+
+/// The value number `at` in the list the value `own` holds; None: it holds none, or a shorter one.
+pub(super) fn item_of(own: Address, at: usize) -> Option<Address> {
+    let [kind, list] = own.load_plain::<[u64; 2]>();
+    if kind as u32 != value::proposed::TYPE_LIST || list == 0 {
+        return None;
+    }
+    let ends = Address::new(list as usize).offset(value_list::proposed::VALUES);
+    let [first, last] = ends.load_plain::<[usize; 2]>();
+    (at < last.wrapping_sub(first) / VALUE).then(|| Address::new(first).offset(at * VALUE))
 }
 
 /// The letters of a text of X4's.

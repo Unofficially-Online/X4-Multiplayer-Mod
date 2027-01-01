@@ -47,7 +47,7 @@ use x4::{Address, Cell, Row, gate, lockstep, registry};
 
 use super::events::count;
 use super::lasts::Lasts;
-use super::{craft, known, launched, leave, tows};
+use super::{craft, known, launched, leave, tows, tunnel_ends};
 
 /// The sum's domain, "X4OVERBO".
 const DOMAIN: u64 = 0x5834_4f56_4552_424f;
@@ -150,6 +150,7 @@ pub(super) fn asks(ship: Address, runtime: u64, one_owner: bool) -> Border {
             kept(&STRANGE, 3);
             UNTOLD.fetch_add(one_owner.into(), Relaxed);
             stands(key, gate::tick());
+            tunnel_ends::held(ship, key);
         }
         Border::AsEver => {
             ALONE.fetch_add(one_owner.into(), Relaxed);

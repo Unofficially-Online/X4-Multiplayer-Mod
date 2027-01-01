@@ -60,6 +60,7 @@ pub(crate) mod space_guard;
 pub(crate) mod stations;
 pub(crate) mod step_breakdown;
 pub(crate) mod step_gap;
+pub(crate) mod step_parts;
 pub(crate) mod step_window;
 pub(crate) mod switches;
 pub(crate) mod trade_search;
@@ -109,12 +110,14 @@ pub(crate) fn step_begin(tick: u64) {
     sector_owner::by_sector::step_begin();
     sector_owner::by_scene::step_begin();
     sector_owner::craft::step_begin();
+    sector_owner::who_asks::step_begin();
     sector_owner::told::step_begin();
     sector_owner::known::step_begin();
     sector_owner::late::step_begin();
     sector_owner::climbs::step_begin();
     sector_owner::exits::step_begin();
     sector_owner::road_signs::step_begin();
+    sector_owner::sign_bodies::step_begin();
     sector_owner::beyond::step_begin();
     sector_owner::facing::step_begin();
     sector_owner::lead_on::step_begin();
@@ -130,6 +133,7 @@ pub(crate) fn step_begin(tick: u64) {
     sector_owner::claim_marks::step_begin();
     sector_owner::crystals::step_begin();
     sector_owner::duties::step_begin();
+    sector_owner::unattended::step_begin();
     sector_owner::unbegun::step_begin();
     sector_owner::errands::step_begin();
     sector_owner::starts::step_begin();
@@ -153,6 +157,7 @@ pub(crate) fn step_begin(tick: u64) {
     particles_early::step_begin();
     step_gap::step_begin();
     shape_due::step_begin();
+    pipe_path::look_rays::step_begin();
     lane_ways::step_begin();
     way_pools::step_begin();
     clear_line::step_begin();
@@ -161,7 +166,9 @@ pub(crate) fn step_begin(tick: u64) {
     crate::determinism::random::wake_spot::step_begin();
     crate::determinism::random::noise_word::step_begin();
     crate::determinism::random::tunnel_word::step_begin();
+    crate::determinism::random::money_word::step_begin();
     crate::determinism::random::people_throw::step_begin();
+    crate::determinism::random::flare_word::step_begin();
     crate::determinism::scripts::offer_order::step_begin();
     crate::determinism::scripts::person_size::step_begin();
     crate::presentation::ui::replay::talk_menus::step_begin();
@@ -178,6 +185,7 @@ pub(crate) fn step_begin(tick: u64) {
     crate::determinism::navigation::left_leader::step_begin(); // after v3_register: they share X4's order calls
     crate::determinism::scripts::radar::target_asks::step_begin();
     crate::determinism::flight::place_boxes::step_begin();
+    crate::determinism::flight::rope_state::step_begin();
     crate::players::on_foot::person_door::step_begin();
     crate::determinism::attention::plot_traffic::step_begin();
     crate::determinism::attention::traffic_tells::step_begin();
@@ -212,6 +220,8 @@ pub(crate) fn step_begin(tick: u64) {
 /// Put back the sites the perf modules own at the gate's stop; false when any site stays armed.
 pub(crate) fn restore() -> bool {
     let mut ok = traffic_early::restore();
+    ok &= crate::determinism::flight::spline_phase::beside::restore();
+    ok &= crate::determinism::navigation::path_transforms::places_kept::restore();
     ok &= part_lists::restore(); // before pipe_hud, whose door tells it
     ok &= cam_cull::restore();
     ok &= parent_door::restore(); // after part_lists & cam_cull stop listening
@@ -221,6 +231,7 @@ pub(crate) fn restore() -> bool {
     ok &= sector_owner::filed::restore();
     ok &= sector_owner::looks::restore();
     ok &= sector_owner::craft::restore();
+    ok &= sector_owner::who_asks::restore();
     ok &= sector_owner::told::restore();
     ok &= sector_owner::late::restore();
     ok &= sector_owner::climbs::restore();
@@ -280,7 +291,9 @@ pub(crate) fn restore() -> bool {
     ok &= crate::determinism::random::wake_spot::restore();
     ok &= crate::determinism::random::noise_word::restore();
     ok &= crate::determinism::random::tunnel_word::restore();
+    ok &= crate::determinism::random::money_word::restore();
     ok &= crate::determinism::random::people_throw::restore();
+    ok &= crate::determinism::random::flare_word::restore();
     ok &= crate::determinism::scripts::offer_order::restore();
     ok &= crate::determinism::scripts::person_size::restore();
     ok &= crate::presentation::ui::replay::talk_menus::restore();
@@ -295,6 +308,7 @@ pub(crate) fn restore() -> bool {
     ok &= crate::determinism::navigation::left_leader::restore();
     ok &= crate::determinism::scripts::radar::target_asks::restore();
     ok &= crate::determinism::flight::place_boxes::restore();
+    ok &= crate::determinism::flight::rope_state::restore();
     ok &= crate::players::on_foot::person_door::restore();
     ok &= crate::determinism::attention::plot_traffic::restore();
     crate::determinism::attention::traffic_tells::restore();

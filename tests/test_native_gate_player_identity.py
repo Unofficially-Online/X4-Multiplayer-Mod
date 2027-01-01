@@ -772,7 +772,7 @@ class MdScriptTests(unittest.TestCase):
                           ('add', "/mdscript/cues/cue[@name='Start']/cues/cue[@name='LastSpeak_Manager']/cues/cue[@name='AddStoryMentor']"
                                   "/cues/cue[@name='LastSpeak_Update']/actions", None)])
         self.assertEqual([(e.tag, e.get('name')) for e in groups[0]], [('library', 'X4LAN_PlayerGroups'), ('library', 'X4LAN_PlayerLists'), ('library', 'X4LAN_PlayerSlot'), ('library', 'X4LAN_PlayerCameIn'),
-                                                                               ('cue', 'X4LAN_SeatLeft'), ('cue', 'X4LAN_SeatTaken'), ('cue', 'X4LAN_PlayerGroupsWaits'),
+                                                                               ('cue', 'X4LAN_SeatLeft'), ('cue', 'X4LAN_SeatTaken'), ('cue', 'X4LAN_PlayerGroupsWaits'), ('cue', 'X4LAN_PlayerGroupsWaitsEnd'),
                                                                                ('cue', 'X4LAN_PlayerGroupsSlots'), ('cue', 'X4LAN_PlayerGroupsPlayers')])
         for e in groups[3:6]:
             self.assertEqual((e[0].tag, e[0].get('ref')), ('include_actions', 'X4LAN_PlayerGroups'))

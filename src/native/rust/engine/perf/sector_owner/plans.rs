@@ -324,5 +324,6 @@ mod to_c {
         [] x4sown object_shared(object: usize) -> i32 = i32::from(super::is_shared(object))
     }
     x4::c_api_function! { [] x4sown has_owner() -> i32 = i32::from(super::has_owner()) }
+    x4::c_api_function! { [] x4sown plan_sector(object: usize) -> u64 = super::local::any_sector_key(object) }
     x4::c_api_function! { [] x4sown plans_rest() -> i32 = i32::from(super::equal::plans_rest()) }
 }

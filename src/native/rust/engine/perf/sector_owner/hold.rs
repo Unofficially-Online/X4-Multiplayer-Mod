@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::data::{ai_director, ai_script_context};
 use x4::{Address, Cell, Row, gate, image, require};
 
-use super::{Decides, computers, decides, every_step, saves, throttles, turns};
+use super::{Decides, computers, decides, every_step, rounds, saves, throttles, turns};
 use crate::perf::oos_stride::dispatch::{self, Wake, WakeTree};
 
 /// X4's `AIScriptContext::ClearWake(context)`.
@@ -97,9 +97,10 @@ pub(super) fn away_s(asked: Option<u64>) -> u64 {
     asked.unwrap_or(FAR_S).clamp(1, 60)
 }
 
-/// X4's ClearWake is the function we know.
+/// X4's two functions that take a wake back and ask for one (`rounds`) are those we know.
 pub(crate) fn prepared() -> bool {
     require::pin_ok(&ai_script_context::function::CLEAR_WAKE)
+        && require::pin_ok(&ai_director::function::REQUEST_WAKE)
 }
 
 /// Before X4's script pass, on the frame thread.
@@ -111,6 +112,7 @@ pub(crate) fn before_scripts() {
     if director.is_null() {
         return;
     }
+    rounds::before_scripts(director);
     let mut calls = every_step::HOLDS.begin();
     computers::before_scripts();
     calls.go_to(THROTTLES);

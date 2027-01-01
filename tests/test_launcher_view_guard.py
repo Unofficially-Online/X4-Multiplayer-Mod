@@ -59,8 +59,19 @@ class ViewGuard(unittest.TestCase):
         shutil.copyfile(_ctypes.__file__, install / 'codec.dll')
         view = fake_view(lanes / 'c2')
         os.link(install / 'codec.dll', view / 'codec.dll')
+        os.link(install / 'codec.dll', self.root / 'second-name.dll')
         loaded = _ctypes.LoadLibrary(str(install / 'codec.dll'))
         try:
+            try:
+                (self.root / 'second-name.dll').unlink()
+            except PermissionError:
+                pass
+            else:   # a Windows 11 of 2026 (10.0.26300): a loaded file's second name goes, so there is nothing to set aside
+                with mock.patch.object(game, 'x4_executables', return_value=[(12, str(install / 'X4.exe'))]):
+                    game.remove_view(view)
+                self.assertFalse(view.exists())
+                self.assertTrue((install / 'codec.dll').is_file())
+                self.skipTest("this Windows lets a loaded library's second name be deleted: the view goes, and nothing can hold it")
             for running in ([], [(11, str(view / 'X4.exe')), (12, str(install / 'X4.exe'))]):   # nobody else, or this view's own X4
                 with mock.patch.object(game, 'x4_executables', return_value=running), self.assertRaises(PermissionError):
                     game.remove_view(view)

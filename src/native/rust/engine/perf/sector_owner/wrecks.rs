@@ -24,7 +24,7 @@ use x4::patch::{OwnPage, Site};
 use x4::{Address, Cell, Row, gate, image, lockstep};
 
 use super::events::count;
-use super::{Decides, decides, leave, local};
+use super::{Decides, aboard, decides, leave, local};
 
 /// X4's answer for an object: a player looks on, or there is something in it to melt down; and it has a wreck's looks.
 const BY_LOOKS: Function = Function::new(0x6d_2d10, 0, c"", c"object.leaves_wreck");
@@ -174,6 +174,7 @@ fn answer(victim: Address, own: bool) -> bool {
     let Some(key) = leave::key_by_all(runtime) else {
         return own;
     };
+    aboard::killed(key, victim); // what hangs on it is next
     if let Some(stays) = WORDS.of(key, gate::tick()) {
         count(&DONE);
         LEFT.fetch_add(stays.into(), Relaxed);

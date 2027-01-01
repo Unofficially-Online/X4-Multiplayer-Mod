@@ -30,7 +30,10 @@ static DOES_ELSE: AtomicU64 = AtomicU64::new(0);
 static DOCK_WAYS: AtomicU64 = AtomicU64::new(0);
 /// Numbers ships took in the line of a dock's way as told (session/join/join_world/lines.h): each PC's own number.
 static LINES: AtomicU64 = AtomicU64::new(0);
-/// Those another ship had here, or X4 did not give: 0.
+/// Those another ship had here, or X4 did not give: each PC's own number, and no fault above 0. The ship keeps the number it was told
+/// and flies as told: X4 goes by whether a ship has a number there, never by which (READING, 0xed2fb0, 0xed3860 and 0xed4320), and
+/// one that is not in the list is taken out of it without harm (0xed2b50). MEASURED: 3 in mine2-0595t and 5 in seated-0595t, on one
+/// PC each.
 static LINES_ELSE: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.

@@ -245,8 +245,9 @@ static uint64_t noct_told_content_here(const noct_told *own) {
  * it alone lacks. Requests the builder thread dropped, for nobody wanted them any more, and octrees worked out without a
  * record: such a one shows on this PC alone. And this PC's own stations that waited while their sector was looked at.
  * Requests the builder thread took out of X4's order (turns.h): for a sector that waits, and for this PC's report; and this
- * PC's reports that could not tell of every number. */
-static void noct_told_numbers(uint64_t out[11]) {
+ * PC's reports that could not tell of every number. Numbers given in the looks of all at a station, the same on every PC; and
+ * those of them for which this PC worked nothing out (shapes.h). */
+static void noct_told_numbers(uint64_t out[13]) {
     out[0] = noct_next_index;
     out[1] = noct_shown_index;
     out[2] = noct_own_stays;
@@ -258,6 +259,8 @@ static void noct_told_numbers(uint64_t out[11]) {
     out[8] = noct_first_taken;
     out[9] = noct_oldest_taken;
     out[10] = noct_reports_short;
+    out[11] = noct_stays_all + noct_looks_renewed;
+    out[12] = noct_stays_all;
 }
 /* What this PC has of the octree a station has for itself, with this flag. 0: none that is everybody's; 1: it shows, and
  * out->content is what is in it; 2: everybody's, and it does not show yet; -1: nobody can ask for it, the station has no key. */
@@ -318,7 +321,8 @@ static void noct_told_drop(uint64_t id, uint32_t flag) {
     }
 }
 /* Every PC in the same step, a moment after a sector has opened: the next join looks at the parts of the station once more,
- * whether X4 asked this PC for that or not (octrees.rs `ask_all`). 1: there is a copy to hold them against. */
+ * whether X4 asked this PC for that or not (octrees.rs `ask_all`). 1: there is a copy to hold them against. flag, bit 1: it gets
+ * a number on every PC, whatever this one finds (shapes.h). */
 static int32_t noct_told_look(uint64_t id, uint32_t flag) {
     if (!id || !noct_lock_ready || noct_mode != NOCT_AGREED || noct_apart) {
         return 0;
@@ -328,6 +332,9 @@ static int32_t noct_told_look(uint64_t id, uint32_t flag) {
     if (s) {
         noct_shape_asks += !s->asked;
         s->asked = 1;
+        s->all_look |= (flag >> 1) & 1u;
+    } else if (flag & 2u) {
+        noct_shape_stays(id * 2 + (flag & 1u));
     }
     LeaveCriticalSection(&noct_lock);
     return s != NULL;

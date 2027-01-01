@@ -14,6 +14,14 @@
 //! `sown_lh_sum` is made of every such look, `sown_lh_told` counts what records told: equal on every PC, or this does
 //! not do what it says. Not covered: who it was (`lastattacker`), which no script of X4's own campaign asks for, and
 //! other things that are attacked, modules and turrets, which none asks about.
+//!
+//! WHERE A TIME COMES FROM THAT NO RECORD TOLD: each PC reads its own, when a sector gets an owner and when a ship comes into an
+//! owned one out of a sector of everybody's, for there all PCs have the same. MEASURED (row 528, nat-0595w1-1, both logs): c16
+//! opened in 9,751, a ship of it was in c08 when that opened in 10,137, and then it had a time for everybody on PC 2 and none on
+//! PC 1, with the same number of times told by records and none missing. So one of these two readings was not the same (INFERENCE).
+//! `sown_lh_begun`: times read of a sector that got an owner, `_begun_sum`: of what and when; `sown_lh_brought`, `_brought_sum`:
+//! the same of ships that came in: all four equal on every PC, and where they are not, `sown_lh_brought_last` (`step:key:time`,
+//! the last ones) says which ship.
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -21,6 +29,7 @@ use x4::data::{class_id, component, destructible};
 use x4::{Address, Cell, Row, gate, lockstep, registry};
 
 use super::events::count;
+use super::lasts::Lasts;
 use super::values::Reader;
 use super::{Decides, decides, leave, local, pilot, told};
 
@@ -178,6 +187,17 @@ static MISSING: AtomicU64 = AtomicU64::new(0);
 /// and those there was no room for.
 static FULL: AtomicU64 = AtomicU64::new(0);
 
+/// See the head: times read when a sector got an owner,
+static BEGUN: AtomicU64 = AtomicU64::new(0);
+/// one number made of them, in no order;
+static BEGUN_SUM: AtomicU64 = AtomicU64::new(0);
+/// of ships that came in out of a sector of everybody's,
+static BROUGHT: AtomicU64 = AtomicU64::new(0);
+/// one number made of these,
+static BROUGHT_SUM: AtomicU64 = AtomicU64::new(0);
+/// and the last ones: the step, the ship's key, the time.
+static BROUGHT_LAST: Lasts<3, 6> = Lasts::new();
+
 /// Words of a ship or a station up to the time, and it.
 const WORDS: usize = destructible::ATTACK_TIMES / size_of::<u64>() + 1;
 /// Stand-ins, one after the other: X4 asks one thing at a time and keeps none.
@@ -189,8 +209,15 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub(super) fn forget() {
     KEPT.clear();
     READ_COUNT.store(0, Relaxed);
-    ALL.store(0, Relaxed);
-    SUM.store(0, Relaxed);
+    for own in [&ALL, &SUM, &BEGUN, &BEGUN_SUM, &BROUGHT, &BROUGHT_SUM] {
+        own.store(0, Relaxed);
+    }
+    BROUGHT_LAST.clear();
+}
+
+/// What a time of the thing with the key `key` adds to a number in no order.
+fn mixed(key: u64, time: f64) -> u64 {
+    lockstep::mix(key ^ time.to_bits().rotate_left(1))
 }
 
 /// Everybody gets the same answer to a question with X4's number `number`.
@@ -348,7 +375,10 @@ pub(super) fn begins(sector: u64) {
 /// Every PC: the live `object` is in the sector `sector` that begins.
 pub(super) fn begin(sector: u64, object: Address) {
     if is_thing(object) && here(object) != NEVER {
-        keep(runtime_of(object), sector, here(object));
+        let runtime = runtime_of(object);
+        keep(runtime, sector, here(object));
+        count(&BEGUN);
+        BEGUN_SUM.fetch_add(mixed(leave::key_of(runtime).unwrap_or(0), here(object)), Relaxed);
     }
 }
 
@@ -362,7 +392,21 @@ pub(super) fn enters(ship: Address, before: u64, sector: u64) {
     KEPT.left(runtime);
     if decides(sector) != Decides::Everyone && time != NEVER {
         keep(runtime, sector, time);
+        if decides(before) == Decides::Everyone {
+            let key = leave::key_of(runtime).unwrap_or(0);
+            count(&BROUGHT);
+            BROUGHT_SUM.fetch_add(mixed(key, time), Relaxed);
+            BROUGHT_LAST.add([gate::tick(), key, time.to_bits()]);
+        }
     }
+}
+
+/// The part of the `PERF_NEXT` row: see the head.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_lh_begun", BEGUN.load(Relaxed)).hex_u64("sown_lh_begun_sum", BEGUN_SUM.load(Relaxed));
+    row.u64("sown_lh_brought", BROUGHT.load(Relaxed))
+        .hex_u64("sown_lh_brought_sum", BROUGHT_SUM.load(Relaxed));
+    BROUGHT_LAST.field(row, "sown_lh_brought_last");
 }
 
 /// The part of the `PERF_MORE` row. The first three are the same on every PC.

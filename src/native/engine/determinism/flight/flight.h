@@ -362,9 +362,14 @@ static void ptf_gate_note(const unsigned char *model, double time,
 /* A ship without a way to its dock keeps X4's pause (Rust's flight/dock_pause.rs). kept: 4 words. */
 extern int32_t x4dockp_before(const unsigned char *model, uint64_t *kept);
 extern void x4dockp_after(const unsigned char *model, uint64_t *kept, double time);
+/* Counts the updates that run while routes are still open behind the step (Rust's spline_phase/beside.rs). */
+extern void x4beside_model_moves(void);
 #endif
 static void flight_update(void *self, void *slot, float dt, double time, unsigned char cheap,
                           unsigned char player) {
+#ifdef X4_RUST_BRIDGE
+    x4beside_model_moves();
+#endif
     void *const outer_model = flight_current_model, *const outer_slot = flight_current_slot;
     void (*const observer)(void *, void *, unsigned, unsigned char) = flight_step_observer;
     if (observer) {

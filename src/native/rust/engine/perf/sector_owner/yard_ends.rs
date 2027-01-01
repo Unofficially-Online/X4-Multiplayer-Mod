@@ -89,9 +89,9 @@ const TAKES: usize = 0x328;
 /// The number of the kind of X4's event of a station that is to look at its slots (0x3f5fb0),
 const LOOKS: i32 = 0x20d;
 /// and of the one of a drone that has come home (0x89fd10),
-const RETURNS: i32 = 0x196;
+pub(super) const RETURNS: i32 = 0x196;
 /// in which its macro stands.
-const RETURNED: usize = 0x18;
+pub(super) const RETURNED: usize = 0x18;
 /// No time.
 const NEVER: f64 = -1.0;
 /// So many ships and stations have drones at work in one sector, at most.
@@ -277,7 +277,9 @@ fn write_givers(list: &[Cell<u64>], out: &mut [u8]) -> Option<usize> {
     }
     let mut used = 0;
     for &giver in &givers[..many] {
-        let Some((key, mut things)) = leave::key_with_drones(runtime_of(giver)).zip(stores::of(giver)) else {
+        let Some((key, mut things)) =
+            leave::key_with_drones(runtime_of(giver)).zip(stores::with_builders(giver))
+        else {
             count(&BROKEN);
             continue;
         };

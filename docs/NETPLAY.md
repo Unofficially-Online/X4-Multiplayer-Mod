@@ -791,9 +791,9 @@ What the release build does, and what the other packages need to know about it.
   files and its overlay's data and code files, no private folder, no secret, and no text (the save read unpacked) that
   names a drive, a share or a home folder. The overlay's copies of the kit's own Lua (checked to be the bytes of
   `repo/tools/dev`) are not read for paths: the probe names pipes (`\\.\pipe\`) and the Linux port's folders.
-- **The installer:** a release kit becomes "X4 Online" (`%LOCALAPPDATA%\X4 Online`, Start menu "X4 Online" (the
-  helper), "X4 Online (play)" (`helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
-  started first when none runs) and "X4 Online (second window)", Run value `X4Online`, upgrade code
+- **The installer:** a release kit becomes "X4 Online" (`%LOCALAPPDATA%\X4 Online`, Start menu "X4 Online"
+  and "X4 Online (play)" (both `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
+  started first when none runs; until 0.29.9 the first one was the helper alone, so a click on it did nothing) and "X4 Online (second window)", Run value `X4Online`, upgrade code
   `{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}`): a new
   release replaces an older one, never a playtest kit. Its version is `release.json`'s `built` (year, month, minute
   of the month, as playtest installers). It needs the bundled Python (`--python-embed`). Playtest kits keep "X4
@@ -1052,8 +1052,33 @@ Decisions where the contract left room:
 A friend who comes while the game runs does not go into it alone. He stands in a waiting room at the lobby server under
 the game's own code (`waitroom.py`; without the server his launcher asks the host's lobby again until it is his turn,
 `netlan.GameHost`), and the game is saved once and loaded again by everybody with him in it: the Resync's road, one player
-more. X4 is restarted on no PC. At most one such load in five minutes; the host's "Let them in now" goes at once. With a
-join code it goes by itself, in a public game the host lets each newcomer in by a click.
+more. X4 is restarted on no PC. The host's "Let them in now" goes at once. With a join code it goes by itself, in a public
+game the host lets each newcomer in by a click. The game is saved 15 s after the first friend is ready (`letin.SAY_S`): so
+long its players read the line in the chat. While nobody is in the game but a headless server, 3 s are enough
+(`letin.Door.empty`).
+
+The next friend comes in the same way once that load held (its first 600 steps were equal, `resynchold.py`) and his 15 s are
+over, whether it was for friends or the host's own Resync. So that nobody loads without end (`letin.Door`):
+- A load that did not hold is followed by five minutes without another one by itself.
+- Somebody new, who has no place in this game, comes in after the 15 seconds as well. But a server of the public list takes
+  strangers in by itself: from the third load for somebody new within 15 minutes on, whatever the names, five minutes lie between two
+  of them. In a game with a join code alone they were invited: three loads for new friends within ten minutes, then not before the
+  first is ten minutes ago.
+- Who has a place comes back at once. Only if the last load was for him and he was never seen in the game behind it (his X4 may
+  not get into it), he waits five minutes too. The same friend makes everybody load three times within 20 minutes without a wait, and from then on five
+  minutes behind the last time; others with a place still come in at once.
+- At a headless server with nobody in it there is nobody to protect but its own X4, which grows with each load: three in ten
+  minutes, for all who are new together and for each of the others.
+- Who waits holds nobody up: with any load there is meanwhile he comes in. What the host pressed or clicked does not count. The
+  list is kept over the rounds, and in a server's record (`let_in`: when, by itself or not, for whom, who got in).
+- In a public game of a person each newcomer waits for the host's click, however long ago he was there.
+
+A friend who played in this game before gets his own place back. The host knows him by the key of his name: from the save and
+the older ones, and from the rounds before (`nethost.names_held`), for a save names only who was there in its own session,
+and a server may have played on alone since. A friend the host does not know gets a place nobody has played in. When he did
+play here all the same, his own launcher knows it by its saves and takes his old place back in the next round's lobby. The
+host then waits for him there and for nobody in the other place, which stays parked (`nethost.friends_at_home`). He is known
+by the key of his name, never by how many are there: a friend who is still on his way is waited for as before.
 
 The other way, in which only the friend loads while the others play on (the next sections), is **not offered until 0.30**
 (owner, 28 Dec): `joinchoice.FAST_OFFERED = False` is the one switch.
@@ -1221,14 +1246,40 @@ game runs from the start and players join it while it runs, on the master's rela
     the game goes on at once. The answer is one line of JSON (`stopped`, `restarts`, `not saved`: the game runs on, `no answer`).
     While a player is on the way in, both wait until that player plays, 10 minutes at most.
     X4 refuses a save during some conversations; ask again then.
+    Asked while a restart is under way, which a player can have begun (below): a stop takes that restart's save and the server ends
+    behind it, or the next round obeys it when the players know already where the game goes on; `--restart` is the one under way.
+    Each command takes only the answer to its own word.
     A stop's end word carries a mark (`rejoin.STOPPED_MARK`): the players' ended page says that the server was stopped and the game
     is saved there (cause `server_stop`), and their launchers look for the game for 20 minutes as behind a host who left.
+  - A player of the running game who writes `resync` or `/resync`, alone in a line of the chat, has the server do what `--restart`
+    does (`ServerKeep.hear`, from the `CHAT` rows of the server's own X4 log): out of sync at once, in sync once in ten minutes for
+    the whole game and not for one who came in less than two minutes ago, never during a Resync or a join or in a round's first 600
+    steps, and what is not done stands in the server's log with its reason. Out of sync as well it is done three times within half an
+    hour and no more; `--restart` and FRESH START have no such limit. The launcher reads the rows of X4's log from their line's start
+    (`rejoin.own_row`). The X4 of a player with 0.29.9.3 or older keeps `/resync` to itself ('Only the host can resync the game'):
+    there the word goes without the slash.
   - A join that fails (failedjoin.py): the game of a friend who came into the running game did not match the others', and nobody
     sits here to press Resync. He presses Join once more and stands in the waiting room, everybody reads one chat line and loads
-    together (at most once in five minutes), and for ten minutes nobody else comes in the fast way. The second time within half an
-    hour he is told why and is not taken in for ten minutes; the others play on. The room carries the mark of every host's
-    (`waitroom.MARK`): a lookup has no other field for it that an older launcher passes over.
+    together ("A friend who joins a running game" says when), and for ten minutes nobody else comes in the fast way. The second
+    time within half an hour he is told why and is not taken in for ten minutes; the others play on. The room carries the mark of
+    every host's (`waitroom.MARK`): a lookup has no other field for it that an older launcher passes over.
   - Behind each of these the server waits for nobody: every place but its own is open, and a player who was in gets the own ship back.
+- **Nothing waits for a hand at a headless server** (1 Jan: a friend came back under another name, his own launcher took his old
+  place, and the round waited for the host's Allow for as long as he sat there).
+  - In a world with a company for everybody a place belongs to the name its player shows: the save's name for it, or the name he had
+    in the lobby the last time (`sat_as`, kept over the rounds and in the server's record). Under any other name nobody gets it: he is
+    put into the place of the name he shows, when that one is free (his own launcher takes the one it played last, under whatever
+    name), else into the one that was made for him, as a new player, three times at the most, then he has to ask again
+    (`HostJob.nobody_allows`; never twice for one answer of the lobby server, nor within ten seconds: it may be older than the move). Who changes his name between two rounds he plays keeps his seat (`resync_back`), unless he came out of
+    the waiting room.
+  - A friend in the round's lobby who does not get ready goes out when his launcher has said nothing new for five minutes, or after
+    ten in all (`HostJob.nobody_waits_for`); his place is kept. His launcher comes back to the waiting room by itself, so he stays
+    out for ten minutes, and for thirty when it was not the first time within half an hour (`failedjoin.held_up`): else everybody would
+    load for him and stand for him again at once. Whoever is kept out reads one line with the time at which the server lets him in
+    again (the room's word `out`, `waitroom.out_for`); the server's log says it once, the others read nothing. One whose X4 does not
+    load is dropped by the relay after 14 minutes.
+  - The server's own X4 that hangs in its load is started again at once, where a player's window has a button for it.
+  - STOP SERVER is heard while a round waits for its players, too; `--restart` waits until the game runs.
 - **No port to the outside.** With `X4MP_RELAY_ONLY=1` the server's lobby and its own relay listen on 127.0.0.1
   (`netplay.host_address`). X4's own socket to the lobby server's relay is the library's, as on every player's PC.
 - **The server package** (`tools/make_server_package.py`, `tools/server_package/`): a folder for somebody who has never seen
@@ -1239,6 +1290,12 @@ game runs from the start and players join it while it runs, on the master's rela
 - **No graphics card** (`nocard.py`, `src/native/vk_null`): the package carries a stand-in for `vulkan-1.dll` that draws
   nothing, and for `XINPUT1_3.dll` where Windows has none. The launcher lays them into the server's own view of X4, never into
   X4's folder. `x4ls server --graphics-card` leaves them out.
+- **Its PC stays awake** (`src/lockstep/launcher/stayawake.py`). While `x4ls server` runs, Windows is asked not to go to sleep by
+  itself (SetThreadExecutionState: the system, not the display). It is a request of the process, no setting, needs no rights and
+  is gone with it. A lid, the power button and Sleep in the start menu still work. Linux: `systemd-inhibit --what=idle`, where
+  there is a systemd; a desktop that counts the idle time by itself may not listen (not tried). Mac: the launcher is inside Wine,
+  where nobody hears the request, so `server-mac.command` runs it under `caffeinate -i` (tried on no Mac).
+  `X4MP_SERVER_AWAKE=0` leaves it out; the server's log says in one row which it is.
 - **Its disk** (`src/lockstep/launcher/serverfiles.py`). X4's log and the relay's input journal grow by about 2.4 KB a step, some 13
   GB a day at 60 steps a second. The newest three rounds keep theirs (a round ends at each common load), and beside them the
   newest three that went wrong (X4 gone, somebody out of step). A round's log is that round's part, and of the saves a game
@@ -1637,6 +1694,11 @@ X4's main thread, so the relay cannot tell such a step from a crash by its own d
   that client's `x4lan-crash.txt` as it is then and every thread's stack of its X4 (`hangstacks.py`, read-only; with
   `dump` a minidump too) into `RUN/client<k>/`. A busy X4 that never comes back leaves nothing in its own log otherwise
   (10 Dec: a test client stopped at step 4915, alive and silent until it was dropped).
+- **An X4 its player has closed ends** (`closehang.py`, Windows, 1 Jan): its window is gone, or the gate says that it was closed in
+  the middle of a game (`EXIT_NOTE what=window_closed`) and the window takes no message. After 20 s without a sign of work (a new row
+  in its notes or its log, fewer threads), 45 s in all, the launcher writes every thread's stack into `x4lan-crash.txt` and ends it.
+  `X4LS_CLOSE_LIMIT_S`: another limit, 0: off.
+  Before, nothing limited it once the gate had stopped: one stood for more than five minutes until its player ended it by hand.
 - **The relay** (`--stall-busy-ms`, default 120000 with a stall drop; `--stall-grace-ms`, default 60000): a slot whose
   launcher spoke within 10 s is waited for up to 120 s (`NATIVE_GATE BUSY slot=S tick=T ... why=busy` once past 15 s;
   dropped after 120 s with `DROP ... why=busy`); one whose launcher went quiet after 30 s (`why=silent`: 15 s until
@@ -1862,7 +1924,17 @@ host's PC wrote a 54 MB desync save and every PC sent its whole X4 log. Now each
 - *apart* (a real desync, as before: the out-of-sync notice, the host's Resync, the desync save, report part 2): still
   differing 60 steps after its first step, or differing again that long after it; not healed 600 steps after it (equal at single steps only); a split at a census
   step (`native_gate_world_hash_stride`, 1800: the census joins the digest at that one step, so its difference is one
-  step); or three healed splits within 1800 steps. Apart stays apart until a resync.
+  step); or three healed splits within 1800 steps. Apart stays apart until a resync, but for the next one.
+- *back* (31 Dec): only where sectors have owners. There a part of a ship can come late to one PC and be put right by its
+  owner. MEASURED, a round on a server: told as out of sync at 3,430, equal again from 3,740 on, and the page said OUT OF
+  SYNC for as long as they played. A split told as apart because it stayed, and then equal for 65 compared steps and at
+  the next step of the world census, is told as in sync again: one chat line ("The game is in sync again, nothing is
+  needed."), and the pages' OUT OF SYNC goes away.
+  Once in a game, the next one stays. An unlike step meanwhile begins the count anew; a save, a join or a resync meanwhile
+  ends it (not the split's own save). The relay's rows, the record and the whole report are as for every real desync, and
+  the client's row says `SYNCVIEW_SPLIT kind=back`, never `healed`: for a test the game has parted. Why the census: it is
+  compared at its own steps alone, so behind one that was unlike the steps are equal although the world is not. It costs a
+  wait of up to one census stride (3600 steps as shipped: two minutes).
 - *checking* until then (two to four seconds): nothing on the screen.
 
 The relay's NGSYNC carries three more fields for it (`SYNC_SPLIT_PLAYERS` in `native_gate_relay.py`): the newest split
@@ -1873,7 +1945,7 @@ for a PC whose step does not fit the rate: "slows the game: 54 ms per step; 50 m
 second". A relay of an older release sends none of it: the old round trip, said as "round trip", and the first split's
 step only.
 
-## Restart after a desync (7 Dec, 0.26.4; manual by default since 9 Dec)
+## Restart after a desync (7 Dec, 0.26.4; the host's button since 9 Dec, by itself after five minutes since 1 Jan 2027)
 
 When a netplay game goes out of sync, the host resyncs it: the game is saved, ended for everyone, continued by the host's
 launcher and joined again by every other launcher; a few minutes later every player plays the same game again, in sync,
@@ -1895,10 +1967,11 @@ start menu, .. GB of commit left; the load takes about .. GB".
 Each step of a resync writes `resync: <step> <ms>` (ms since the press / since the joiner heard of it) into
 launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP_RESYNC_ROWS=0` writes none.
 
-- **Manual by default (9 Dec, the owner's choice: restarts only when the host presses a button).** A split restarts
-  nothing: no save-and-restart, no fall-back to an earlier save, no session end; the game goes on. Every player is told
+- **Nothing restarts at the split (9 Dec, the owner's choice).** A split restarts
+  nothing at once: no save-and-restart, no fall-back to an earlier save, no session end; the game goes on. Every player is told
   ONCE, at once, in one short line in the chat (X4's info line when the chat does not run; the probe's
-  `mp_menu.oos_watch`, row `OOS_NOTICE`): "OUT OF SYNC since step N: nothing restarts by itself." The host's line adds
+  `mp_menu.oos_watch`, row `OOS_NOTICE`): "OUT OF SYNC since step N. The game resyncs by itself in 5 minutes." (1 Jan
+  2027; before, and where nobody does it, "nothing restarts by itself": `mp_menu.resync_by_itself`) The host's line adds
   how to resync in the words of what that game has (10 Dec, `mp_menu.resync_how`): the installed app's game "You are the
   host: to resync, Escape, Multiplayer session, Resync; or type /resync in the chat", an `x4ls play` game (no session
   page with a button) "type /resync in the chat: a chat key (/ or \\), then Enter"; every other player's says "Waiting for the host
@@ -1910,13 +1983,24 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
   (another launch) says so ("This game cannot be resynced from inside it: stop it and continue its desync save") and
   the host's press sends nothing (`RESYNC_REFUSED why=no_resync`). The sync view never says
   "in sync" again once a first differing step is known. The host's session page (Escape, Multiplayer session, section
-  Resync) says "Out of sync since step N ... Nothing restarts by itself: press Resync when you are ready" next to the
-  **Resync** button; another player's says "only the host can resync. Ask the host" and has no button.
+  Resync) says "Out of sync: the game resyncs by itself after 5 minutes, or now when you press Resync" next to the
+  **Resync** button; another player's says "or sooner when the host does it", at a server "or now when a player types /resync in the
+  chat", and has no button.
+- **By itself after five minutes (1 Jan 2027, the owner).** In every game, a player's and a server's, the host's launcher starts
+  that Resync when the players' games have been unlike for five minutes without a break (`rejoin.Watch.by_itself_due`): real time,
+  from the first unlike step that was seen. A whole round of the ships' places and a census step of the world, all equal again, clear
+  the time (`alike_steps`: an unlike world shows at its census steps alone); while the steps are equal it stands still (`unlike_for`): by the `RESYNC` row of this PC's relay, over the server's relay by its count of unlike steps, which no longer grows from one answer to the next, or by
+  this X4's own word that the split healed. The button, and at a server a player's `resync`, work at any time before. It waits for
+  a player on the way in, a save and a Resync under way. The host's Cancel, or a save X4 refused, begins the five minutes anew.
+  At most three in 30 minutes, at a server together with the players' words: a game that splits again and again is not mended by
+  more of them, and the automatic restart of before 9 Dec had cut an afternoon's play several times. Then the page says so, and
+  only the button or the operator is left. Not where the players' mods differ. Every save stays: a Resync makes a new one, in the
+  ended round's folder. `X4MP_RESYNC_BY_ITSELF=0` on the host's PC leaves it out; our test rigs set that (`tools/dev/rigenv.py`).
 - **The host's Resync** (`RESYNC` to its launcher; only the host's page has the button, a joiner's launcher ignores the
   request): the host's probe asks a desync save at the press (row `RESYNC_PRESSED`; every client at one tick), the
   launcher tells the relay `1`, waits for a desync save newer than any it had (not the split's: the game continues
   where the players are) and restarts as below. The loop guard does not apply to a press. Its Cancel is `RESYNC|cancel`.
-  The same from the chat: **`/resync`** (host only; a player is told to ask the host). **In sync as well** (10 Dec, the
+  The same from the chat: **`/resync`** (host only; a player is told to ask the host, and in a server's game asks the server: "Headless server"). **In sync as well** (10 Dec, the
   owner: a way out of a stuck game): the same save, end and continue; the host's page always has Resync, which in sync
   asks first ("Yes, restart", a mis-click restarts nobody's game), the chat's `/resync` needs no second word and answers
   what happens; a second press or `/resync` while one is under way (the probe counts its press as under way for 30 s
@@ -1945,7 +2029,7 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
   Request `RESTART` (`rejoin.Watch.restart`): no save step; in a live game every client's notice first
   (`RESTART_TELL_S`), then the relay's end word `2:<where>` as a resync's; after a stop at once. The resync's flow after
   that (end, `x4ls continue` of that save, play again with the same players and settings). Every player sees "The host
-  restarts the game from the save of <time>: about 3 minutes; X4 closes and comes back by itself" (x4ls play: the
+  restarts the game from the save of <time>: X4 closes and comes back by itself" (x4ls play: the
   launcher's `RUN/restart-state.lua`, read by every client's probe, `native_gate_play_restart`; the installed app: the
   lobby state's `restart`, the host's PC; a joiner learns of it by the relay's end word while its relay lives). A
   player's `/restart` is refused ("Only the host can restart the game: ask the host"); a launch with no launcher that can
@@ -1968,7 +2052,7 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
     save asked of every client at one step, request `RESYNC|restart`, `Watch.request(on, restart=True)`): the game is
     saved now and everyone restarts from that save; out of sync the host's save is the one continued, as for `/resync`.
     The host's chat says it to every player as one `/me` line at the same step ("<host> restarts the game for everyone
-    from a save taken now (step N): X4 closes and comes back by itself, about 3 minutes"; out of sync "...(step N; the
+    from a save taken now (step N): X4 closes and comes back by itself"; out of sync "...(step N; the
     games differ, so the host's game is kept)"); the probe's own notices of that restart are then left out
     (`X4LAN_CHAT.restart_said`). The host alone reads under it that the world stays as it is now, and how to go back to
     the newest older save: `/restart -2`, for the save just taken is `-1` from then on. When the session cannot save (it ended: a stop, an error; or its save asks are off) it
@@ -2005,9 +2089,9 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
   (`SYNC_RESYNC`, `|ee:5e5c:<W>`, in the sync view's characters: no gate change). After `2` the relay has no host-left
   phase and ends (`resync_tick_T`, row `RESYNC_END ... why=left|time`) once every client left or 30 s after the word.
 - **Every client** (the probe's `mp_menu.resync_watch`, every frame of the session watch): `1` a notice "Resync: the
-  game is saved and restarted for everyone, about 4 minutes. X4 closes and comes back by itself."; `1` taken away: "The
+  game is saved and restarted for everyone. X4 closes and comes back by itself."; `1` taken away: "The
   restart was called off"; `2`: row `RESYNC_END_SEEN slot=K where=<...>`, its gate stops and its session ends with cause
-  `resync` ("Resync. The game is saved and restarted for everyone, about 4 minutes: X4 closes and comes back into the
+  `resync` ("Resync. The game is saved and restarted for everyone: X4 closes and comes back into the
   game by itself.").
 - **On a PC running NVIDIA Streamline** the resync stays in place as everywhere else. X4 sets Streamline up again
   only when it rebuilds a lost graphics device; that second setup fails. The gate's guard (`lockstep_streamline.h`)
@@ -2205,8 +2289,7 @@ later moment when no X4 window is up (exactly one window: the old message boxes 
 - **The installer's end** (`helper.pyw --installed <version> --upgrade <older product>`, see "Install, upgrade and
   uninstall"): "X4 Online 0.26.5 is installed" or "X4 Online is updated: 0.26.4 to 0.26.5", where the icon is (an update
   writes the desktop icon again, so it may move), and a "Start X4 Online now" button that opens the desktop's "X4 Online"
-  icon (else the Start menu's "X4 Online (play)"; the Start menu's "X4 Online" is the helper alone) through Explorer, as
-  a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`, with a mark
+  icon (else the Start menu's "X4 Online (play)") through Explorer, as a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`, with a mark
   (`steamplay.INSTALLED_MARK`): a note without it (the 0.26.5 line's, stale over the 0.27 installers that showed
   nothing) names no "from" ("X4 Online is updated to 0.27.2.3").
 - **The version** (owner 19 Dec): every state of the window shows the installed version in small print, beside
@@ -2334,7 +2417,9 @@ hosted or joined game in place. A Steam-started X4 (the player's own profile) ke
 
 **Where X4 Online starts** (all `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
 started first when none runs):
-- the desktop shortcut "X4 Online" and the Start menu's "X4 Online (play)" (the installer);
+- the desktop shortcut "X4 Online" and the Start menu's "X4 Online" and "X4 Online (play)" (the installer); an entry of the
+  Start menu pinned before 0.29.9.4 has no argument, which a release takes for the same click. Each such start writes `a start:`
+  into `helper.log` before anything else, and `this start ends here:` with the reason where no X4 follows;
 - the Steam library entry "X4 Online", a non-Steam game shortcut (`steamlib.py`, `userdata/<id>/config/shortcuts.vdf`).
   Steam reads that file at its start and writes it while it runs and when it exits, so the helper adds the entry, for
   every Steam user of the PC, at the first moment Steam is closed (every 10 s it looks; idempotent: the same name and

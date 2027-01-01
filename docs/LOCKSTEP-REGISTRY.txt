@@ -269,6 +269,10 @@ function's entry, must agree with its owner first)
              player test                                        present_transit, slots 2..N)     ptran_gate_test): X4's answer
                                                                                                    unchanged; slot k's ship noted
                                                                                                    for its own client's scope
+  0x5cf2f2   the gate pass 0x5ce690: call 0x14e94f0 (the       presentation/ui/p2_sensory/gate_sound.rs  call re-pointed (own page near
+             sound start) for gate_flythrough at the           (native_gate_local_audio, every    the image): a ship that waits at
+             passing ship                                      client; X4MP_GATE_SOUND)         the gate is heard once, not once
+                                                                                                   a step
   0x1def5a   may this docked ship go into its container's       determinism/flight/dock_store.h dks_rule   call re-pointed (own page near
   0x416407   internal storage, 0x418250: the interact menu,     (native_gate_dock_store, every   the image): X4's answer; no for a
   0x416674   the two pad searches, a pad others wait for, Ship  client)                          ship with any player aboard, a pad

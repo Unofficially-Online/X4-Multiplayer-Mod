@@ -1,8 +1,9 @@
 //! What the record of a passing standing carries, and what is not worth one.
+use super::Decides::{Elsewhere, Everyone, Here};
 use super::ahead::Change;
 use super::lacks::{STEP, lacking};
 use super::records::Numbers;
-use super::standing::{Said, Told, is_same};
+use super::standing::{LATE, MARKS, Said, Told, is_same, left_of, of_whom};
 
 /// A standing as a hit sets it: hostile, for ten minutes, then it fades.
 const HOSTILE: Said =
@@ -75,4 +76,42 @@ fn what_is_on_its_way_is_not_told_again() {
     assert!(has(&at(103)));
     (2..6).for_each(|who| told.add(&HOSTILE.numbers((who, false), 9, 103)));
     assert!(!has(&at(104)));
+}
+
+/// What X4 sets with no script and no sector's Move running is the work of the sector the person is in, and not each PC's own. What a
+/// script does, or the sector's own Move, is whose it was, and nobody asks for the sector.
+#[test]
+fn what_is_in_nobodys_name_is_the_work_of_the_persons_sector() {
+    for theirs in [Here, Elsewhere, Everyone] {
+        assert_eq!(of_whom(Some(Everyone), false, || Some(theirs)), Some(theirs));
+    }
+    // nobody can tell the others who it is: every PC does it, as before
+    assert_eq!(of_whom(Some(Everyone), false, || None), Some(Everyone));
+    for work in [None, Some(Here), Some(Elsewhere), Some(Everyone)] {
+        assert_eq!(of_whom(work, true, || unreachable!()), work);
+    }
+    for work in [None, Some(Here), Some(Elsewhere)] {
+        assert_eq!(of_whom(work, false, || unreachable!()), work);
+    }
+}
+
+/// A standing X4 set at the owner when nobody else had the person is told with what is left of it. One that has begun to fade goes on
+/// from where it is, at once; of one that is over nothing is told.
+#[test]
+fn what_is_left_is_told_later() {
+    let change = |said| left_of(said).map(|own| own.change);
+    assert_eq!(change(Some((-1.0, 0.02, 510.9))), Some(Change::Set(-1.0, 0.02, 510.9)));
+    assert_eq!(change(Some((-0.4, 0.02, -3.0))), Some(Change::Set(-0.4, 0.02, 0.0)));
+    assert_eq!(change(None), None);
+}
+
+/// The mark of such a record changes nothing else it says.
+#[test]
+fn a_late_record_says_the_same() {
+    let said = left_of(Some((-1.0, 0.02, 510.9))).unwrap();
+    let mut numbers = said.numbers((7, false), 9, 100);
+    assert_eq!(numbers[MARKS] & LATE, 0);
+    numbers[MARKS] |= LATE;
+    assert_eq!(Said::of(&numbers), said);
+    assert!(!said.is_silent && !said.is_more);
 }

@@ -43,6 +43,12 @@ static int hitn_status(char *out, size_t capacity) {
     status_uint(&row, "queued_max", hitn_queue_max);
     status_u64(&row, "at_once", hitn_place_hits); /* own_place.h */
     status_u64(&row, "not_ours", hitn_place_claims);
+    status_u64(&row, "over_border", hitn_border[0].all + hitn_border[1].all);
+    status_u64(&row, "over_border_by_player", hitn_border[0].by_player + hitn_border[1].by_player);
+    status_u64(&row, "over_border_at_player", hitn_border[0].at_player + hitn_border[1].at_player);
+    status_u64(&row, "over_border_near", hitn_border[1].all);
+    status_u64(&row, "over_border_near_by_player", hitn_border[1].by_player);
+    status_u64(&row, "over_border_near_at_player", hitn_border[1].at_player);
     status_u64(&row, "settled", hitn_settled.steps); /* resolve.h */
     if (hitn_kept_on) { /* kept.h: shots that touched a player's ship; their hits on something else, left out */
         status_u64(&row, "kept", hitn_kept);

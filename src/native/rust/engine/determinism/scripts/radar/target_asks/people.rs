@@ -17,8 +17,11 @@ use crate::determinism::scripts::md::script_rng;
 
 /// About a person, or one that is near a player: which property (`of` the person, `more` where everybody has it).
 pub(crate) const PERSON: u64 = 1;
-/// Whether there is a way for a person, or how a lift stands (`of` the question's number).
+/// Whether there is a way for a person, or how a lift stands (`of` the question's number); with `question` `BY_THIS_FLOOR` the first
+/// by this PC's X4 alone (`of` the person, `more` what the way ends in).
 pub(crate) const WAY: u64 = 2;
+/// See `WAY`.
+pub(crate) const BY_THIS_FLOOR: u64 = 1;
 /// How many are at a place (`of` its room or ship, `question` which place).
 pub(crate) const PLACE: u64 = 3;
 /// The rooms or places a search goes through (`of` the first, `question` how many).

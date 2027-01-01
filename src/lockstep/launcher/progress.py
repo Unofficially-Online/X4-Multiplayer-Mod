@@ -973,6 +973,10 @@ class Feed:
             t = self.tracker
             if t is None or t.state != 'active':
                 return
+            if name == 'stopped':         # a server saved its game by a Resync's steps and ends as asked: no game comes back
+                t.close()
+                self.write_now()
+                return
             if name == 'round':           # the launcher's next round after a restart
                 t.enter('preparing' if t.kind == 'restart_host' else 'host_wait')
             elif name == 'setup':         # the lobby makes X4's game view and its multiplayer profile

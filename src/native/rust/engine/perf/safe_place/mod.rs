@@ -25,6 +25,7 @@
 mod asked;
 mod boxes;
 mod lists;
+mod quick;
 mod sites;
 
 use core::ffi::CStr;
@@ -37,6 +38,8 @@ use super::switches;
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SAFE_POS";
+/// That of `quick`; X4MP_SAFE_POS goes before it.
+const QUICKLY: &CStr = c"X4MP_QUICK_PLACE";
 /// The switch before it was read.
 const UNREAD: u32 = u32::MAX;
 /// The switch's value.
@@ -54,6 +57,10 @@ const COMPARED: u32 = 1;
 const CUT: u32 = 2;
 /// The clock alone.
 const COUNTED: u32 = 3;
+/// `quick` answers what it can,
+const QUICK: u32 = 4;
+/// or is held against X4's answer.
+const QUICK_COMPARED: u32 = 5;
 
 /// The switch's value of an environment text.
 const fn mode_of(text: &[u8]) -> u32 {
@@ -64,10 +71,19 @@ const fn mode_of(text: &[u8]) -> u32 {
     }
 }
 
+/// What `quick` does when its switch says `mode`.
+const fn quick_of(mode: u32) -> u32 {
+    match mode {
+        COMPARED => QUICK_COMPARED,
+        CUT => QUICK,
+        _ => 0,
+    }
+}
+
 /// What a step does with the switch at `mode` and the comparison in one game at `live`.
 const fn now_of(mode: u32, live: bool) -> u32 {
     match (mode, live) {
-        (CUT, false) => COUNTED,
+        (CUT | QUICK, false) => COUNTED,
         _ => mode,
     }
 }
@@ -78,9 +94,15 @@ fn mode() -> u32 {
     if known != UNREAD {
         return known;
     }
-    let mut text = [0u8; 4];
-    let used = switches::setting(SWITCH, &mut text) as usize;
-    let read = mode_of(text.get(..used).unwrap_or(&[]));
+    let said = |switch: &CStr| {
+        let mut text = [0u8; 4];
+        let used = switches::setting(switch, &mut text) as usize;
+        mode_of(text.get(..used).unwrap_or(&[]))
+    };
+    let read = match (said(SWITCH), said(QUICKLY)) {
+        (0, quickly) => quick_of(quickly),
+        (lists, _) => lists,
+    };
     MODE.store(read, Relaxed);
     read
 }
@@ -104,14 +126,15 @@ pub(crate) fn step_begin(tick: u64) {
         return;
     }
     step_end();
-    NOW.store(if sites::install() { now_of(mode, ab::on(Change::SafePlace)) } else { 0 }, Relaxed);
+    let change = if mode == QUICK { Change::QuickPlace } else { Change::SafePlace };
+    NOW.store(if sites::install() { now_of(mode, ab::on(change)) } else { 0 }, Relaxed);
     if LAST.swap(tick, Relaxed) == tick {
         return;
     }
-    if matches!(now(), COUNTED | COMPARED) {
+    if matches!(now(), COUNTED | COMPARED | QUICK_COMPARED) {
         add(&STEPS[0], 1);
     }
-    if matches!(now(), CUT | COMPARED) {
+    if matches!(now(), CUT | COMPARED | QUICK | QUICK_COMPARED) {
         add(&STEPS[1], 1);
     }
 }
@@ -148,6 +171,9 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.uint("sfp", mode()).uint("sfp_sites", sites::installed()).uint("sfp_refused", sites::refused());
     both(row, "sfp_steps", &STEPS);
     asked::fields(row);
+    if mode() >= QUICK {
+        quick::fields(row);
+    }
 }
 
 #[cfg(test)]
@@ -164,5 +190,7 @@ mod tests {
         assert_eq!([now_of(1, true), now_of(1, false)], [COMPARED; 2]);
         assert_eq!([now_of(2, true), now_of(2, false)], [CUT, COUNTED]);
         assert_eq!([now_of(0, true), now_of(0, false)], [0; 2]);
+        assert_eq!([now_of(QUICK, true), now_of(QUICK, false)], [QUICK, COUNTED]);
+        assert_eq!([now_of(QUICK_COMPARED, false), quick_of(0)], [QUICK_COMPARED, 0]);
     }
 }

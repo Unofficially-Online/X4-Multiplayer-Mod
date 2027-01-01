@@ -47,8 +47,8 @@ class OutOfSyncNotice(unittest.TestCase):
         self.lua.execute(f"cfg.slot = 'p{k}'; cfg.native_gate_host_slot = {host or 'nil'}")
 
     def test_every_player_is_told_once_in_one_short_line_and_the_same_desync_stays_quiet(self):
-        """9 Dec, the owner: nothing restarts by itself, so every player is told at once (not 25 s later) that the game
-        is out of sync and who resyncs (the host: how; the others: waiting for the host). 12 Dec, the owner (several
+        """9 Dec, the owner: every player is told at once (not 25 s later) that the game is out of sync and who resyncs;
+        1 Jan, the owner: after five minutes it does so by itself. 12 Dec, the owner (several
         desyncs in a live game): the same long line again every 2 minutes, in the chat and on X4's info line, was too
         intrusive: now one short line, in the chat only, once; the same desync then stays quiet (the log keeps a row)."""
         for k, is_host in ((2, False), (1, True), (3, False)):
@@ -61,11 +61,11 @@ class OutOfSyncNotice(unittest.TestCase):
                 self.assertEqual(len(self.chat()), 1)
                 text = self.chat()[0]
                 if is_host:
-                    self.assertEqual(text, 'OUT OF SYNC since step 120: nothing restarts by itself. You are the host: to '
-                                           'resync, Escape, Multiplayer session, Resync; or type /resync in the chat.')
+                    self.assertEqual(text, 'OUT OF SYNC since step 120. The game resyncs by itself in 5 minutes. You are the host: to '
+                                           'do it now, Escape, Multiplayer session, Resync; or type /resync in the chat.')
                 else:
-                    self.assertEqual(text, 'OUT OF SYNC since step 120: nothing restarts by itself. '
-                                           'Waiting for the host to resync.')
+                    self.assertEqual(text, 'OUT OF SYNC since step 120. The game resyncs by itself in 5 minutes, or sooner when '
+                                           'the host does it.')
                 self.assertEqual((self.g.chat[1].color, self.g.chat[1].kind, self.g.chat[1].show_s),
                                  ('text_error', 'resync', 45))
                 self.assertEqual(len(self.g.notices), 0)           # one place in X4: not X4's info line as well
@@ -91,21 +91,42 @@ class OutOfSyncNotice(unittest.TestCase):
         self.assertFalse(self.watch(10, 50))
         self.lua.execute('X4LAN_SYNCVIEW = {out_first = 9000}')
         self.assertTrue(self.watch(20, 9001))
-        self.assertEqual(self.chat(), ['OUT OF SYNC since step 9000: nothing restarts by itself. You are the host: to '
-                                       'resync, Escape, Multiplayer session, Resync; or type /resync in the chat.'])
+        self.assertEqual(self.chat(), ['OUT OF SYNC since step 9000. The game resyncs by itself in 5 minutes. You are the host: to '
+                                       'do it now, Escape, Multiplayer session, Resync; or type /resync in the chat.'])
         self.assertFalse(self.watch(200, 12000))
         self.lua.execute('X4LAN_SYNCVIEW = {out_first = 15000}')   # another first step: a new desync
         self.assertTrue(self.watch(201, 15001))
         self.assertFalse(self.watch(400, 20000))
-        self.assertEqual([t.split(':')[0] for t in self.chat()], ['OUT OF SYNC since step 9000', 'OUT OF SYNC since step 15000'])
+        self.assertEqual([t.split('.')[0] for t in self.chat()], ['OUT OF SYNC since step 9000', 'OUT OF SYNC since step 15000'])
 
     def test_without_the_chat_the_line_goes_to_x4s_info_line_once(self):
         self.lua.execute('X4LAN_CHAT.started = false; X4LAN_SYNCVIEW = {out_first = 120}')
         self.assertTrue(self.watch(100, 121))
         self.assertFalse(self.watch(220, 1500))
-        self.assertEqual(list(self.g.notices.values()), ['OUT OF SYNC since step 120: nothing restarts by itself. '
-                                                         'Waiting for the host to resync.'])
+        self.assertEqual(list(self.g.notices.values()), ['OUT OF SYNC since step 120. The game resyncs by itself in 5 minutes, or '
+                                                         'sooner when the host does it.'])
         self.assertEqual(len(self.chat()), 0)
+
+    def test_it_says_by_itself_only_where_that_is_so(self):
+        for cfg, k, chat, line in (
+                ('cfg.native_gate_server_slot = 1', 2,
+                 '. The game resyncs by itself in 5 minutes, or now when a player types /resync in the chat.', ': it resyncs by itself after 5 minutes'),
+                ('', 1, '. The game resyncs by itself in 5 minutes. You are the host: to do it now, Escape, Multiplayer session, Resync; or type '
+                 '/resync in the chat.', ': it resyncs by itself after 5 minutes; to do it now, Escape, Multiplayer session, Resync; or type /resync in the chat'),
+                ('cfg.native_gate_resync_by_itself = false', 1, ': nothing restarts by itself. You are the host: to resync, Escape, Multiplayer '
+                 'session, Resync; or type /resync in the chat.', ': to resync, Escape, Multiplayer session, Resync; or type /resync in the chat'),
+                ("mp_menu.resync.state = {phase = 'flagged'}", 1, ': nothing restarts by itself. You are the host: to resync, Escape, Multiplayer '
+                 'session, Resync; or type /resync in the chat.', ': to resync, Escape, Multiplayer session, Resync; or type /resync in the chat'),
+                ("mp_menu.resync.state = {phase = 'flagged', by_itself = 5}", 1, '. The game resyncs by itself in 5 minutes. You are the host: to do '
+                 'it now, Escape, Multiplayer session, Resync; or type /resync in the chat.',
+                 ': it resyncs by itself after 5 minutes; to do it now, Escape, Multiplayer session, Resync; or type /resync in the chat')):
+            with self.subTest(cfg):
+                self.setUp()
+                self.slot(k)
+                self.lua.execute(cfg + ' X4LAN_SYNCVIEW = {out_first = 120}')
+                self.assertTrue(self.watch(100, 121))
+                self.assertEqual(self.chat(), ['OUT OF SYNC since step 120' + chat])
+                self.assertEqual(self.g.mp_menu.page_line(5), 'OUT OF SYNC since step 120' + line)
 
     def view(self, text):
         self.lua.execute("sync_text = 'age_ms=10 count=1 refused=0 view=%s'" % text)
@@ -138,6 +159,48 @@ class OutOfSyncNotice(unittest.TestCase):
         self.assertTrue(self.g.X4LAN_RESYNC_UI.state().flagged)
         rows = [r for r in self.g.logs.values() if r.startswith('OOS_')]
         self.assertEqual([r.split(' ')[0] for r in rows], ['OOS_CHECKING', 'OOS_HEALED', 'OOS_CHECKING', 'OOS_NOTICE'])
+
+    def test_a_split_they_were_told_of_that_is_equal_again_is_told_once_in_one_line(self):
+        """31 Dec, the owner's round on a server: told as out of sync at 3,430, equal again from 3,740 on, and the page said
+        OUT OF SYNC for as long as they played. Where sectors have owners each player is told so, in one line, and nothing is
+        flagged any longer. What the check holds back in a split stays held (no session ends for what was unlike in it)."""
+        m = self.g.mp_menu
+        for k in (1, 2, 8):
+            with self.subTest(slot=k):
+                self.setUp()
+                m = self.g.mp_menu
+                self.slot(k)
+                self.lua.execute("""held = {}; gate.ui_replay_split = function(state) held[#held + 1] = state end
+                  X4LAN_SYNCVIEW.cfg = {native_gate_sector_owner = {}}; X4LAN_SYNCVIEW.out_first = 3430""")
+                self.view('3491|62|3430|1|1:aa,2:bb||-|-|||3430:3491||')
+                self.assertTrue(self.watch(10, 3492))
+                m.split_gate()
+                self.assertIn('OUT OF SYNC since step 3430', self.chat()[-1])
+                self.view('3740|240|3430|0|1:aa,2:aa||-|-|||3736:3736||')
+                self.assertFalse(self.watch(18, 3741))
+                self.assertTrue(self.g.X4LAN_RESYNC_UI.state().flagged)
+                self.view('3801|240|3430|0|1:aa,2:aa||-|-|||3736:3736||')
+                self.assertFalse(self.watch(20, 3802))             # the world itself is compared at 5,400
+                self.view('5401|240|3430|0|1:aa,2:aa||-|-|||3736:3736||')
+                self.assertTrue(self.watch(73, 5402))
+                self.assertEqual(self.chat()[1:], ['The game is in sync again, nothing is needed.'])
+                self.assertEqual(self.g.chat[2].color, 'text_normal')
+                for now, tick in ((74, 5430), (400, 15000)):
+                    self.assertFalse(self.watch(now, tick))        # once
+                m.split_gate()
+                self.assertEqual(list(self.g.held.values()), ['apart', 'apart'])
+                self.assertFalse(self.g.X4LAN_RESYNC_UI.state().flagged)
+                self.assertEqual(m.page_line(5), '240 steps differed from step 3430 and matched again: the game is in sync')
+                # the next one that stays is told as out of sync, and stays so
+                self.view('16070|310|3430|1|1:aa,2:bb||-|-|||16001:16070||')
+                self.assertTrue(self.watch(500, 16071))
+                self.assertIn('OUT OF SYNC since step 16001', self.chat()[-1])
+                self.view('18000|310|3430|0|1:aa,2:aa||-|-|||16001:16070||')
+                self.assertFalse(self.watch(700, 18001))
+                self.assertEqual(len(self.chat()), 3)
+                self.assertTrue(self.g.X4LAN_RESYNC_UI.state().flagged)
+                rows = [r.split(' ')[0] for r in self.g.logs.values() if r.startswith('OOS_') and 'STILL' not in r]
+                self.assertEqual(rows, ['OOS_NOTICE', 'OOS_BACK', 'OOS_NOTICE'])
 
     def test_one_step_splits_that_match_again_are_in_sync_and_save_nothing(self):
         """11 Dec, the owner's games: one step differed (23392, then 30561; 577 in another game), the next was equal again;
@@ -219,9 +282,9 @@ class OutOfSyncNotice(unittest.TestCase):
                 text = self.chat()[-1]
                 self.assertIn('OUT OF SYNC since step 5051', text)
                 if is_host:   # the installed app's game: its page's button, and the chat
-                    self.assertIn('You are the host: to resync, Escape, Multiplayer session, Resync; or type /resync in the chat.', text)
+                    self.assertIn('You are the host: to do it now, Escape, Multiplayer session, Resync; or type /resync in the chat.', text)
                 else:
-                    self.assertIn('Waiting for the host to resync.', text)
+                    self.assertIn('or sooner when the host does it.', text)
                     self.assertNotIn('You are the host', text)
 
     def test_the_hosts_press_asks_a_save_now_and_the_restart_a_players_press_is_refused(self):
@@ -287,7 +350,7 @@ class OutOfSyncNotice(unittest.TestCase):
         self.assertTrue(any(r.startswith('RESYNC_IGNORED slot=1 why=running') for r in rows), rows[-5:])
         self.lua.execute("sync_text = sync_text .. '|ee:5e5c:1'")
         self.g.mp_menu.resync_watch(1, 1840)                       # the launcher's word: the others' notice as today
-        self.assertIn('Resync: the game is saved and restarted for everyone, about 4 minutes.', self.chat()[-1])
+        self.assertIn('Resync: the game is saved and restarted for everyone.', self.chat()[-1])
         self.lua.execute("sync_text = 'age_ms=10 count=1 refused=0 view=1300|7|120|1|1:aa,2:bb||-|-'")
         self.g.mp_menu.resync_watch(1, 1900)
         self.assertEqual(self.chat()[-1], 'The restart was called off: the game goes on.')

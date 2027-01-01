@@ -33,14 +33,25 @@
 //! the moment with the record (`stays`). `sown_tk_stays`: how often one was forgotten so, `sown_tk_gone`: how often the thing
 //! was no longer here when the record came, and no record had ended it; both each PC's own, the second must be 0. A moment that
 //! came between the owner's tug and its record still ended the wreck on the others alone: see `wreck_ends`.
+//! THE DRONES OF SUCH A PART ARE AT HOME FOR EVERYBODY ELSE (row 628). X4 lends the part all drones of the ship that build,
+//! and the more it has the more is cut in a minute (READING, 0x57ef50). As long as it has them they count as out. The owner
+//! told them as out as his sector was handed over, and nobody that the part has them. MEASURED (live-w28-b, both logs and
+//! saves): in the opening of 20,038 the scrapper e0cc9 had 24 out on PC 2 and none on PC 1 (`sown_hr_out`): the end of the
+//! cutting had given back those the part had, and on PC 2 it had none. For X4 they stayed out there, so the next wreck was
+//! cut without them: 100 and 700 of scrap in the same minute, nobody near, and in 21,939 PC 1 pressed a cube and PC 2 did
+//! not. The game parted by its number. So what an owner tells of such a ship has them at home (`at_work`, asked by `stores`):
+//! on his own PC they are home behind the end of the cutting, in the step of the hand-over (`returning`). `sown_tk_at_work`:
+//! drones found at such a part as a ship's store was read for that, each PC's own; above 0 this was needed, and `sown_hr_out`
+//! and its sum are alike on all PCs. `X4MP_CUTTERS_HOME=0`, the same on every PC: told as out, as before.
+//! Not covered: a ship that crosses a border while it cuts: its drones come home on its old owner's PC some steps later.
 //! `sown_tk_sum` is made of every such answer to a script all PCs run and of every record: equal on all PCs.
 //! Not covered: what is left in a wreck that is being cut up (`.recyclingwares`), which only the owner's PC knows until the
 //! sector's next turn; a condition of a mission that looks into an owned sector, which waits as before (`looks`).
 use core::ffi::CStr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::{ai_script_context, component};
-use x4::{Address, Cell, Row, gate, lockstep, registry};
+use x4::{Address, Cell, Row, gate, lockstep, net, registry};
 
 use super::events::count;
 use super::records::{self, Numbers};
@@ -48,7 +59,7 @@ use super::trade::{self, deal};
 use super::wanted::x4s;
 use super::{
     Decides, answers, books, decides, drops, hushed, leave, local, owner_now, pilot, promised, region_things,
-    told, undone,
+    stores, told, undone,
 };
 use crate::determinism::attention::view_points;
 use crate::determinism::scripts::md::script_rng::{self, Running};
@@ -86,6 +97,14 @@ pub(super) const CALLED: [(u32, &CStr); 5] = [
 const SCRAP: usize = 0x250;
 /// and whether it is about something.
 const BUSY: usize = 0x2a5;
+/// The drones it has, a list as those of a ship's store (`stores::walk`).
+const DRONES: usize = 0x200;
+/// The switch.
+const SWITCH: &CStr = c"X4MP_CUTTERS_HOME";
+/// It is not `0`.
+static ARE_HOME: AtomicBool = AtomicBool::new(true);
+/// See `sown_tk_at_work`.
+static AT_WORK: AtomicU64 = AtomicU64::new(0);
 /// In a list of wares: the room it has (`INLINE`: its wares stand in the list itself, else the list begins with where)
 const ROOM: usize = 0x20;
 /// and how many there are.
@@ -411,6 +430,10 @@ pub(super) fn forget() {
     SUM.store(0, Relaxed);
     FULL.store(0, Relaxed);
     FULL_OF.store(0, Relaxed);
+    AT_WORK.store(0, Relaxed);
+    let mut text = [0_u8; 2];
+    let length = net::environment_variable(SWITCH, &mut text) as usize;
+    ARE_HOME.store(text.get(..length) != Some(b"0"), Relaxed);
 }
 
 /// Everybody gets the same answer to a question with X4's number `number`.
@@ -470,6 +493,30 @@ pub(super) fn part_of(ship: Address) -> Option<Address> {
     let mut part = Address::NULL;
     x4s::<PartFn>(PART)(ship, &raw mut part);
     (!part.is_null()).then_some(part)
+}
+
+/// The drones the live `object` has lent to its part that cuts wrecks up: `each` gets the macro and how many. See the head.
+pub(super) fn at_work(object: Address, mut each: impl FnMut(Address, u32)) {
+    let part = Some(object).filter(|&own| ARE_HOME.load(Relaxed) && pilot::is_ship(own)).and_then(part_of);
+    if let Some(part) = part {
+        drones_at(part, |drone, many| {
+            AT_WORK.fetch_add(many.into(), Relaxed);
+            each(drone, many);
+        });
+    }
+}
+
+/// The drones the `part` has: `each` gets the macro and how many.
+pub(super) fn drones_at(part: Address, mut each: impl FnMut(Address, u32)) {
+    stores::walk(part.offset(DRONES), &mut |drone, many| {
+        each(drone, many);
+        true
+    });
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_tk_at_work", AT_WORK.load(Relaxed));
 }
 
 /// The things the live `ship` has so.

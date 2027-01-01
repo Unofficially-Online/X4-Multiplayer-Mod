@@ -111,6 +111,8 @@ pub(super) const IDX_END_UFU: usize = 14;
 pub(super) const OOS_MASK: u32 = (1u32 << IDX_WAKE_TREE_INSERT) | (1u32 << IDX_SECTOR_MOVE);
 /// Bitmask covering the two `X4MP_AI_BUDGET` sites (`WakeTreeInsert`, `ReleaseList`).
 pub(super) const AI_BUDGET_MASK: u32 = (1u32 << IDX_WAKE_TREE_INSERT) | (1u32 << IDX_RELEASE_LIST);
+/// The site of the walk over X4's list of octrees it has taken out (`given_back`).
+pub(super) const GIVEN_BACK_MASK: u32 = 1u32 << IDX_RELEASE_LIST;
 /// Bitmask with every site bit set (`0x7fff`).
 pub(super) const ALL_MASK: u32 = (1u32 << SITES) - 1;
 /// Bitmask covering the 13 `X4MP_SPIKE_LOG` timing sites (`0x7ffc`).

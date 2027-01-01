@@ -5,33 +5,53 @@
 //! (`built`). Every PC, the owner too, sets that. Between these the other PCs may have other numbers, and nobody
 //! looks, but for a station that works out what it needs: `supplied`, and for a yard that is asked for more: `gives`.
 //! Which of its missiles a launcher has loaded goes with it: `loaded`. Drones in traffic that this PC alone has, a script's or
-//! that of a deal, are not counted as out here: they come back where it is (`traffic`).
+//! that of a deal, are not counted as out here: they come back where it is (`traffic`). Nor are those on their way home from any
+//! other work: where they have come home already nobody would take them off that number again (`returning`). Nor are those that
+//! cut a wreck up: that ends on every PC before anybody goes on with the ship (`takers`).
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::{defensible, r#macro, macro_db, x4_map, x4_tree_node};
+use x4::facts::Global;
 use x4::{Address, Row, image, mem, registry};
 
 use super::records::{self, Numbers};
 use super::trade::holds;
 use super::values::{self, Reader};
 use super::yards::NO_KEY;
-use super::{gives, leave, loaded, supplied, traffic};
+use super::{gives, leave, loaded, returning, supplied, takers, traffic};
 
 /// X4's look into one of these lists: the list, where the macro stands. Where the number of it stands; a new one is 0.
 type NumberFn = extern "C" fn(Address, Address) -> Address;
 /// X4 takes some away: the ship, the macro, how many, only look, look into another list. How many there were not.
 type TakeFn = extern "C" fn(Address, Address, u32, u8, u8) -> u32;
+/// What sort of unit X4 has a macro for: one it does not look at, its kinds of units, the macro. 0: for none.
+type SortFn = extern "C" fn(Address, Address, Address) -> u32;
+/// The kind a ship carries of a drone that flies as another one: X4's table of units, the macro that flies.
+type CarriedFn = extern "C" fn(Address, Address) -> Address;
 
 /// See `NumberFn`.
 const NUMBER: u32 = 0x31_35a0;
 /// See `TakeFn`.
 const TAKE: u32 = 0x4e_1e30;
+/// See `SortFn`.
+const SORT: u32 = 0x87_3860;
+/// See `CarriedFn`.
+const CARRIED: u32 = 0x87_3cc0;
 /// They with the SHA-256 of their first 16 bytes, the same on 9.00 and 634655.
-const CALLED: [(u32, &CStr); 2] = [
+const CALLED: [(u32, &CStr); 4] = [
     (NUMBER, c"d62dc2c0107189f63b278d376a001c65efa871ee02276f7804ebc155e377af47"),
     (TAKE, c"fe10ee34f28d42b08e4f1d6a57b294290d644ea9c16077eab9b042078d2d0f52"),
+    (SORT, c"6cb42534bba8b700da7d53d88af97884473fd0a84dd2e95423d08bdb14704f83"),
+    (CARRIED, c"5bc92db67be6c37d0e3df4fe51817b7420f7069850419c5ab1e5f2d7608150e9"),
 ];
+
+/// X4's table of units,
+const UNITS: Global = Global { rva: 0x6cf_1830 };
+/// where its kinds of units stand in it,
+const KINDS: usize = 0x60;
+/// and the sort of those that carry goods.
+const CARRIERS: u32 = 0x40;
 
 /// All of it,
 const ALL: usize = defensible::AMMUNITION_STORAGE;
@@ -131,6 +151,7 @@ pub(super) fn prepared() -> bool {
     CALLED.iter().all(|&(rva, digest)| {
         image::mapped(rva) && mem::hash_ok_at(image::address(rva).as_c().cast_const(), 16, digest)
     }) && image::mapped(macro_db::global::INSTANCE.rva)
+        && image::mapped(UNITS.rva)
 }
 
 /// X4's function at `rva`.
@@ -173,13 +194,23 @@ pub(super) fn macro_of(name: u64) -> Option<Address> {
 /// What the live ship or station `object` has, into `things`. None: more than there is room for, or one without a
 /// name.
 fn read(object: Address, things: &mut Things) -> Option<()> {
+    read_but(object, returning::since(), things)
+}
+
+/// See `read`. Who is on the way `home` from a build then is at home; None: he is out until X4 has him back.
+fn read_but(object: Address, home: Option<f64>, things: &mut Things) -> Option<()> {
     read_counted(object, things)?;
     if things.all().iter().any(|own| own.out != 0) {
-        traffic::drones_of(object, |drone, many| {
+        let mut is_home = |drone: Address, many: u32| {
             if let Some(thing) = name_of(drone).and_then(|name| things.thing(name)) {
                 thing.out = thing.out.saturating_sub(many);
             }
-        });
+        };
+        traffic::drones_of(object, home, &mut is_home);
+        if home.is_some() {
+            returning::posted(object, |drone| is_home(drone, 1));
+        }
+        takers::at_work(object, &mut is_home);
     }
     Some(())
 }
@@ -198,6 +229,30 @@ fn read_counted(object: Address, things: &mut Things) -> Option<()> {
     is_whole.then_some(())
 }
 
+/// A drone of the macro `thing` carries goods.
+pub(super) fn is_carrier(thing: Address) -> bool {
+    let units = image::load_global(&UNITS);
+    !units.is_null()
+        && !thing.is_null()
+        && function::<SortFn>(SORT)(Address::NULL, units.offset(KINDS), thing) == CARRIERS
+}
+
+/// The kind a ship counts a drone of the macro `thing` in, at home and out. One that carries goods may fly in another: it is
+/// carried as the empty one and fetches a crate as the one for that, and X4 looks for the kind at home when it sends it and when it
+/// ends (READING, 0x4db590, 0x44ad50).
+/// X4 finds some kind for every other drone, too, so it is asked for these alone, as X4 does.
+pub(super) fn carried(thing: Address) -> Address {
+    kind_at_home(is_carrier(thing), thing, || {
+        function::<CarriedFn>(CARRIED)(image::load_global(&UNITS), thing)
+    })
+}
+
+/// See `carried`.
+pub(super) fn kind_at_home(is_carrier: bool, flies: Address, carried: impl FnOnce() -> Address) -> Address {
+    let own = if is_carrier { carried() } else { flies };
+    if own.is_null() { flies } else { own }
+}
+
 /// So many drones of the kind `thing` X4 counts as out for the live ship or station `object`. None: it is no list.
 pub(super) fn out_of(object: Address, thing: Address) -> Option<u32> {
     let mut many = 0;
@@ -212,6 +267,12 @@ pub(super) fn out_of(object: Address, thing: Address) -> Option<u32> {
 pub(super) fn of(object: Address) -> Option<Things> {
     let mut things = Things::new();
     read(object, &mut things).map(|()| things)
+}
+
+/// The same with every drone out that builds or has built and is not at home yet: `yard_ends` counts these by itself.
+pub(super) fn with_builders(object: Address) -> Option<Things> {
+    let mut things = Things::new();
+    read_but(object, None, &mut things).map(|()| things)
 }
 
 /// The same as X4 counts it: drones in traffic that this PC alone has are out as well. What X4 is to find for a moment is put

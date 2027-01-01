@@ -2,7 +2,8 @@
 extern crate std;
 use std::{vec, vec::Vec};
 
-use super::joiners::{Said, packed, read_words, unlike, unpacked, write_words};
+use super::joiners::{About, FIRST_WORDS, Said, about, packed, read_words, unlike, unpacked, write_words};
+use crate::determinism::attention::view_points::PLAYERS_MAX;
 
 /// Slots 1 and 3.
 const THERE: u32 = 0b101;
@@ -47,6 +48,16 @@ fn a_list_that_is_another_on_one_pc_is_named() {
     assert_eq!(unlike([same, same, same].into_iter()), 0);
     assert_eq!(unlike([same, other, [1, 2, 4]].into_iter()), 0b110);
     assert_eq!((unlike([same].into_iter()), unlike([].into_iter())), (0, 0));
+}
+
+/// Behind the first words each player's slot has one, from slot 1 on, and the rest counts from there.
+#[test]
+fn each_player_has_a_word_in_a_join() {
+    let all: Vec<About> = (0..FIRST_WORDS + 2).map(about).collect();
+    let first = FIRST_WORDS - PLAYERS_MAX;
+    assert_eq!((all[0], all[first - 1]), (About::Head(0), About::Head(first - 1)));
+    assert_eq!((all[first], all[FIRST_WORDS - 1]), (About::Home(1), About::Home(PLAYERS_MAX)));
+    assert_eq!(all[FIRST_WORDS..], [About::Rest(0), About::Rest(1)]);
 }
 
 #[test]

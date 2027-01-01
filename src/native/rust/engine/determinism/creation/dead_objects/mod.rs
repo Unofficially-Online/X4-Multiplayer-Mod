@@ -108,23 +108,33 @@ fn found_for() -> u64 {
 
 /// `object` is an actor whom a cue holds: X4 counts them up when a cue takes them (0x112ecd0) and down when it lets go
 /// (0x112ef50), in the same step on every PC. The count alone does not say it: X4 counts a cached traffic ship and a
-/// field's rock up as well, and those may differ between PCs. An actor is one of the two kinds of X4's `NonPlayer`.
-fn is_held_actor(object: Address) -> bool {
+/// field's rock up as well, and those may differ between PCs. An actor is one of the two kinds of X4's `NonPlayer`,
+/// whose tables `actors` names; it is asked for somebody who is held alone.
+fn is_held_actor(object: Address, actors: impl FnOnce() -> [Address; 2]) -> bool {
+    // (the count is in X4's base class, in the same eight bytes as `LIFECYCLE`: whatever X4's register holds has it)
     object.offset(component::HOLD_COUNT).load_plain::<i32>() != 0
-        && [npc::global::VTABLE.rva, computer::global::VTABLE.rva]
-            .into_iter()
-            .any(|class| object.load_plain::<Address>() == image::address(class))
+        && actors().contains(&object.load_plain::<Address>())
+}
+
+/// The tables of X4's two classes of actors.
+fn actors() -> [Address; 2] {
+    [npc::global::VTABLE.rva, computer::global::VTABLE.rva].map(image::address)
 }
 
 /// `object`, which X4 found, is nobody: dead, off the world, and that for `found_for` steps, and no cue's actor. The
 /// same answer on every PC in every moment of a step, whoever holds the object.
 fn is_gone(object: Address) -> bool {
+    is_gone_but(object, actors)
+}
+
+/// See `is_gone` and, for `actors`, `is_held_actor`: a unit test has no X4 to ask for them.
+fn is_gone_but(object: Address, actors: impl FnOnce() -> [Address; 2]) -> bool {
     let is_off = object.offset(component::LIFECYCLE).load_plain::<u8>() == DEAD_MARK
         && object.offset(component::PARENT.offset).load_plain::<usize>() == 0;
     if !is_off {
         return false;
     }
-    if is_held_actor(object) {
+    if is_held_actor(object, actors) {
         ACTORS.fetch_add(1, Relaxed);
         return false;
     }

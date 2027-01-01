@@ -81,6 +81,7 @@ static int created_row_text(uint64_t index, char *out, size_t capacity) {
             status_hex(&row, "type", r->type);
             status_uint(&row, "ordinal", r->ordinal);
             status_text(&row, "macro", r->macro[0] ? r->macro : "-");
+            status_hex64(&row, "number", r->number);
         } else if (r->kind == CREATED_ROW_RETIRE) {
             status_u64(&row, "index", index);
             status_text(&row, "kind", "retire");

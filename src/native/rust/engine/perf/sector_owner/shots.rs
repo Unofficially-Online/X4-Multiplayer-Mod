@@ -40,11 +40,11 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::component_lifecycle::proposed::DEAD;
 use x4::data::{bullet, component};
-use x4::{Address, Cell, Row, lockstep, net, registry};
+use x4::{Address, Cell, Row, gate, lockstep, net, registry};
 
 use super::ahead::now;
 use super::events::count;
-use super::{equal, forts, leave, local, missiles, plan};
+use super::{attention, equal, forts, leave, local, missiles, plan};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SECTOR_SHOTS";
@@ -54,6 +54,8 @@ const NEVER: f64 = 1e6;
 const PLACES: usize = 64;
 /// Guns of the players' ships, at most. A ship whose guns find no room has none of them noted, on every PC alike.
 const GUNS: usize = 512;
+/// So many steps behind its crossing a ship has just got away: a shot takes 30 to 47 to its hit.
+const AWAY: u64 = 60;
 /// A time before every shot, as bits.
 const LONG_AGO: u64 = f64::NEG_INFINITY.to_bits();
 
@@ -323,6 +325,12 @@ pub(super) fn looked(key: u64, tick: u64, objects: &[Cell<u64>], is_anew: bool, 
     }
 }
 
+/// Every PC, in the step `tick` in which the sector `key` opens though its looks left a station out whose guns are set there
+/// (`forts`): what these shot since the last look is on one PC alone. Counted as a look.
+pub(super) fn opened(key: u64, tick: u64) {
+    over(&LOOKED, key, tick);
+}
+
 /// The shots in the air in the sector `key` are over from step `tick` on; `why` counts it.
 fn over(why: &AtomicU64, key: u64, tick: u64) {
     let Some(now) = now().filter(|_| ENDS.load(Relaxed)) else { return };
@@ -363,12 +371,24 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_sh_over", OVER.load(Relaxed)).u64("sown_sh_players", PLAYERS_OVER.load(Relaxed));
 }
 
+/// The thing at `object`, which a shot out of a sector with an owner met where every PC works things out, has just got away: it is
+/// on a super highway, or it is a ship that crossed a border in the last steps, or a part of one.
+fn has_fled(object: usize) -> bool {
+    let since = gate::tick().saturating_sub(AWAY);
+    let has_crossed = |own: Address| {
+        let runtime = own.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
+        leave::key_by_all(runtime).is_some_and(|key| leave::crossed_since(key, since))
+    };
+    local::sector_of(object).is_none() || attention::chain(Address::new(object)).any(has_crossed)
+}
+
 /// What the hits on players ask (determinism/physics/hit_native/own_place.h).
 mod to_c {
     use super::{Address, local, registry};
 
     x4::c_api_function! { [] x4sown moves_now() -> i32 = i32::from(local::moving() != 0) }
     x4::c_api_function! { [] x4sown object_owned(object: usize) -> i32 = i32::from(local::owned(object)) }
+    x4::c_api_function! { [] x4sown object_fled(object: usize) -> i32 = i32::from(super::has_fled(object)) }
     x4::c_api_function! {
         [] x4sown runtime_owned(runtime: u64) -> i32 =
             i32::from(registry::find(runtime).is_some_and(|ship| local::owned(Address::of(ship).value())))

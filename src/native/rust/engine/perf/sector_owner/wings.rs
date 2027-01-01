@@ -160,8 +160,13 @@ pub(super) fn enters(ship: Address, target: u64) {
 /// Every ship in sector `key`, as its Agent, to `each`. A sector whose objects can not be read has none; its people are
 /// not found either then, and the session stops (`travel`).
 pub(super) fn each_in(key: u64, each: impl Fn(Address)) {
+    each_thing_in(key, |runtime| agent_of(runtime).into_iter().for_each(&each));
+}
+
+/// Every thing in sector `key`, by its runtime ID, to `each`.
+pub(super) fn each_thing_in(key: u64, each: impl FnMut(u64)) {
     let count = leave::here(key).and_then(|sector| pieces::under(sector, &MET)).unwrap_or(0);
-    MET[..count].iter().filter_map(|runtime| agent_of(runtime.get())).for_each(each);
+    MET[..count].iter().map(|own| own.get()).for_each(each);
 }
 
 /// Sector `key` has an owner from now on: no formation reaches across its border.

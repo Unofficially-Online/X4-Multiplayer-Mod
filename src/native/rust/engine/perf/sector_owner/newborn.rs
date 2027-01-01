@@ -10,7 +10,8 @@
 //! PC that has none like it says so, with the same record, marked (`lacks`), and the ship is a stranger again on every PC. That word
 //! needs its own time, and a ship that went over a border by its name before it came would be lost on the PC without it. So the
 //! others are taken to have the ship only `SETTLES` steps behind its record (`has_told`).
-//! The small traffic's ships (`craft`) are not told, nor are drones, which have a record of their own (`launched`).
+//! The small traffic's ships (`craft`) are not told, nor are drones, which have a record of their own (`launched`, `sends` there), nor is a ship for
+//! a highway's tunnel that X4 has ended again by then (`tunnel_ends`).
 //! `sown_ns_told`: ships this PC told. THE SAME ON EVERY PC: `sown_ns_done` and `sown_ns_sum`, records done, and a number made of
 //! which ships and in which steps; and `sown_ns_lacked`, goal 0, ships some PC did not have, of which `sown_ns_lacked_last` names the
 //! last ones: `step:ship:slot of the PC without it`. Until 0562 the sum was made on a PC that had the ship alone, so it was unlike as
@@ -27,7 +28,7 @@ use x4::{Address, Cell, Row, gate, lockstep, registry};
 use super::events::count;
 use super::lasts::Lasts;
 use super::records::{self, Numbers};
-use super::{Decides, craft, decides, lacks, leave, local, pilot, turns};
+use super::{Decides, craft, decides, lacks, launched, leave, local, pilot, tunnel_ends, turns};
 use crate::determinism::attention::view_points;
 
 /// Steps behind its record from which on a ship is taken for everybody's: longer than a record was under way so far, 115 at most
@@ -116,12 +117,18 @@ pub(super) fn tell_noted() {
 /// The ship with the runtime ID `runtime` was just made. The owner of the sector it is in now tells it, when it is there still
 /// and has a number of this PC's own.
 fn tell(runtime: u64) {
+    if tunnel_ends::has_gone(runtime) {
+        return; // X4 has ended it in this step, and nobody else has it
+    }
     let Some(ship) = registry::find(runtime).map(Address::of).filter(|&own| pilot::is_ship(own)) else {
         return;
     };
     let sector = local::sector_key(ship.value());
     if decides(sector) != Decides::Here || !leave::only_here(runtime) || craft::ends_here(ship) {
         return;
+    }
+    if launched::sends(ship) {
+        return; // its record makes it on every PC
     }
     // One whose end is told already is nobody's: its record would only find it gone.
     let is_over =
@@ -131,6 +138,9 @@ fn tell(runtime: u64) {
     };
     let is_told =
         records::free() > SPARE && records::tell(records::NEW_SHIP, &[key, 0, 0, 0, 0, 0, 0, gate::tick()]);
+    if is_told {
+        tunnel_ends::told(runtime);
+    }
     count(if is_told { &TOLD } else { &NO_ROOM });
 }
 
@@ -142,6 +152,7 @@ pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
         LATE.fetch_add(has_told(key).into(), Relaxed);
         LAST.add([gate::tick(), key, slot.into()]);
         HAVE.iter().filter(|own| own.get().0 == key).for_each(|own| own.set((0, 0)));
+        tunnel_ends::lacked(leave::runtime_of(key));
         return;
     }
     count(&DONE);

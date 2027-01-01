@@ -89,7 +89,7 @@ static int lua_pilot_aim_script(lua_State *L) {
 }
 /* gate.pilot_aim_status(): the PILOT_AIM_STATUS row. */
 static int lua_pilot_aim_status(lua_State *L) {
-    char out[1536];
+    char out[3072];
     out[0] = 0;
     int n = srow_done("pilot_aim_status", out, sizeof(out), paim_status(out, sizeof(out)));
     if (n > (int)sizeof(out) - 1) {

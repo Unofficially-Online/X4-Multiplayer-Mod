@@ -31,7 +31,7 @@
 -- tick the gate saw it, X4's kill method and killer, the cause's tick, the ship, where).
 X4LAN_CHAT_SAVED=X4LAN_CHAT_SAVED or {}   -- ui.xml's savedvariable (storage userdata): the name chosen with /name, keys with /chatkey, the colour with /color
 X4LAN_CHAT={SCRIPT_OPS={chat=true,chat_me=true,chat_name=true,chat_open=true,chat_type=true,chat_send=true,chat_close=true,
- chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true,chat_way=true,chat_color=true}}
+ chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true,chat_way=true,chat_color=true,menu_state=true}}
 local M=X4LAN_CHAT
 M.LAYER=3                    -- X4's chat window layer (ego_chatwindow): over the menus (4..6), under context menus (2)
 M.VIEW_TYPE='Chat'           -- a menu that opens clears the views of type 'Helper' only
@@ -399,13 +399,34 @@ end
 -- of sync, and in sync as well (10 Dec, the owner, stuck by a view bug in a game in sync, asked for /resync to work
 -- in a game in sync too: a way out of a stuck game; no second word, the answer says what happens). A second /resync while
 -- one is under way is ignored with a short text. '/resync earlier' takes the launcher's offer of the last earlier save
--- while X4 refuses the resync's save. Anyone else is told to ask the host. Nothing of it reaches the simulation but the
--- host's save ask.
+-- while X4 refuses the resync's save. Anyone else is told to ask the host; in a server's game the server is asked (below).
+-- Nothing of it reaches the simulation but the host's save ask.
 -- A resync under way: what happens now and how long it took so far, in the launcher's words when it gave some (its state's
 -- resync.text, e.g. 'this X4 is leaving the game for its start menu (40 s so far)'), else the short answer.
 function M.under_way(s)
  local text=type(s)=='table' and type(s.text)=='string' and s.text or ''
  return text~='' and ('A resync is under way already. '..text) or 'A resync is under way already.'
+end
+-- A headless server hosts this game (the session's recipe names its slot, the same on every PC) and this is a player's PC.
+function M.at_server()
+ local server=M.cfg and tonumber(M.cfg.native_gate_server_slot)
+ return server~=nil and server~=M.slot
+end
+-- Nobody sits at a server to ask: a player's /resync goes out as that line of the chat. The server's launcher reads it in its
+-- own X4's log and does it, or not (src/lockstep/launcher/serverkeep.py hear, why_not: the limits these answers name). It
+-- says nothing back, so what it would not do in a round's first steps is not sent. s: X4LAN_RESYNC_UI.state().
+M.SERVER_FROM_STEP=600   -- serverkeep.py why_not: resynchold.HOLD_STEPS
+function M.ask_server(s)
+ if M.started and not M.ended and (M.section.applied or 0)<M.SERVER_FROM_STEP then
+  M.notice('The game has only just begun: type /resync again in a minute.');return false,'resync'
+ end
+ local ok,why=M.say('say','/resync')
+ if not ok then return false,why end
+ M.notice(s.flagged and 'The server is asked to resync: the game is saved and restarted for everyone. '..
+   'Not while a player is just joining: type it again then.'
+  or 'The server is asked to resync. The game is in sync: then the server does it once in ten minutes at most, and not for a '..
+   'player who came in less than two minutes ago.')
+ return true,'resync'
 end
 function M.resync(rest)
  local rs=X4LAN_RESYNC_UI
@@ -423,7 +444,8 @@ function M.resync(rest)
  end
  local okc,done,why=pcall(fn or function() return false,'none' end)
  if not okc or not done then
-  if okc and why=='host_only' then M.notice('Only the host can resync the game: ask the host to resync.')
+  if okc and why=='host_only' and not earlier and M.at_server() then return M.ask_server(s)
+  elseif okc and why=='host_only' then M.notice('Only the host can resync the game: ask the host to resync.')
   elseif okc and why=='running' then M.notice(M.under_way(s))
   elseif okc and why=='no_resync' then M.notice('This game cannot be resynced from inside it: stop it and continue its '..
    (s.flagged and 'desync save.' or 'last save.'))
@@ -432,7 +454,7 @@ function M.resync(rest)
   return false,'resync'
  end
  M.notice(earlier and 'Resync from the last save: the game restarts for everyone from it.'
-  or 'Resync: the game is saved and restarted for everyone, about 3 minutes.')
+  or 'Resync: the game is saved and restarted for everyone.')
  return true,'resync'
 end
 -- /restart (10 Dec, the owner's ask: /restart takes a save at once, /restart -1 or -2 goes back
@@ -480,8 +502,7 @@ end
 function M.restart_say(from)
  -- a game that changes in place (native_gate_inplace_left: gate DLL copies left, the probe's mp_menu.inplace_words): X4 stays open
  local inplace=(tonumber(cfg and cfg.native_gate_inplace_left) or 0)>=1
- local text=M.RESTART_ME..from..': '..(inplace and 'X4 stays open and loads the game again by itself' or 'X4 closes and comes back by itself')..
-  ', about 3 minutes.'
+ local text=M.RESTART_ME..from..': '..(inplace and 'X4 stays open and loads the game again by itself' or 'X4 closes and comes back by itself')..'.'
  local ok=M.started and M.section and not M.ended and M.section.say('me',text,M.name)
  if ok then log('RESTART_SAID text='..K.pct(text)) else M.notice('You restart the game for everyone from '..from..'.','text_warning') end
 end
@@ -769,8 +790,9 @@ end
 M.COMMAND_WORDS={respawn=true,resync=true,unstuck=true,restart=true,report=true,transporter=true,nametags=true,chatkey=true,color=true,
  colour=true,help=true}
 function M.say_line(text)
- local ok,why=M.say('say',text)
  local word=text:lower()
+ if word=='resync' and M.at_server() then return M.resync('') end   -- (a server hears this word without its / as well)
+ local ok,why=M.say('say',text)
  if ok and M.COMMAND_WORDS[word] then
   M.notice('That went out as an ordinary line. The command is /'..word..', with the / typed in the chat.')
  end
@@ -810,7 +832,7 @@ function M.submit(text,slashed)
  -- a test session's test missions (tools/dev/native_gate_test_missions.lua; absent in a player's session)
  if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS and X4LAN_TEST_MISSIONS.chat then return X4LAN_TEST_MISSIONS.chat(rest,M) end
  if command=='help' or command=='?' or command=='' then
-  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /color [name], /chatkey <key>, /nametags, /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys or menus stop (twice: your ship), /report <what happened>, /resync (host: save & restart), /restart (-1: earlier save).')
+  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /color [name], /chatkey <key>, /nametags, /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys or menus stop (twice: your ship), /report <what happened>, /resync ('..(M.at_server() and '' or 'host: ')..'save & restart), /restart (-1: earlier save).')
   return true,'help'
  end
  M.notice('Unknown command /'..command..'. Try /help.')
@@ -2546,5 +2568,10 @@ function M.script_call(e,tools)
    return 'lines='..#M.lines..' rows='..visible..' shown='..tostring(M.shown)..' input='..tostring(M.input)..' name='..K.pct(M.name)..
     ' history='..#M.section.history..' firstperson='..tostring(fp)..' menus='..(#shown>0 and table.concat(shown,',') or '-')..
     ' recorded='..tostring(recorded or '-')..' last='..K.pct(table.concat(said)) end end
+ -- {tick,'menu_state',AT}: the row MENU_STATE at=AT now (by itself it comes once in 1,800 pictures), its text as the answer
+ if op=='menu_state' then return function()
+   local state=M.menu_state()
+   log('MENU_STATE at='..tostring(text(3) or 'op')..' '..state)
+   return state end end
  error('unknown chat op '..tostring(op))
 end

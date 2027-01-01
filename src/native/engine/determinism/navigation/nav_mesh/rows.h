@@ -218,6 +218,8 @@ static int nmesh_status(char *out, size_t cap) {
     status_append_u64(&row, nmesh_asides_back);
     status_append_text(&row, ":");
     status_append_u64(&row, nmesh_asides_dropped);
+    status_u64(&row, "aside_lost", nmesh_asides_lost);
+    status_u64(&row, "aside_opened", nmesh_asides_opened);
     status_u64(&row, "aside_full", nmesh_aside_full);
     status_u64(&row, "plans_handed", nmesh_handed);
     status_u64(&row, "plans_left", nmesh_cuts);
@@ -229,6 +231,18 @@ static int nmesh_status(char *out, size_t cap) {
     status_append_u64(&row, nmesh_shut_most);
     status_append_text(&row, ":");
     status_append_u64(&row, nmesh_shut_capped);
+    status_key(&row, "turn_by");
+    status_append_u64(&row, nmesh_shut_by.step);
+    status_append_text(&row, ":");
+    status_append_hex_u64(&row, nmesh_shut_by.key);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_by.klass);
+    status_append_text(&row, ":");
+    status_append_hex_u64(&row, nmesh_shut_by.sector);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_by.set);
+    status_append_text(&row, ":");
+    status_append_u64(&row, nmesh_shut_by.many);
     status_key(&row, "slow");
     status_append_int(&row, nmesh_slow_ms);
     status_append_text(&row, ":");

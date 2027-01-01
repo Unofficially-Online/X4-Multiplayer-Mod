@@ -65,6 +65,7 @@ extern int32_t x4sown_object_owned(uintptr_t object);
 extern int32_t x4sown_object_shared(uintptr_t object);
 extern int32_t x4sown_plan_apart(uintptr_t object);
 extern int32_t x4sown_has_owner(void);
+extern uint64_t x4sown_plan_sector(uintptr_t object);
 extern int32_t x4sown_plans_rest(void);
 extern int32_t x4sown_room_ready(uintptr_t object, uintptr_t event);
 /* perf/sector_owner/plans.rs Doors: what it does stands there */
@@ -87,6 +88,13 @@ static int nmesh_is_owned_native(uint64_t id) {
     return 0;
 #endif
 }
+#ifdef X4_RUST_BRIDGE
+/* The key of the sector the object lies in; 0: it is not there, or in none. */
+static uint64_t nmesh_sector_of_native(uint64_t id) {
+    const void *object = join_object(id);
+    return object ? x4sown_plan_sector((uintptr_t)object) : 0;
+}
+#endif
 /* The object is there and in a sector that was handed over and is not open yet. The same on every PC. */
 static int nmesh_is_shared_native(uint64_t id) {
     const void *object = join_object(id);

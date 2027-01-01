@@ -280,7 +280,8 @@ class ManualWatchTests(HostWatchTests):
         text = self.shown[-1]['text']
         self.assertIn('Out of sync since step 4300', text)
         self.assertIn('Nothing restarts by itself: press Resync when you are ready', text)
-        self.assertIn('saved and restarted for everyone, about 4 minutes', text)
+        self.assertIn('saved and restarted for everyone, everyone where they are (X4 closes and comes back by itself)', text)
+        self.assertIn('no automatic restart (it restarts only when the host presses Resync)', ' '.join(self.lines))
         desync_save(self.run, tick=4321)                                    # the split's save comes: still nothing
         w.poll()
         self.assertEqual((self.words, w.phase), ([], 'off'))
@@ -296,7 +297,7 @@ class ManualWatchTests(HostWatchTests):
         w.poll()
         self.assertEqual(self.words, ['1'])
         self.assertEqual(self.shown[-1]['phase'], 'saving')
-        self.assertIn('about 4 minutes', self.shown[-1]['text'])
+        self.assertIn('the game is saved and restarted for everyone', self.shown[-1]['text'])
         self.clock.now += rejoin.SAVE_FALLBACK_S + 5
         w.poll()
         self.assertEqual(self.words, ['1'])                                 # not the split's save; no fall-back by itself
@@ -1015,6 +1016,48 @@ class ManualWatchTests(HostWatchTests):
         w.poll()
         self.assertIn('Out of sync since step 9000', self.shown[-1]['text'])
 
+    def test_a_split_told_as_out_of_sync_goes_from_the_page_when_x4_says_it_came_back(self):
+        """31 Dec, the owner's round on a server (3,430 to 3,736): the page's 'Out of sync since step 3430' goes away on this
+        PC's X4's word (kind=back), with the relay's rows here and without; the relay's own RESYNC row never does it."""
+        for relayed in (True, False):
+            with self.subTest(relayed=relayed):
+                self.shown.clear()
+                w = self.watch()
+                if relayed:
+                    w.relay_line('NATIVE_GATE DESYNC tick=3430 slots=2 first=3430 mismatches=1')
+                    w.poll()
+                    self.clock.now += rejoin.CHECK_S
+                else:
+                    w.client_line(1, '[X4LAN] SYNCVIEW_OUT first=3430 compared=3440 mismatches=11 diverged=true digests=1:aa,2:bb')
+                    w.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=apart start=3430 last=3491 steps=62 why=stays')
+                w.poll()
+                self.assertEqual(self.shown[-1]['phase'], 'flagged')
+                self.assertIn('Out of sync since step 3430', self.shown[-1]['text'])
+                if relayed:
+                    w.relay_line('NATIVE_GATE RESYNC tick=3737 mismatches=240')
+                    w.relay_line('NATIVE_GATE tick=3900 slots=2')
+                self.clock.now += 30
+                w.poll()
+                self.assertEqual(self.shown[-1]['phase'], 'flagged')
+                w.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=back start=3430 last=3736 steps=240')
+                w.poll()
+                self.assertEqual((self.shown[-1]['phase'], self.shown[-1]['text']),
+                                 ('healed', '240 steps differed from step 3430 and matched again: the game is in sync.'))
+                told = len(self.shown)
+                w.poll()
+                self.assertEqual(len(self.shown), told)
+                self.assertEqual(w.text('ending'), rejoin.TEXT['ending_in_sync'])
+                # the next one is judged as ever
+                if relayed:
+                    w.relay_line('NATIVE_GATE DESYNC tick=16001 slots=2 first=3430 mismatches=241')
+                    w.poll()
+                    self.assertEqual(self.shown[-1]['phase'], 'checking')
+                    self.clock.now += rejoin.CHECK_S
+                else:
+                    w.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=apart start=16001 last=16070 steps=70 why=stays')
+                w.poll()
+                self.assertIn('Out of sync since step 16001', self.shown[-1]['text'])
+
     def test_ships_that_stay_apart_are_never_told_in_sync(self):
         """The rows of a player's game (25 Dec, 0.29.0.3): two ships apart from step 7127 on. A ship's place joins the digest
         at one step in 64, so the digests were equal for 63 steps between; the page said 'One step differed at step 7127
@@ -1075,6 +1118,288 @@ class ManualWatchTests(HostWatchTests):
         w.relay_line('NATIVE_GATE RESYNC tick=%d mismatches=1' % (tick + 1))
         w.poll()
         self.assertIn('Out of sync since step 700', self.shown[-1]['text'])
+
+class ByItselfTests(unittest.TestCase):
+    """A game that stays out of sync for five minutes is resynced by itself (the owner, 1 Jan 2027)."""
+    ENV = {}
+    setUp, tearDown = HostWatchTests.setUp, HostWatchTests.tearDown
+
+    def watch(self, own_relay=True, by_itself=True, role='host', **more):
+        if not hasattr(self, 'patched'):
+            self.patched = mock.patch.object(rejoin, 'UNASKED', [])
+            self.patched.start()
+            self.addCleanup(self.patched.stop)
+        return rejoin.Watch(role, self.run, self.clock() - 600, self.lines.append, tell=lambda word: self.words.append(word) or True,
+                            where=lambda: rejoin.where_word('', 47861, ['192.0.2.21']), show=self.shown.append,
+                            own_relay=own_relay, clock=self.clock, by_itself=by_itself, **more)
+
+    def parts(self, w, first=4300):
+        """The game goes out of sync for good."""
+        w.client_line(1, f'[X4LAN] SYNCVIEW_OUT first={first} compared={first + 10} mismatches=3 diverged=true')
+        if w.own_relay:
+            w.relay_line(f'NATIVE_GATE DESYNC tick={first + 1} slot=2 first={first} digests=1:aa,2:bb mismatches=1')
+        else:
+            w.client_line(1, f'[X4LAN] SYNCVIEW_SPLIT kind=apart start={first} last={first + 60} steps=61 why=stays')
+
+    def after(self, w, seconds, each=None):
+        """The seconds from now until the relay hears of a save, or None."""
+        start = self.clock.now
+        while self.clock.now - start <= seconds:
+            w.poll()
+            if '1' in self.words:
+                return self.clock.now - start
+            self.clock.now += 2
+            if each:
+                each(self.clock.now - start)
+        return None
+
+    def steps(self, w, first=4400, rate=30, unlike=True):
+        """What the server and this PC's own X4 say while the game goes on."""
+        answer = [{'tick': 4300, 'mismatches': 60}]
+
+        def each(seconds):
+            w.client_line(1, f'[X4LAN] NATIVE_GATE RNG tick={int(first + rate * seconds)} state=0')
+            if seconds % 30 == 0:
+                answer[0] = {'tick': 4300, 'mismatches': answer[0]['mismatches'] + (600 if unlike else 0)}
+            w.server_desync(answer[0])                                      # the newest answer, read again at every look
+        return each
+
+    def test_after_five_minutes_as_by_the_button(self):
+        for own_relay in (True, False):
+            with self.subTest(own_relay=own_relay):
+                self.words.clear()
+                self.shown.clear()
+                rejoin.HISTORY[:] = [self.clock() - 30]                     # (the old loop guard is not asked: this has its own)
+                w = self.watch(own_relay)
+                self.parts(w)
+                self.assertEqual(self.after(w, 900, None if own_relay else self.steps(w)), rejoin.BY_ITSELF_S)
+                self.assertEqual((w.phase, w.manual, self.shown[-1]['phase'], self.shown[-1]['running']), ('saving', True, 'saving', True))
+                self.assertGreater(self.shown[-1]['save_again'], 0)         # X4 is asked for the save: nobody pressed there
+                self.assertIn('the Resync starts by itself (1 of 3 within 30 minutes)', ' '.join(self.lines))
+                self.assertNotIn('the host pressed Resync', ' '.join(self.lines))
+                w.client_line(1, '[X4LAN] NATIVE_GATE RESYNC_PRESSED slot=1 insync=false at=14321 again=1')
+                desync_save(self.run, tick=14321)
+                w.poll()
+                self.assertEqual(self.words, ['1', '2:-:baf5:c0000215'])
+                rejoin.UNASKED[:] = []
+
+    def test_the_page_says_so(self):
+        w = self.watch()
+        self.parts(w)
+        self.after(w, 10)
+        told = self.shown[-1]
+        self.assertEqual((told['phase'], told['by_itself']), ('flagged', 5))
+        self.assertIn('will not come back together. The game resyncs by itself after 5 minutes, or now when you press Resync. The game is '
+                      'then saved', told['text'])
+        said = ' '.join(self.lines)
+        self.assertIn('the host can press Resync; out of sync for 5 minutes it resyncs by itself', said)
+        self.assertNotIn('no automatic restart', said)
+        self.assertNotRegex(said, r'about \d minutes')                      # nobody measured one that holds for every world
+
+    def test_the_log_says_what_the_page_says(self):
+        for stays, words in ((True, 'X4 stays open and loads the game again by itself'), (False, 'X4 closes and comes back by itself')):
+            with self.subTest(stays):
+                w = self.watch()
+                w.inplace = stays
+                self.lines.clear()
+                self.parts(w)
+                self.after(w, 10)
+                self.assertIn(words, self.shown[-1]['text'])
+                self.assertIn('told the page: ' + self.shown[-1]['text'], ' '.join(self.lines))
+
+    def test_the_button_works_before(self):
+        w = self.watch()
+        self.parts(w)
+        self.after(w, 100)
+        w.request(True)
+        w.poll()
+        self.assertEqual((self.words, rejoin.UNASKED), (['1'], []))         # and is not one of the three
+
+    def test_in_sync_again_clears_the_clock(self):
+        w = self.watch()
+        self.parts(w)
+        self.assertIsNone(self.after(w, 200))
+        w.relay_line('NATIVE_GATE RESYNC tick=9000 mismatches=300')
+        w.relay_line('NATIVE_GATE RELAY_STEP step=9020') if rejoin.RELAY_STEP.match('NATIVE_GATE RELAY_STEP step=9020') else setattr(w, 'relay_step', 9020)
+        self.after(w, 4)
+        w.relay_step = 9000 + rejoin.HEAL_STEPS
+        self.after(w, 4)
+        self.assertIsNotNone(w.unlike_at)                                   # a round of the ships' places, and no census step yet
+        w.relay_step = 9000 + rejoin.HEAL_STEPS + rejoin.CENSUS_STRIDE
+        self.assertIsNone(self.after(w, 900))
+        w.relay_line('NATIVE_GATE DESYNC tick=40000 slot=2 first=4300 mismatches=301')
+        self.assertEqual(self.after(w, 900), rejoin.BY_ITSELF_S)            # a new split has five minutes of its own
+
+    def test_x4s_word_that_all_is_equal_again_clears_the_clock(self):
+        for own_relay in (True, False):
+            with self.subTest(own_relay=own_relay):
+                w = self.watch(own_relay)
+                self.parts(w)
+                self.assertIsNone(self.after(w, 200))
+                w.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=back start=4300 last=4390 steps=91')
+                self.assertIsNone(w.unlike_at)
+                self.assertIsNone(self.after(w, 900))
+
+    def test_equal_at_single_steps_only_is_no_break(self):
+        w = self.watch()
+        self.parts(w)
+        self.assertIsNone(self.after(w, 200))
+        w.relay_line('NATIVE_GATE RESYNC tick=9000 mismatches=300')
+        w.relay_line('NATIVE_GATE DESYNC tick=9040 slot=2 first=4300 mismatches=301')
+        self.assertEqual(self.after(w, 900), rejoin.BY_ITSELF_S - 202)     # (after() moved the clock 2 s further than it looked)
+
+    def test_an_unlike_world_shows_at_its_census_steps_alone(self):
+        """Every step between two of them is equal: no break."""
+        stride = rejoin.CENSUS_STRIDE
+        w = self.watch()
+        w.relay_line(f'NATIVE_GATE DESYNC tick={stride} slot=2 first={stride} mismatches=1')
+        w.relay_line(f'NATIVE_GATE RESYNC tick={stride + 1} mismatches=1')
+        said = [1]
+
+        def relay(seconds):
+            w.relay_step = stride + int(30 * seconds)
+            if w.relay_step // stride > said[0]:
+                said[0] += 1
+                w.relay_line(f'NATIVE_GATE DESYNC tick={said[0] * stride} slot=2 first={stride} mismatches={said[0]}')
+                w.relay_line(f'NATIVE_GATE RESYNC tick={said[0] * stride + 1} mismatches={said[0]}')
+        self.assertEqual(self.after(w, 900, relay), rejoin.BY_ITSELF_S)
+
+        self.words.clear()
+        w = self.watch(own_relay=False)
+        w.client_line(1, f'[X4LAN] SYNCVIEW_OUT first={stride} compared={stride + 10} mismatches=1 diverged=false')
+        w.client_line(1, f'[X4LAN] SYNCVIEW_SPLIT kind=apart start={stride} last={stride} steps=1 why=census')
+        answer = [{'tick': stride, 'mismatches': 1}]
+
+        def server(seconds):
+            w.client_line(1, f'[X4LAN] NATIVE_GATE RNG tick={stride + int(30 * seconds)} state=0')
+            if seconds % 30 == 0:
+                answer[0] = {'tick': stride, 'mismatches': 1 + int(30 * seconds) // stride}
+            w.server_desync(answer[0])
+        self.assertEqual(self.after(w, 900, server), rejoin.BY_ITSELF_S)
+
+    def test_a_short_split_of_a_slow_game_is_no_reason(self):
+        """Ten steps a second and a census step every 3,600: six minutes until the world is known to be equal."""
+        for own_relay in (True, False):
+            with self.subTest(own_relay=own_relay):
+                self.words.clear()
+                w = self.watch(own_relay, census_stride=3600)
+                w.client_line(1, '[X4LAN] NATIVE_GATE RNG tick=4300 state=0')
+                self.parts(w)
+                answer = [{'tick': 4300, 'mismatches': 306}]
+
+                def each(seconds, w=w, answer=answer):
+                    w.client_line(1, f'[X4LAN] NATIVE_GATE RNG tick={4300 + int(10 * seconds)} state=0')
+                    if own_relay:
+                        if seconds == 30:
+                            w.relay_line('NATIVE_GATE RESYNC tick=4606 mismatches=306')
+                        w.relay_step = 4300 + int(10 * seconds)
+                    elif seconds % 30 == 0:
+                        answer[0] = dict(answer[0])
+                        w.server_desync(answer[0])
+                self.assertIsNone(self.after(w, 330, each))
+                self.assertIsNotNone(w.unlike_at)
+                if own_relay:                                               # an unlike step more, late: the whole time counts
+                    w.relay_line('NATIVE_GATE DESYNC tick=7600 slot=2 first=4300 mismatches=307')
+                else:
+                    w.server_desync({'tick': 4300, 'mismatches': 307})
+                self.assertEqual(self.after(w, 900), 0)
+
+    def test_over_the_servers_relay_its_count_tells(self):
+        """This PC's X4 calls a split real once and for good. 31 Dec: a mark was unlike for 306 steps, and all was equal for the
+        rest of the round."""
+        w = self.watch(own_relay=False)
+        self.parts(w)
+        self.assertIsNone(self.after(w, 1800, self.steps(w, unlike=False)))
+        self.assertIsNone(w.unlike_at)
+        self.assertEqual(self.after(w, 900, self.steps(w, first=60000)), 30 + rejoin.BY_ITSELF_S)   # it parts again: known by the next answer
+
+        self.words.clear()
+        rejoin.UNASKED[:] = []
+        w = self.watch(own_relay=False)                                     # a game that stands still is not in sync for that
+        w.client_line(1, '[X4LAN] NATIVE_GATE RNG tick=4400 state=0')
+        self.parts(w)
+        w.server_desync({'tick': 4300, 'mismatches': 60})
+        self.assertEqual(self.after(w, 900, self.steps(w, rate=0, unlike=False)), rejoin.BY_ITSELF_S)
+
+        self.words.clear()
+        w = self.watch(own_relay=False)
+        self.parts(w)
+        w.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=healed start=4300 last=4302 steps=3')
+        self.assertIsNone(self.after(w, 900))
+
+    def test_three_in_half_an_hour(self):
+        now = self.clock()
+        w = self.watch()
+        rejoin.UNASKED[:] = [now - 1700, now - 900, now - 400]
+        self.parts(w)
+        self.assertEqual(self.after(w, 900), rejoin.BY_ITSELF_S)            # the first of them is older than half an hour by then
+        self.words.clear()
+        w = self.watch()
+        rejoin.UNASKED[:] = [self.clock() - 300, self.clock() - 200, self.clock() - 100]
+        self.parts(w)
+        self.assertIsNone(self.after(w, 1400))
+        self.assertEqual(len([line for line in self.lines if 'no Resync by itself, there were 3 within 30 minutes' in line]), 1)
+        self.assertIn('It was resynced 3 times within 30 minutes, so nothing happens by itself for a while: press Resync', self.shown[-1]['text'])
+        self.assertNotIn('by_itself', self.shown[-1])
+        w.request(True)                                                     # the button has no limit
+        w.poll()
+        self.assertEqual(self.words, ['1'])
+
+    def test_it_waits_for_what_is_under_way(self):
+        w = self.watch()
+        self.parts(w)
+        w.relay_line('NATIVE_GATE JOIN slot=3 queued save_tick=620')
+        self.assertIsNone(self.after(w, 400))
+        w.relay_line('NATIVE_GATE JOIN slot=3 joined tick=900 catch_up_s=9.0')
+        self.assertEqual(self.after(w, 900), 0)
+        for field, value in (('stopped', 'stop'), ('left_game', True), ('relay_over', True), ('restarting', True), ('ended', True),
+                             ('off', 'dropin'), ('mod_mismatch', 'the mods differ')):
+            with self.subTest(field):
+                self.words.clear()
+                w = self.watch()
+                self.parts(w)
+                w.poll()
+                setattr(w, field, value)
+                self.assertFalse(w.by_itself_due(self.clock() + 1000))
+
+    def test_cancelled_or_not_saved_the_five_minutes_begin_anew(self):
+        w = self.watch()
+        self.parts(w)
+        self.after(w, 900)
+        w.request(False)                                                    # the host's Cancel
+        w.poll()
+        self.assertEqual((w.phase, self.words), ('cancelled', ['1', '0']))
+        self.words.clear()
+        self.assertEqual(self.after(w, 900), rejoin.BY_ITSELF_S)
+        self.words.clear()
+        while w.phase == 'saving':                                          # X4 never answers
+            self.clock.now += 5
+            w.poll()
+        self.assertEqual(w.phase, 'failed')
+        self.words.clear()
+        self.assertEqual(self.after(w, 900), rejoin.BY_ITSELF_S)
+
+    def test_the_switch_and_whose_it_is(self):
+        self.assertTrue(rejoin.by_itself_on({}))
+        self.assertFalse(rejoin.by_itself_on({'X4MP_RESYNC_BY_ITSELF': '0'}))
+        for w in (self.watch(by_itself=False), self.watch(role='join')):
+            self.parts(w)
+            self.assertIsNone(self.after(w, 3600))
+        w = self.watch(by_itself=False)
+        self.parts(w)
+        self.after(w, 10)
+        self.assertIn('Nothing restarts by itself: press Resync when you are ready', self.shown[-1]['text'])
+        text = Path(rejoin.__file__).with_name('netlobby.py').read_text(encoding='utf-8')
+        self.assertIn('by_itself=rejoin.by_itself_on()', text)              # every game of the lobby: a player's and a server's
+
+    def test_the_hosts_own_x4_knows_the_switch(self):
+        from lockstep.launcher import lobby
+        text = Path(lobby.__file__).read_text(encoding='utf-8')
+        self.assertIn("""    if slot == (host_slot or 1) and not rejoin.by_itself_on():
+        name += 'X4LAN_CONFIG.native_gate_resync_by_itself = false\\n'""", text)
+        probe = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
+        self.assertEqual(f'mp_menu.BY_ITSELF_MIN={int(rejoin.BY_ITSELF_S / 60)}\n' in probe, True)
+
 
 class JoinWatchTests(unittest.TestCase):
     def test_a_joiners_end_says_x4_stays_open_in_place(self):
@@ -2360,7 +2685,7 @@ class PlayRestartTests(PlayResyncTests):
         hook(1, '[=ERROR=] 6800.1 [X4LAN] LOBBY REQUEST RESTART')
         # the session cannot save any more: the newest save there is, and the notice says so
         self.assertIn('phase="restarting",text="The game cannot be saved any more: the host restarts it from the save of '
-                      '16:12 (step 18000, 10 minutes ago): about 3 minutes; X4 closes and comes back by itself."', self.state())
+                      '16:12 (step 18000, 10 minutes ago): X4 closes and comes back by itself."', self.state())
         w.poll()
         self.assertEqual((w.phase, self.words()), ('ending', ['2:-:-:-']))   # no wait for a relay that is gone
         hook(1, '[=ERROR=] 6801.1 [X4LAN] LOBBY REQUEST RESTART')            # a double trigger: ignored

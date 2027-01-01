@@ -4834,7 +4834,7 @@ pub mod controllable {
         pub const GROUP_ASSIGNMENT: u32 = 0x8;
         /// unverified: a default order that is being planned in a menu; create_order puts a new default order here
         pub const PLANNED_DEFAULT_ORDER: usize = 0x500;
-        /// unverified: orders before this one are done again and again; ~0: none
+        /// unverified: the first order of those that are done again and again, to the last of the queue; ~0: none
         pub const ORDERS_LOOP_END: usize = 0x4e8;
         /// unverified: begin, end of who is aboard, entries of person_bytes
         pub const PEOPLE: usize = 0x438;
@@ -6986,6 +6986,24 @@ pub mod navigation_controller {
                 SiteKind::Other,
                 0x00,
             );
+            /// unverified: call CastRayClosest for each of the 18 rays of the look ahead: group 1, filter 0x1e or 0x1f (READING)
+            pub const LOOK_AHEAD_CAST: Site = Site::new(
+                0xea8084,
+                &[],
+                Some(&crate::generated::navigation_controller::proposed::function::UPDATE),
+                0xbc4d0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: the same for a ray ahead that met nothing: filter 0x21, group 14 alone (READING)
+            pub const LOOK_AHEAD_CAST_FAR: Site = Site::new(
+                0xea815b,
+                &[],
+                Some(&crate::generated::navigation_controller::proposed::function::UPDATE),
+                0xbc4d0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: bytes=48 8b c4 48 89 58 18; entry prologue copied into thunk 3264 (7 bytes)
             pub const CREATE_EA8CF0: Site = Site::new(
                 0xea8cf0,
@@ -7147,6 +7165,23 @@ pub mod walkable_module {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// checked: vtable of U::WalkableModule
         pub const VTABLE: Global = Global { rva: 0x2b6a740 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x810860)
+        pub const BOXES: usize = 0x360;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 978 of it, a dock area and a build module: their size from what hangs in them (READING)
+            pub const WORK_OUT_SIZE: Function =
+                Function::new(0x810860, 0x0, c"", c"walkable_module.work_out_size");
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 662 of it, a dock area and a build module: its second box
+            pub const GET_BOUNDS: u32 = 0x354470;
+        }
     }
 }
 
@@ -19230,6 +19265,8 @@ pub mod destructible {
         pub const ATTACKED_BY_FULL_BOOST_PATH: u32 = 0x52066e;
         pub mod slot {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: vtable byte offset 0x1e90: works the size out of a thing that is as big as what hangs in it; nothing for the others (READING)
+            pub const WORK_OUT_SIZE: Slot = Slot(978);
             /// unverified: vtable +0x1c40: makes its two bodies in the scene of the zone it hangs in, where it has none
             pub const CREATE_BODIES: Slot = Slot(904);
             /// unverified: vtable +0x1c48: takes its two bodies away, and the one for looks from afar
@@ -24495,6 +24532,9 @@ pub mod station {
         pub const BOUNDS_SIZE: u32 = 0x24;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 978: its size from its modules (READING)
+            pub const WORK_OUT_SIZE: Function =
+                Function::new(0x8013f0, 0x0, c"", c"station.work_out_size");
             /// unverified: the station's module hacked (comment only)
             pub const HACK_MODULE: Function =
                 Function::new(0x443850, 0x0, c"", c"station.hack_module");
@@ -47894,11 +47934,21 @@ pub mod nav_context {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x6b79d0)
+        pub const BOXES: usize = 0x2e0;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 978: its size from all that hangs in it, where it stands now (READING)
+            pub const WORK_OUT_SIZE: Function =
+                Function::new(0x6b79d0, 0x0, c"", c"nav_context.work_out_size");
             /// unverified: NavContext vfunc 454: posts NPCSlotsValidatedEvent to the interior and its station (comment)
             pub const ON_NAV_HELPER: Function =
                 Function::new(0x6b8550, 0x0, c"", c"nav_context.on_nav_helper");
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 662: its second box
+            pub const GET_BOUNDS: u32 = 0x6b7100;
         }
     }
 }
@@ -49332,6 +49382,27 @@ pub mod collision_group_filter {
         use super::*;
         /// unverified: XPhys::XCollisionGroupFilter: a bit for each group its bodies may touch (0xb71d0 asks)
         pub const MAY_MEET: usize = 0x10;
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: XCollisionGroupFilter::CanCollide(filter, the asked body's group word, the other's): the filter's bit for the other's group, then the list of pairs
+            pub const CAN_TOUCH: Site = Site::new(
+                0xb71d0,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: the entry of its virtual table (0x2a2aab8, slot 3) that does so, swapped by a data compare-and-swap
+            pub const CAN_TOUCH_SLOT: Site = Site::new(
+                0x2a2aad0,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
     }
 }
 
@@ -50833,6 +50904,14 @@ pub mod shape_holder {
         pub const BODY: usize = 0x10;
         /// unverified: the next refresh time, double
         pub const DUE_TIME: usize = 0x28;
+        /// unverified: half the size of its shape (three floats), its middle (three, 0x10 on) and half its diagonal (a float, 0x20 on); what stands between and behind them is never written
+        pub const BOX: usize = 0xb0;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (shape holder): works that box out of the shape's own bounds; X4 calls it as the shape is made and as a part is added or taken out, never as its parts turn
+            pub const BOX_ANEW: Function =
+                Function::new(0xc2f90, 0x0, c"", c"shape_holder.box_anew");
+        }
     }
 }
 

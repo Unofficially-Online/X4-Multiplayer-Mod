@@ -303,7 +303,7 @@ class RealKit(unittest.TestCase):
         left_out = tuple(name + '/' for name in release_kit.REPO_LEFT_OUT)
         self.assertEqual(
             release_kit.REPO_LEFT_OUT,
-            ('tests', 'reports', 'src/native', 'src/rust', 'docs/native', 'third_party', '.github',
+            ('tests', 'reports', 'src/native', 'src/rust', 'docs/native', 'third_party', '.github', 'tools/pictures',
              'tools/dev/showcase', 'tools/dev/inplace_proto', 'tools/dev/linux_people', 'tools/dev/headshake',
              'tools/dev/plain_control'),
         )

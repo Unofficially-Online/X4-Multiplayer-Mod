@@ -161,6 +161,13 @@ impl One {
         Address::new(self.0.as_mut_ptr().expose_provenance())
     }
 
+    /// Nothing is in it, and X4 may write into it: where it is, which stays so from now on.
+    pub(super) fn empty(&mut self) -> Address {
+        let at = self.at();
+        at.offset(ROOM).store_plain::<[usize; 2]>([INSIDE, 0]);
+        at
+    }
+
     /// `amount` of the ware at `ware` is in it, which stays where it is from now on: X4 hides both by their place.
     pub(super) fn fill(&mut self, ware: Address, amount: u32) -> Address {
         let at = self.at();

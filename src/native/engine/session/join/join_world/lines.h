@@ -8,7 +8,8 @@
  * Included by join_world_parts.h, before admit/world.h. */
 #include "x4/navigation/dock_line.h"
 
-/* In the last admission of UNDK: numbers taken as told; those that were not, for another ship has it: 0. */
+/* In the last admission of UNDK: numbers taken as told; those that were not, for another ship has it here. Such a ship keeps the
+ * number it was told and flies all the same: X4 only asks whether it has one (READING). */
 static uint64_t join_lines_taken, join_lines_else;
 
 /* What flies the ship of `r` on its way here, when that is of the kind told; NULL: nothing is, or UNDK leaves

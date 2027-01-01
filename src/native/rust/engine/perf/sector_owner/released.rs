@@ -22,7 +22,8 @@
 //! What it costs: the ships go on as late as a player's own click is done, `sown_pt_steps`, the longest time from the word to its
 //! step. So it has a switch, `native_gate_sector_points`, the same for every PC. Without it players can use no points while sectors have
 //! owners: their clicks are refused on every PC (`is_closed`), and the fault comes only from points a save of another game has.
-//! `sown_pt_on`: it is on. `sown_pt_held`: how often X4 was about to ask whether a point is full, each PC's own, `sown_pt_said`: words
+//! `native_gate_sector_points='x4'` is for test games alone, to show the fault: the clicks work, and X4 releases by itself.
+//! `sown_pt_on`: 1 it is on, 2 as in such a test. `sown_pt_held`: how often X4 was about to ask whether a point is full, each PC's own, `sown_pt_said`: words
 //! this PC told. `sown_pt_let_go`, releases by such a word, and `sown_pt_let_sum`, who was released among the ships every PC works
 //! out, are the same everywhere. The goal is 0 for `sown_pt_stuck`, points that stayed full for more than `LONG` steps on this PC,
 //! counted without the switch, too.
@@ -79,6 +80,8 @@ const DOMAIN: u64 = 0x5834_4c45_5453_474f;
 
 /// See the head.
 static IS_ON: AtomicBool = AtomicBool::new(false);
+/// See the head: a test game in which X4 releases.
+static IS_X4S: AtomicBool = AtomicBool::new(false);
 static HELD: AtomicU64 = AtomicU64::new(0);
 static SAID: AtomicU64 = AtomicU64::new(0);
 static LET_GO: AtomicU64 = AtomicU64::new(0);
@@ -101,12 +104,14 @@ pub(super) fn prepared() -> bool {
 /// Another session begins.
 pub(super) fn forget() {
     IS_ON.store(false, Relaxed);
+    IS_X4S.store(false, Relaxed);
     let own = [&HELD, &SAID, &LET_GO, &LET_SUM, &STEPS_MAX, &STUCK];
     own.into_iter().chain(&TOLD).chain(&FULL_SINCE).for_each(|own| own.store(0, Relaxed));
 }
 
-/// The session has it on.
-fn is_wanted() {
+/// The session has it on, or is a test in which X4 releases by itself (`is_x4s`).
+fn is_wanted(is_x4s: bool) {
+    IS_X4S.store(is_x4s, Relaxed);
     IS_ON.store(true, Relaxed);
 }
 
@@ -123,13 +128,14 @@ pub(super) fn place(number: u32) -> usize {
 
 /// For session/own_snap/own_snap.h and presentation/ui/replay/ui_replay/queue.h.
 mod to_c {
-    x4::c_api_function! { [] x4sown points_on() = super::is_wanted() }
+    x4::c_api_function! { [] x4sown points_on(is_x4s: u32) = super::is_wanted(is_x4s != 0) }
     x4::c_api_function! { [] x4sown points_closed() -> i32 = i32::from(super::is_closed()) }
 }
 
 /// The part of the `PERF_NEXT` row.
 pub(super) fn fields(row: &mut Row<'_>) {
-    row.u64("sown_pt_on", IS_ON.load(Relaxed).into()).u64("sown_pt_held", HELD.load(Relaxed));
+    let on = u64::from(IS_ON.load(Relaxed)) + u64::from(IS_X4S.load(Relaxed));
+    row.u64("sown_pt_on", on).u64("sown_pt_held", HELD.load(Relaxed));
     row.u64("sown_pt_said", SAID.load(Relaxed)).u64("sown_pt_let_go", LET_GO.load(Relaxed));
     row.hex_u64("sown_pt_let_sum", LET_SUM.load(Relaxed)).u64("sown_pt_steps", STEPS_MAX.load(Relaxed));
     row.u64("sown_pt_stuck", STUCK.load(Relaxed));
@@ -137,7 +143,8 @@ pub(super) fn fields(row: &mut Row<'_>) {
 
 /// X4 does not release the points of players by itself.
 fn holds() -> bool {
-    IS_ON.load(Relaxed) && requested() && gate::on_frame_thread() && gate::boot_phase() == 3
+    let is_ours = IS_ON.load(Relaxed) && !IS_X4S.load(Relaxed);
+    is_ours && requested() && gate::on_frame_thread() && gate::boot_phase() == 3
 }
 
 /// This PC is the one of the lowest slot.

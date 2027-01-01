@@ -32,6 +32,10 @@ PORT_WAIT_S = 20          # the lobby's port still taken (on Linux also by any c
 RESYNC_PORT_WAIT_S = 60   # ... and behind a resync, where the ended round's job may still be closing its own lobby
 PORT_EVERY_S = 0.5
 UPLOAD_AGAIN_S = 60       # an upload that broke off is sent again for this long: the server holds a dead line for 30 s
+SENT_BACK = 3             # so often a server puts somebody out of another one's place (nobody_allows)
+MOVED_AGAIN_S = 10        # not again before: what the lobby server answers may be older (netplay.LOBBY_CROWDED_S: 2 to 4 s) than the move
+STILL_S, UNREADY_S = 300, 600   # a server waits so long for a friend whose launcher says nothing new (as rejoin.START_HOLD_MAX_S: a slow
+                          # PC may unpack for minutes without a new word), and for one at all (nobody_waits_for)
 UPLOAD_PAUSE_S = 3        # (limits.socket_timeout_s) and answers 'busy' to the same file until then
 UPLOAD_MOVED_S = 45       # longer than a dead line is waited for (masterclient.SEND_STALL_S, then the answer)
 UPLOAD_BREAKS = 5
@@ -1029,11 +1033,15 @@ class HostJob(netplay.Job):
                 'game_id': str(game.get('game_id') or (game.get('held') or {}).get('game_id') or ''),
                 'secret': str(game.get('secret') or ''), 'join_way': getattr(self, 'join_way', joinchoice.SAFE),
                 'tcp_port': self.config.port, 'addresses': self.lan_candidates() if start.relay is not None else [],
-                'names': {str(k): v for k, v in (game.get('names') or {}).items()}, 'own_relay': start.relay is not None,
+                'names': names_held(game.get('names'), game.get('seated'), getattr(self.config, 'rejoin', None), start.clients),
+                'own_relay': start.relay is not None,
                 # the joiners' seats at the start (slot -> shown name): each keeps its company after a resync (takeovers)
                 'seated': {str(k): v for k, v in (game.get('seated') or {}).items()},
+                'sat_as': sat_as(getattr(self.config, 'rejoin', None), game.get('seated')),
                 'brought': brought_of(getattr(self.config, 'rejoin', None), getattr(self, 'saved', None), getattr(self, 'request', None)),
                 'never': list(HostJob.never_played(self, start, game)), 'sat': sorted(HostJob.sat_in(self, game)),
+                # the reloads for friends until now (letin.Door.history)
+                'let_in': list((getattr(self.config, 'rejoin', None) or {}).get('let_in') or ()),
                 # (a host who plays on his own PC alone has ended the server's game and its places: they are the start's)
                 'open': sorted(int(k) for k in game.get('open') or getattr(start, 'open_slots', ()) or ()),
                 # the slots this round plays without (their ships parked): the next round does not wait for them
@@ -1349,6 +1357,14 @@ class HostJob(netplay.Job):
             return kept_keys(self.saved, self.own_slot(), again, getattr(self, 'continue_players', 0))
         return savedgames.slot_keys(self.saved, self.own_slot())
 
+    def given_keys(self):
+        return given_keys(self.slot_keys(), getattr(getattr(self, 'config', None), 'rejoin', None))
+
+    def keys_to(self, lobby_host):
+        """This PC's own lobby: as the lobby server has them (create_game: slot_keys, and kept_places)."""
+        lobby_host.slot_keys = {int(k): v for k, v in self.given_keys().items()}
+        lobby_host.place_keys = {int(k): v for k, v in self.slot_keys().items()}
+
     def own_slot(self):
         return getattr(self, 'host_slot', 1) or 1
 
@@ -1363,7 +1379,7 @@ class HostJob(netplay.Job):
         new = tuple(range(had + 1, players_max + 1)) if saved and 0 < had < players_max else ()
         return names, new
 
-    def takeovers(self, game, players, command=None):
+    def takeovers(self, game, players, command=None, lan=None, stamp=None):
         """Factions mode (names-1): the joiners who sit in another saved player's company and the host has not allowed
         yet ([{slot, name, last}], takeover_rows); the host's ALLOW|K allows the one who sits in slot K now."""
         game['seated'] = seated_names(players)   # who sits where now: the next round after a resync (rejoin_info)
@@ -1376,10 +1392,13 @@ class HostJob(netplay.Job):
         again = getattr(getattr(self, 'config', None), 'rejoin', None)
         seated, played = None, None
         if isinstance(again, dict):   # the ended round's seats, and the slots it played (its save's players, not parked)
-            seated, parked = again.get('seated'), {str(k) for k in again.get('parked') or ()}
+            # (nor a friend's of the waiting room, who may sit in one that was parked: friends_at_home)
+            seated, parked = again.get('seated'), {str(k) for k in (*(again.get('parked') or ()), *(again.get('friends') or ()))}
             played = {k: v for k, v in (saved.get('names') or {}).items() if str(k) not in parked}
+        # (at a server one who came out of the waiting room did not play the ended round: no seat of it is his by sitting there)
+        came = {one.get('key') or '' for one in (again.get('friends') or {}).values()} if isinstance(again, dict) and netkit.server_slot() else ()
         for slot, key in resync_back(players, seated, played):
-            if (slot, key) not in allowed:
+            if (slot, key) not in allowed and (key or '') not in came:
                 allowed.add((slot, key))
                 self.flow.log(f'netplay: player {slot} is back in its own company after the resync (the slot it sat in '
                               'when the resync began): no Allow needed')
@@ -1390,7 +1409,89 @@ class HostJob(netplay.Job):
                     allowed.add((row['slot'], savedgames_key(row['name'])))
                     self.flow.log(f'netplay: the host lets player {row["slot"]} play that company')
             rows = takeover_rows(players, saved.get('names') or {}, allowed)
-        return rows
+        return self.nobody_allows(game, rows, allowed, lan, stamp) if rows and netkit.server_slot() else rows
+
+    def nobody_allows(self, game, rows, allowed, lan=None, stamp=None):
+        """At a headless server nobody sits who could press Allow: the round waited for it without end, and everybody with it (1 Jan: a
+        friend came back under another name, and his own launcher took his old place). A friend is known by the name he shows and
+        by nothing else: whoever played the place last under this very name in the lobby is its player (a save may have him under
+        another form of it). Anybody else goes to the place of the name he shows, if that one is free (his own launcher takes the one
+        it played last, under whatever name: a friend who went back to his old name was put out each time, 1 Jan), else to the new
+        place that was made for him, and the company stays with its player's name. He is put there SENT_BACK times at the most, then
+        he has to ask again. The rows that are left: until he sits elsewhere.
+        stamp: the lobby server's answer these rows are of. They are looked at five times a second, and they stay the old ones until its
+        next answer, while the place's own player may just have sat down there: a second move would put the two in each other's
+        place, a removal would put out the wrong one. So nothing is done again for the same answer, nor within MOVED_AGAIN_S."""
+        again, left = getattr(getattr(self, 'config', None), 'rejoin', None) or {}, []
+        taken = {row['slot'] for row in rows} | {int(k) for k in game.get('seated') or ()} | {self.own_slot()}
+        names = {int(k): name for one in (again.get('names'), self.saved.get('names')) for k, name in (one or {}).items() if name}
+        sat, most = again.get('sat_as') or {}, int(game.get('players_max') or self.saved.get('players') or 0)
+        for row in rows:
+            slot, key = row['slot'], savedgames_key(row['name']) or ''
+            if key and sat.get(str(slot)) == key:
+                allowed.add((slot, key))
+                self.flow.log(f'netplay: player {slot} is back in its own company, under the name it had in the lobby the last time')
+                continue
+            left.append(row)
+            now, acted = time.monotonic(), game.setdefault('sent_at', {})
+            if slot in acted and (now - acted[slot][0] < MOVED_AGAIN_S or stamp is not None and stamp == acted[slot][1]):
+                continue
+            acted[slot] = now, stamp
+            sent = game.setdefault('sent_back', {})
+            sent[slot, key] = sent.get((slot, key), 0) + 1
+            own = [k for k in range(2, most + 1) if key and savedgames_key(names.get(k) or '') == key]
+            own += [k for k in range(2, most + 1) if key and sat.get(str(k)) == key]
+            places = [int(k) for k, one in sorted((again.get('friends') or {}).items()) if (one.get('key') or '') == key]
+            places += [k for k in range(2, most + 1) if k not in names]
+            to = next((k for k in [*own, *places] if k not in taken), None)
+            if to is not None and sent[slot, key] <= SENT_BACK:
+                self.flow.log(f'netplay: player {slot} is another name\'s: who sits there now ' + (
+                    f'goes to place {to}, the one of the name he shows' if to in own else f'gets place {to}, as a new player'))
+                taken.add(to)
+                self.move(game, lan, slot, to)
+            else:
+                self.flow.log(f'netplay: player {slot} is another name\'s, and who sits there now has no place of his own: he has to ask again')
+                self.kick(game, lan, slot)
+        return left
+
+    def nobody_waits_for(self, game, players, lan=None):
+        """At a headless server: a friend who sits in the round's lobby and does not get ready holds everybody up, and nobody sits there
+        to remove him. His launcher may stand at a question to him, or hang (1 Jan: a server stood nine minutes, until its friend
+        gave up). One whose launcher says nothing new for STILL_S, or who is not ready after UNREADY_S, goes out: the round begins
+        without him, his place is kept, and he may ask again: after ten minutes, and when it was not the first time within half an
+        hour after thirty (failedjoin: his launcher comes back to the waiting room by itself, and everybody would load for him and
+        stand for him once more)."""
+        if not netkit.server_slot():
+            return
+        now, waits = time.monotonic(), game.setdefault('unready', {})
+        unready = {row['slot']: row for row in players if not row.get('host') and not row.get('ready')}
+        for slot in [slot for slot in waits if slot not in unready]:
+            del waits[slot]
+        for slot, row in unready.items():
+            says = {k: v for k, v in (row.get('step') or {}).items() if k != 'age_s'}
+            one = waits.get(slot)
+            if one is None or one['name'] != row.get('name'):
+                one = waits[slot] = {'name': row.get('name'), 'since': now, 'says': says, 'at': now}
+            if one['says'] != says:
+                one.update(says=says, at=now)
+            if now - one['at'] < STILL_S and now - one['since'] < UNREADY_S:
+                continue
+            del waits[slot]
+            again, key, until = getattr(getattr(self, 'config', None), 'rejoin', None), savedgames_key(row.get('name') or ''), ''
+            if isinstance(again, dict):   # (the session's Failures begins with these)
+                again['failed'] = failedjoin.held_up(again.get('failed'), key)
+                until = failedjoin.clock_time(again['failed'][key or failedjoin.NO_NAME][-1] + failedjoin.AGAIN_S)
+            self.flow.log(f'netplay: player {slot} is not ready after {int(now - one["since"])} s (the last word of that launcher: '
+                          f'{says.get("what") or "none"}): the round begins without, the place is kept'
+                          + (f'; not let in again before {until}' if until else ''))
+            self.kick(game, lan, slot)
+
+    def name_of_another(self, slot, key):
+        """At a server with a company for everybody: whether a place is another name's (nobody_allows)."""
+        saved, again = getattr(self, 'saved', None) or {}, getattr(getattr(self, 'config', None), 'rejoin', None) or {}
+        name = (saved.get('names') or {}).get(slot) or (saved.get('names') or {}).get(str(slot))
+        return bool(netkit.server_slot() and saved.get('mode') == 'factions' and name
+                    and key not in (savedgames_key(name), (again.get('sat_as') or {}).get(str(slot))))
 
     def new_slot_rows(self, files):
         """{slot: {'start': gamestart, 'open': bool}} of a continued game's new players (the session's own slots), for
@@ -1566,7 +1667,7 @@ class HostJob(netplay.Job):
         lobby_host = self.take_port(lambda: netlan.GameHost(
             port, total, self.config.release, self.config.kit.kit_id, allow, self.flow.log, public=public,
             host_slot=self.own_slot(), bind=netplay.host_address(self.config)), port)
-        lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
+        self.keys_to(lobby_host)
         lobby_host.places_kept = isinstance(getattr(self.config, 'rejoin', None), dict)   # behind a resync they are its players'
         lobby_host.open_slots = frozenset(open_slots)   # a LAN game's drop-in slots: given after the common load's
         lobby_host.rejoin_slots = frozenset(rejoin_slots)   # a join game: any slot joinable while it runs
@@ -1808,7 +1909,7 @@ class HostJob(netplay.Job):
                                           direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
                                           adaptive=adaptive_flag or served is not None,
                                           pings=served if served is not None else pings, **start_field,
-                                          **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),
+                                          **({'slot_keys': self.given_keys()} if self.given_keys() else {}),
                                           **({'host_slot': own} if own != 1 else {}), **self.continues(master),
                                           **places_back(rejoin_slots if joinable else (), opened if own_relay and direct else ()),
                                           **({'vlan': vlan} if vlan else {}),
@@ -1830,7 +1931,7 @@ class HostJob(netplay.Job):
                     self.older_master = self.own_slot()
                     self.host_slot = 1
                     lobby_host.host_slot = 1
-                    lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
+                    self.keys_to(lobby_host)
                     created = create()
             except errors as error:
                 raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from None
@@ -2419,6 +2520,8 @@ class HostJob(netplay.Job):
                                   'uploading the full session save')
                     self.upload_full_fallback(master, game, files)
             lobby_host.checkin_slots = {row['slot'] for row in players if not row['host']}
+            self.friends_at_home(players)
+            self.nobody_waits_for(game, players, lobby_host)
             self.rejoin_waiting({row['slot'] for row in players}, game['players_max'])
             lobby_host.poll()
             self.update_announcer(len(players))
@@ -2449,7 +2552,7 @@ class HostJob(netplay.Job):
             if command is not None and command.kind == 'MOVE':
                 self.move(game, None, command.slot, command.to)
             self.log_lobby(game, players)
-            pending = self.takeovers(game, players, command)
+            pending = self.takeovers(game, players, command, lobby_host, (answer or {}).get('stamp'))
             if pending:   # factions: a company changes hands only by the host's Allow (names-1)
                 game['start_asked'] = False
                 resync_row(self.flow.log, 'takeover_pending')
@@ -2573,6 +2676,32 @@ class HostJob(netplay.Job):
                 said[row.get('slot')] = step.get('why')
                 self.flow.log(f"netplay: the join of player {row.get('slot')} failed: {step.get('why') or 'no reason given'}")
 
+    def friends_at_home(self, players):
+        """The round after a resync, before its start: a friend the waiting room did not know got a place nobody had sat in
+        (rejoin.new_friends), and his own launcher, which knows him by its saves, took his old place back (netjoin.claim_own_place).
+        From then on he is waited for where he sits, and the place the host had given him is one nobody plays, parked as in the
+        round before. (31 Dec: a server and its one friend, both ready, stood START_AFTER_S for a place nobody was on his way to.)
+        So it is with a friend the room knew by a place that his own launcher knows better ('back': he changed his place once).
+        He is known by the key of his name, as in the room. One who sits there gives back one place: of two friends with the
+        same name the other is still waited for. So is who sits in a place where the host waits for somebody else."""
+        again = getattr(self.config, 'rejoin', None) or {}
+        friends, parked = dict(again.get('friends') or {}), set(self.parked_before())
+        back = dict(again.get('back') or {})
+        here = {row['slot']: savedgames_key(row.get('name') or '') for row in players if not row['host']}
+        for place, expected in sorted({**{k: {'key': key} for k, key in back.items()}, **friends}.items()):
+            own = next((k for k, key in sorted(here.items()) if key and key == expected.get('key') and k in parked), None)
+            if int(place) in here or own is None or self.name_of_another(own, expected.get('key')):
+                continue
+            if place in friends:
+                one = friends.pop(place)
+                friends[str(own)] = dict(one, start='', card=None)   # (what he brought was for a new place: his own has its ship)
+            else:
+                back[str(own)] = back.pop(place)
+            parked = parked - {own} | {int(place)}
+            self.flow.log(f'netplay: the friend for place {place} sits in place {own}, which he had before: nobody is waited for '
+                          f'in place {place}')
+            self.config.rejoin = dict(again, friends=friends, back=back, parked=sorted(parked))
+
     def friends_gone(self, game, players, away, lan=None):
         """The round after a resync, before its start: a friend out of the waiting room (rejoin.new_friends) gave up while it
         was loading, or never came. Nobody else waits for him: his place is behind the save's players and nothing else is on
@@ -2617,7 +2746,8 @@ class HostJob(netplay.Job):
         request = replace(self.request, players=had + len(left) if left else 0,
                           starts=tuple((places[k], starts[k]) for k in left if starts.get(k)))
         kept = {k: one for k, one in (rejoin_info.get('friends') or {}).items() if int(k) <= had}
-        self.config.rejoin = dict(rejoin_info, friends={**kept, **{str(places[k]): friends[k] for k in left}})
+        self.config.rejoin = dict(rejoin_info, friends={**kept, **{str(places[k]): friends[k] for k in left}},
+                                  parked=[k for k in rejoin_info.get('parked') or () if int(k) not in places.values()])
         if game.get('master') is not None:
             self.config.rejoin['code_holder'] = {'game_id': game['game_id'], 'secret': game['secret']}
             self.keep_code(game['master'], game)
@@ -3100,6 +3230,8 @@ class HostJob(netplay.Job):
             self.check()
             lobby_host.poll()
             self.update_announcer(len(lobby_host.players) + 1)
+            self.friends_at_home(lobby_host.rows())
+            self.nobody_waits_for(game, lobby_host.rows(), lobby_host)
             self.friends_gone(game, lobby_host.rows(), lobby_host.away_rows(), lan=lobby_host)
             self.say_failed_joins(game, lobby_host.away_rows())
             knocking = lobby_host.knocking() if self.resync_round() else {}
@@ -3112,7 +3244,7 @@ class HostJob(netplay.Job):
             if command is not None and command.kind == 'MOVE':
                 self.move(game, lobby_host, command.slot, command.to)
             self.log_lobby(game, lobby_host.rows())
-            pending_takeover = self.takeovers(game, lobby_host.rows(), command)
+            pending_takeover = self.takeovers(game, lobby_host.rows(), command, lobby_host)
             if pending_takeover and command is not None and command.kind == 'START':
                 command = None   # factions: a company changes hands only by the host's Allow (names-1)
             if pending_takeover:
@@ -3344,6 +3476,9 @@ class HostJob(netplay.Job):
                     watch.room = door
                 if getattr(watch, 'room_no', False) is True:
                     door.refused()
+                door.empty = self.nobody_reads(start, game, players)
+                if self.steps_run():
+                    door.plays_here(self.who_plays(start, game, players))
                 fields['room'] = door.look(self.resync_phase(), self.steps_run())
             self.show('session', *lines, **fields)
             self.sleep(SESSION_LOOP_S)
@@ -3446,9 +3581,8 @@ class HostJob(netplay.Job):
                 host_slot=self.own_slot(), host_name=netplay.clean_name(self.flow.chat_name()), on_code=on_code,
                 server=bool(netkit.server_slot()), **both)
         # (nobody sits at a server to let a stranger in by a click)
-        again = getattr(self.config, 'rejoin', None)
-        door = letin.Door(room, public=bool(game.get('public')) and not netkit.server_slot(), log=self.flow.log,
-                          reloaded=self.reloaded_at(start), held=None if (again or {}).get('for_friends') else self.resync_held)
+        door = letin.Door(room, public=bool(game.get('public')) and not netkit.server_slot(), listed=bool(game.get('public')), log=self.flow.log,
+                          reloaded=self.reloaded_at(start), held=self.resync_held, before=info.get('let_in') or ())
         self.flow.session_info['wait_room'] = door
         self.on_end(door.close)
         room.start()
@@ -3461,10 +3595,16 @@ class HostJob(netplay.Job):
         return hold is not None and hold.round_no == rejoin.ROUNDS[0] and hold.state in ('held', 'alone')
 
     def reloaded_at(self, start):
-        """The clock of this session's begin for the pause between two reloads (letin.PAUSE_S). None: it is no reload itself, or a
+        """The clock of this session's begin for the pause behind a reload (letin.PAUSE_S). None: it is no reload itself, or a
         server began it alone, where nobody waits for one (28 Dec, srv-new-2: a friend stood five minutes before an empty server)."""
-        alone = bool(netkit.server_slot()) and len(getattr(start, 'stand_in', ()) or ()) >= start.clients - 1
-        return time.monotonic() if getattr(self.config, 'rejoin', None) and not alone else None
+        return time.monotonic() if getattr(self.config, 'rejoin', None) and not server_alone(start) else None
+
+    def nobody_reads(self, start, game, players):
+        """Nobody is in this game now but a headless server itself: no player waits for its next step or reads its chat (letin.Door.empty).
+        players: the lobby server's rows, as long as it has the game; else the round's start says it. In doubt there is somebody."""
+        if game.get('watch') is None:
+            return server_alone(start)
+        return bool(netkit.server_slot()) and {row['slot'] for row in players} == {start.slot}
 
     def room_manifest(self, start, game):
         """What a friend's launcher checks before he waits (build_manifest's fields): this game's DLCs and mods."""
@@ -3504,8 +3644,21 @@ class HostJob(netplay.Job):
 
     def steps_run(self):
         """The game plays on this PC. Its own relay says its step (session_tick); on the lobby server's relay there is no such word
-        here, the host's own X4 says it (28 Dec: the waiting room never reloaded a game that went over the server)."""
-        return self.session_tick() > 0 or getattr(self.flow.session_info.get('rejoin_watch'), 'plays', False) is True
+        here, the host's own X4 says it (28 Dec: the waiting room never reloaded a game that went over the server). A headless
+        server's is ready for a save a few steps later: one asked for in its first step is lost (serverkeep.BEGUN_STEPS), and with
+        nobody in the game a friend who already waits is let in after 3 s."""
+        from . import serverkeep
+        watch = self.flow.session_info.get('rejoin_watch')
+        if getattr(watch, 'server', None) is not None and watch.own_step < serverkeep.BEGUN_STEPS:
+            return False
+        return self.session_tick() > 0 or getattr(watch, 'plays', False) is True
+
+    def who_plays(self, start, game, players):
+        """The name keys of the joiners in the running game (letin.Door.plays_here): by the lobby server's rows, as long as it has the
+        game, else by who began the round."""
+        names = seated_names(players) if game.get('watch') is not None else {
+            k: name for k, name in (game.get('seated') or {}).items() if int(k) not in (getattr(start, 'stand_in', ()) or ())}
+        return [savedgames_key(netplay.clean_name(name or '')) for name in names.values()]
 
     def session_tick(self):
         reader = self.flow.session_info.get('tick')
@@ -3695,6 +3848,27 @@ def with_older_names(saved, runs):
     return dict(saved, names=names) if names != (saved.get('names') or {}) else saved
 
 
+def server_alone(start):
+    """A headless server began this round with every other place parked."""
+    return bool(netkit.server_slot()) and len(getattr(start, 'stand_in', ()) or ()) >= start.clients - 1
+
+
+def names_held(names, seated, before, players):
+    """{place: name} of who holds the places of a running game, for its waiting room and its next rounds (rejoin_info): the names
+    of its save and the older ones (with_older_names) and, where they name nobody, who was there in the round before it (its
+    rejoin_info). A save names only who told his name in its own session: behind a round that a server played alone its friend was
+    a stranger to the room, and got a new place (31 Dec). Where somebody sits now the place is his; nobody holds two."""
+    out, seated = {str(k): v for k, v in (names or {}).items()}, {str(k): v for k, v in (seated or {}).items()}
+    held = {**((before or {}).get('names') or {}), **((before or {}).get('seated') or {})}   # ('': one without a name sat there last)
+    keys = {savedgames_key(name) for name in (*out.values(), *seated.values()) if name}
+    for k, name in held.items():
+        key = savedgames_key(name or '')
+        if key and key not in keys and not out.get(k) and k not in seated and int(k) <= players:
+            out[k] = name
+            keys.add(key)
+    return out
+
+
 def savedgames_key(name):
     from . import savedgames
     return savedgames.name_key(name)
@@ -3721,6 +3895,11 @@ def takeover_rows(players, names, allowed):
             continue
         out.append({'slot': slot, 'name': name, 'last': last})
     return out
+
+
+def sat_as(before, seated):
+    """{place: the key of the name its last player showed in the lobby}, over the rounds (rejoin_info)."""
+    return {**((before or {}).get('sat_as') or {}), **{str(k): savedgames_key(name) for k, name in (seated or {}).items() if name}}
 
 
 def seated_names(players):
@@ -4304,17 +4483,26 @@ def brought_of(rejoin, saved, request):
 
 def kept_keys(saved, own_slot, again, players):
     """The slot keys of the round after a restart, the HostJob's and those of the upload before it: the save's players; where it
-    names nobody, whoever sat there in the ended round (again['seated']: he came while the game ran), else the place's own key
-    (a nameless player gets his old one back too); and the new players'."""
+    names nobody, whoever sat there in the ended round (again['seated']: he came while the game ran) or held the place while
+    nobody did (names_held), else the place's own key (a nameless player gets his old one back too); and the new players'."""
     from . import rejoin, savedgames
     if not saved:
         return {}
-    keys, seated = savedgames.slot_keys(saved, own_slot), (again or {}).get('seated') or {}
+    keys, held = savedgames.slot_keys(saved, own_slot), {**((again or {}).get('names') or {}), **((again or {}).get('seated') or {})}
     for k in range(1, int(saved.get('players') or 0) + 1):
         if k != own_slot and str(k) not in keys:
-            key = savedgames.name_key(str(seated.get(str(k)) or ''))
+            key = savedgames.name_key(str(held.get(str(k)) or ''))
             keys[str(k)] = key if key and key not in keys.values() else rejoin.slot_key(k)
     return {**keys, **friend_keys(again, players)}
+
+
+def given_keys(keys, rejoin):
+    """kept_keys as a lobby gives its places away: without the place that a friend out of the waiting room got who has no name. Nobody
+    can find a key for him, and with one on his own place the lobby gave him the first free one: somebody else's, which his launcher
+    left to that player again and again (netjoin.place_of_another), while everybody waited for him in his own. kept_places names his
+    place all the same: a friend with a name leaves it to him."""
+    nameless = {str(k) for k, one in ((rejoin or {}).get('friends') or {}).items() if not one.get('key')}
+    return {k: key for k, key in keys.items() if str(k) not in nameless}
 
 
 def _slot_fields_for(saved, chat_name, players_max):
@@ -4635,7 +4823,7 @@ class PreUpload:
                 adaptive=session.adaptive_window(files.overlay) or served is not None,
                 pings=served if served is not None else pings,
                 **game_start_field(files),
-                **({'slot_keys': slot_keys} if slot_keys else {}),
+                **({'slot_keys': given} if (given := given_keys(slot_keys, self.rejoin_info)) else {}),
                 **({'host_slot': slot} if slot != 1 else {}),
                 **continues_kw,
                 **places_back(rejoin_slots if joinable else (), opened if own_relay and direct else ()),

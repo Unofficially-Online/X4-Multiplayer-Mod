@@ -6,7 +6,7 @@ use x4::Address;
 use x4::data::named_animation_state::proposed as of_state;
 use x4::data::{animation_stage, animation_timeline};
 
-use super::stages::{Played, frees, is_passed_over, played, sum, switches_on, word};
+use super::stages::{Played, frees, is_light, is_passed_over, played, sum, word};
 
 /// The names of two states: a bay stores a drone, a bay opens.
 const STORES: u64 = 0x5703_e5d0;
@@ -147,13 +147,15 @@ fn the_sum_says_which_and_from_when() {
     }
 }
 
-/// The 13 bits by which a test's log had the two (0fef and 007b), and no other state is one.
+/// The 13 bits by which the tests' logs had the six (0fef and 007b, 008b and 0bc2 among them), and no other state is one.
 #[test]
-fn only_two_states_switch_a_unit_on() {
+fn only_six_states_are_lights() {
     let [comes, is_on] = [0xec6e_0d24_39a4_2fef, 0xd84f_062d_0377_207b];
-    assert_eq!([comes, is_on].map(|own| word(own, [false; 3])), [0x0fef, 0x007b]);
-    assert!(switches_on(comes) && switches_on(is_on));
-    assert!(![STORES, OPENS, 0, comes & 0x1fff, is_on & 0x1fff].into_iter().any(switches_on));
+    let [goes_out, is_out] = [0x765c_bf40_a3da_c08b, 0x6259_54a3_b081_6bc2];
+    let all = [comes, is_on, goes_out, is_out];
+    assert_eq!(all.map(|own| word(own, [false; 3])), [0x0fef, 0x007b, 0x008b, 0x0bc2]);
+    assert!(all.into_iter().chain([0x3e17_740c_65cc_af88, 0xa785_a686_ae4d_fbeb]).all(is_light));
+    assert!(![STORES, OPENS, 0, comes & 0x1fff, is_out & 0x1fff].into_iter().any(is_light));
 }
 
 #[test]

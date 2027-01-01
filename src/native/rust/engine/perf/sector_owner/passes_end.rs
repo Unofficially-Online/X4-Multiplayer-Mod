@@ -12,7 +12,7 @@
 //! each PC: a shared number waits four rounds of 600 steps (runtime_ids/recycle.h), and one of this PC's own goes to the end of
 //! its list. What X4 takes out itself later is not there, and its call does nothing then.
 //! WHAT IS OTHERWISE THAN IN X4: nothing flies any longer through what only an earlier thing with its number was to pass.
-//! Not covered: a pair X4 keeps on one PC alone between two things that are both there, as a script's that was ended.
+//! Not covered: a pair X4 has on one PC alone between two things that are both there (of a ship in a dock: `dock_pairs`).
 //!
 //! `sown_pq_ended`: pairs taken out, each PC's own. `sown_pq_looks`: looks, the same on every PC: that it stands.
 //! `sown_pq_us`: the longest look in microseconds, `sown_pq_most`: the most pairs one took out. In a world that was played long

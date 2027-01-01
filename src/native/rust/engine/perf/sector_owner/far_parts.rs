@@ -22,6 +22,7 @@
 //! that this was needed. `sown_fb_full` must stay 0: there was no room, or X4 put nothing in, and all was left as it was.
 //! `sown_fb_us`: the longest for one ship. In the log of a test (check=true) `f`, the ship's key and the step: four letters each
 //! for the parts it had, those it has, its level and the things they were of.
+//! A ship somebody is near has all of them, see `near_parts`.
 //! Not covered: other things with a second body than ships, a station's halls among them; and a far ship in a sector that never
 //! had an owner may have more than its hull as well, but it has it on every PC.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -37,9 +38,9 @@ use super::pieces::us_since;
 use super::{asks, guided, hangs, inert, part_order, pilot, poses};
 
 /// X4's own: every part of a thing goes out of a shape, or every part that is of none.
-type TakeFn = extern "C" fn(Address, Address);
+pub(super) type TakeFn = extern "C" fn(Address, Address);
 /// X4's own: the parts a thing has go into the shape of what it hangs on: the thing, that, the shape, 0, and 1 for a second body.
-type PutFn = extern "C" fn(Address, Address, Address, u8, u8);
+pub(super) type PutFn = extern "C" fn(Address, Address, Address, u8, u8);
 
 /// From this level on somebody is near, and all parts are in.
 pub(super) const NEAR: u32 = 9;
@@ -131,7 +132,7 @@ pub(super) fn parts_in(compound: Address) -> u64 {
 }
 
 /// Where the part number `at` of `compound` says what thing it is of.
-fn says(compound: Address, at: usize) -> Option<Address> {
+pub(super) fn says(compound: Address, at: usize) -> Option<Address> {
     let list = compound.offset(SUB_SHAPES).read::<Address>().filter(|list| !list.is_null())?;
     let part = list.offset(at * SUB_SHAPE_SIZE as usize).read::<Address>()?;
     part_order::thing(part).map(|_| part.offset(PHYSICS_CHILD_SHAPE_PART))

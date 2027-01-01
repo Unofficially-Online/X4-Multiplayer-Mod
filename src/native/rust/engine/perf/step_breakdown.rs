@@ -233,6 +233,13 @@ pub(crate) fn record_bcache_qpc(ticks: u64) {
     record_phase_qpc(Phase::BuildCache, ticks);
 }
 
+/// A picture took `ticks` (MoveWorker, or the step's thread beside it).
+#[inline]
+pub(crate) fn record_picture(ticks: u64) {
+    record_phase_qpc(Phase::Render, ticks);
+    super::step_parts::drawn(ticks);
+}
+
 /// Mark the start of `Phase::Move` on `MoveWorker` using an already-read QPC timestamp (`0` extra QPC reads).
 #[inline]
 pub(crate) fn begin_move_at(start_qpc: u64) {
@@ -255,6 +262,7 @@ pub(crate) fn end_move_at(end_qpc: u64) {
 pub(crate) fn end_move() {
     if MOVE_START_QPC.load(Relaxed) != 0 {
         end_move_at(os::performance_counter() as u64);
+        super::step_parts::moved();
     }
 }
 
@@ -281,6 +289,7 @@ pub(crate) fn end_ui() {
 /// note (`core/tick_rate`): it lies in the period that `begin_step` closes next, so it is taken out of `total_us`.
 pub(crate) fn note_idle(us: u64) {
     super::step_gap::begun(us);
+    super::step_parts::held(us);
     let ticks = us_to_qpc(us);
     STEP_IDLE_QPC.store(ticks, Relaxed);
     record_phase_qpc(Phase::Wait, ticks);
@@ -345,6 +354,7 @@ pub(crate) fn begin_step(tick: u64) {
         flush_window(tick);
     }
     STEP_START_QPC.store(now, Relaxed);
+    super::step_parts::step_begins();
 }
 
 /// Drain the active window counters, update the compact status snapshot, and log one `STEP_BREAKDOWN` line.
@@ -372,6 +382,7 @@ fn flush_window(tick: u64) {
     SNAP_UI_US.store(summary.ui_us, Relaxed);
     SNAP_WAIT_US.store(summary.wait_us, Relaxed);
     SNAP_OTHER_US.store(summary.other_us, Relaxed);
+    super::step_parts::window_over(steps, summary.other_us);
     if file_emit_enabled() {
         let mut buf = [0u8; LINE_BYTES];
         let len = summary.format_line(&mut buf);
@@ -429,6 +440,7 @@ pub(crate) fn status_fields(row: &mut Row<'_>) {
     row.u64("other_us", SNAP_OTHER_US.load(Relaxed));
     row.u64("stops", SNAP_STOPS[0].load(Relaxed));
     row.u64("stops_us", SNAP_STOPS[1].load(Relaxed));
+    super::step_parts::fields(row);
 }
 
 #[cfg(test)]
@@ -529,7 +541,7 @@ mod tests {
             "sb_tick=600 sb_n=200 sb_tot_us=15000 sb_max_us=22000 sb_bc_us=950 sb_path_us=2100 sb_move_us=6200 sb_ren_us=450 sb_ui_us=3200 sb_wait_us=1400 sb_oth_us=2100"
         );
 
-        let mut step = [0u8; 256];
+        let mut step = [0u8; 512];
         let mut step_row = Row::begin(&mut step);
         status_fields(&mut step_row);
         assert!(step_row.fits());
@@ -537,7 +549,8 @@ mod tests {
         let step_text = core::str::from_utf8(&step[..step_len]).expect("utf8");
         assert_eq!(
             step_text,
-            "tick=600 n=200 total_us=15000 max_us=22000 bcache_us=950 path_us=2100 move_us=6200 render_us=450 ui_us=3200 wait_us=1400 other_us=2100 stops=200 stops_us=4200"
+            "tick=600 n=200 total_us=15000 max_us=22000 bcache_us=950 path_us=2100 move_us=6200 render_us=450 ui_us=3200 wait_us=1400 other_us=2100 stops=200 stops_us=4200 \
+             head_us=0 phys_us=0 anim_us=0 tail_us=0 back_us=0 rest_us=0 mwait_us=0 own_us=0 xmenu_us=0 extra_us=0"
         );
         note_stops([before[0] + 200, before[1] + 840_000_000], 200);
         assert_eq!(SNAP_STOPS.each_ref().map(|own| own.load(Relaxed)), [0, 0], "none since");

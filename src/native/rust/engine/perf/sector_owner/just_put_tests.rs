@@ -1,5 +1,5 @@
 //! Tests of the places that are asked for behind a put.
-use super::just_put::{Puts, are_apart, sum_of};
+use super::just_put::{Puts, Why, are_apart, sum_of, told_of_a_wreck, why};
 
 /// In the four steps behind its put, and in no other, a ship is answered for, with all that hangs on it.
 #[test]
@@ -56,4 +56,22 @@ fn a_shot_has_its_own_number() {
     assert!(
         [sum_of(6, 90, &pose), sum_of(5, 91, &pose), sum_of(5, 90, &moved)].iter().all(|&other| other != own)
     );
+}
+
+/// Row 561: a wreck is asked of the simulation in every step, whoever was put or not; of anything else only what was put lately.
+#[test]
+fn a_wreck_is_always_asked_of_the_simulation() {
+    assert_eq!(why(true, false), Some(Why::Wreck));
+    assert_eq!(why(true, true), Some(Why::Put));
+    assert_eq!(why(false, true), Some(Why::Put));
+    assert_eq!(why(false, false), None);
+}
+
+/// Row 561: the aim of a player's own guns hears where a wreck is from the simulation; in the red game X4's copy stays.
+#[test]
+fn the_aim_hears_of_a_wreck_from_the_simulation() {
+    let (copy, mut live) = ([1.0; 16], [1.0; 16]);
+    live[2] = 1.5;
+    assert_eq!(told_of_a_wreck(&copy, live, true), Some(live));
+    assert_eq!(told_of_a_wreck(&copy, live, false), None);
 }

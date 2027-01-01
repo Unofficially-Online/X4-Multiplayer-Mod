@@ -12,6 +12,12 @@
 //! Now they stand by the keys all PCs know, the highest first. As a rule what was made last has the highest key and the lowest
 //! runtime ID, so this is about the order X4 has them in anyway. What has no such key stands behind the others as X4 had it.
 //! What an owner told of a radar (`sights`) has one order already and is left as it is, and so is everything while no sector has an owner.
+//! A SIGN BESIDE A HIGHWAY COUNTS NOWHERE HERE. Each PC's X4 puts these up for its own player (`road_signs`), without a key, and a radar
+//! takes in every object. MEASURED (row 463, vm2-day0595w4-2 and vm2-day02993b-1): behind the opening of e3a, where player 1 had just
+//! come in and two signs been put up, `sown_io_nameless` was above 0 on that PC alone and the sums unlike for 250 steps. That it was
+//! these signs is INFERENCE. X4's route calculator goes round them, and a game parted by that (row 550, `way_around`). No script of
+//! X4 asks for a class a sign has (READING, all 48 places that ask). So they stand at the end of a list and are in none of the
+//! numbers; `sown_hn_signs` (`PERF_NEXT`) counts them, each PC's own.
 //! Not covered: a mine takes the nearest of the contacts and a missile goes by where they are, not by their place in the list (READING).
 //!
 //! In `PERF_NEWEST`, of radars in sectors every PC works out: `sown_io_lists`, how many lists scripts got, and `sown_io_sum`, made of
@@ -27,6 +33,7 @@ use x4::{Address, Cell, Row, gate, lockstep, os, registry};
 
 use super::events::count;
 use super::{Decides, attention, decides, leave, local};
+use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::perf::step_breakdown::{qpc_freq, qpc_to_us};
 
 /// Contacts of one list, at most.
@@ -73,6 +80,28 @@ static ASIDE: AtomicU64 = AtomicU64::new(0);
 static TAKES: Cell<(u64, i64)> = Cell::new((0, 0));
 /// the longest one step took, in microseconds.
 static LONGEST_US: AtomicU64 = AtomicU64::new(0);
+
+/// Things X4 put up for one player's eyes alone, as the signs beside a highway (`road_signs`), in the lists of contacts.
+static SIGNS: AtomicU64 = AtomicU64::new(0);
+
+/// Those of `all` that are such things (`is_sign`, by a contact's thing) go to the end, the others keep their order. How many others
+/// there are.
+pub(super) fn signs_last(all: &mut [Contact], is_sign: impl Fn(usize) -> bool) -> usize {
+    let mut others = 0;
+    for at in 0..all.len() {
+        if all[at].key != 0 || !is_sign(all[at].thing) {
+            all.swap(others, at);
+            others += 1;
+        }
+    }
+    SIGNS.fetch_add((all.len() - others) as u64, Relaxed);
+    others
+}
+
+/// How many there were.
+pub(super) fn signs() -> u64 {
+    SIGNS.load(Relaxed)
+}
 
 /// `all` by their keys, the highest first; those without one behind them, as they stood.
 pub(super) fn line_up(all: &mut [Contact]) {
@@ -122,10 +151,13 @@ fn put_now(runtime: u64, out: Address) {
             let key = leave::key_by_all(attention::runtime_of(Address::new(thing)));
             *own = Contact { key: key.unwrap_or(0), at, thing };
         }
-        let was = (number_of(all), all.first().map_or(0, |own| own.key));
-        line_up(all);
+        let runtime_at = |thing: usize| attention::runtime_of(Address::new(thing));
+        let others = signs_last(all, |thing| routes_resolve::was_for_looks(runtime_at(thing)));
+        let seen = &mut all[..others];
+        let was = (number_of(seen), seen.first().map_or(0, |own| own.key));
+        line_up(seen);
+        note(runtime, was, seen);
         all.iter().enumerate().for_each(|(at, own)| place(at).store_plain::<usize>(own.thing));
-        note(runtime, was, all);
     });
 }
 
@@ -150,7 +182,7 @@ fn note(runtime: u64, was: (u64, u64), all: &[Contact]) {
 
 /// Another session begins.
 pub(super) fn forget() {
-    let all = [&LISTS, &SUM, &WAS, &FIRST, &NAMELESS, &OWN, &OVER, &ASIDE, &LONGEST_US];
+    let all = [&LISTS, &SUM, &WAS, &FIRST, &NAMELESS, &OWN, &OVER, &ASIDE, &LONGEST_US, &SIGNS];
     all.into_iter().for_each(|own| own.store(0, Relaxed));
     TAKES.set((0, 0));
 }

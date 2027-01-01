@@ -53,6 +53,9 @@ enum {
     PSTK_SPACE = 3,
     PSTK_KINDS = 4
 };
+/* In the value of a SPACE edge (id 8) of slots 2..N, beside 0|1: its player's own PC says that the hands stay on the
+ * controls (the menu hold, c_kept_space.h). */
+#define PSTK_SPACE_HELD 2u
 enum {
     PSTK_LOCAL = 0,
     PSTK_REPLAY = 1,
@@ -62,7 +65,7 @@ typedef struct {
     unsigned char kind;
     uint16_t id;
     uint32_t value;
-} pstk_event; /* state/space 0|1, range float bits, action 0 */
+} pstk_event; /* state/space 0|1 (PSTK_SPACE_HELD beside it), range float bits, action 0 */
 typedef struct {
     unsigned char flags;
     uint16_t capture16;

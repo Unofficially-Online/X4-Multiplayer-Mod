@@ -328,3 +328,31 @@ had come to mean every player's yard. The logbook of the yard's owner names what
 Not changed: one shared company, and money that was taken twice before this.
 
 Not compiled and not played yet.
+
+## 1 Jan 2027: a ship sold at a yard that cannot pay it (row 530)
+
+MEASURED (sale4-02993a, a company each, in step to its end): X4's map offers "sell ships" at another player's wharf as at a computer's.
+The yard's own station account was empty. The seller got nothing and no word of it, and the ship was the yard's owner's and was recycled.
+X4 pays first and hands over then. The payment (0x288450) is cut to what the account holds, and X4's menu does not look at what came
+of it. X4's own companies have no account and pay from nowhere, so X4 has no words of its own for a yard without money. It will be
+common: a player's yard keeps some 257,000 credits for itself unless its owner raises that, and X4 books the rest to the company.
+
+`K.sale_short` (native_gate_ui_build_core.lua) asks the yard of a player's company for its money and refuses the whole sale when it has
+less than the price: at the click, where nothing is sent, and on every client again at the apply, where the ships behind the refused
+payment are skipped as unpaid. The seller reads why in one chat line
+(`K.SALE_YARD_SHORT_SAID`). Row `SALE_YARD_SHORT tick= slot= at=click|apply count=`, with what was asked
+and what was there; at=apply is the same on every client. Yards of X4's own companies are not asked.
+
+With Dynamic Sector Loading and the players apart it is asked, too. Transfers of money are not checked there, for the clients may hear
+of a sum some steps apart; here a client with another sum would have paid another sum before, and that parts the game as well.
+
+1 Jan 2027, 10:20 AM: played, and it did nothing (sale530-0595w14, MEASURED: a yard with 257,400 took a ship of 765,642). The check asked
+X4 for the yard with `ConvertStringToLuaID(assert(text,'no yard'))`: assert hands on its message too, X4 refuses a second argument
+(`Invalid number of arguments (2, expected 1)` in both logs), so no owner was read and the sale was left to X4 without a word. The
+tests' stand-in took any number of arguments; it is as strict as X4 now. Every sale at a player's yard writes `SALE_YARD tick= slot=
+at= owner= price= has= answer=sold|refused` from now on, and `owner=unread` where X4 tells none.
+
+1 Jan 2027, 11:45 AM: shown (sale530-0595w16s-c, both logs to 19,701): 765,641 asked, 257,400 there: refused, the ship stayed, player 2
+had 0 credits before and behind; with 5,257,400 there: sold, 765,641 paid. The seller read the older line of a sale that was not sent
+there: nothing was sold, check the selection or sell fewer ships. Since the owner's yes of 1 January, 1:40 PM, it is the right line,
+alone: that yard belongs to another player and does not have enough money, and its owner can raise what the station keeps.

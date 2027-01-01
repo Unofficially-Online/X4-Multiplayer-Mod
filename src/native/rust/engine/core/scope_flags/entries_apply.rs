@@ -22,10 +22,7 @@ pub fn plain(index: usize, args: c::PlainArgs) -> u64 {
         let out = within(index, || args.call(next.expect("scope original")));
         let end = os::performance_counter();
         if end >= start {
-            crate::perf::step_breakdown::record_phase_qpc(
-                crate::perf::step_breakdown::Phase::Render,
-                (end - start) as u64,
-            );
+            crate::perf::step_breakdown::record_picture((end - start) as u64);
         }
         return out;
     }

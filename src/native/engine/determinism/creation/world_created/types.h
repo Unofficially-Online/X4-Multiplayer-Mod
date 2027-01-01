@@ -82,7 +82,7 @@ typedef struct {
     uint32_t value, stamp;
 } created_slot_t;
 typedef struct {
-    uint64_t id, parent;
+    uint64_t id, parent, number; /* number: the runtime ID of what got the id, its generation too */
     uint32_t kind, tick, type, ordinal, thread;
     char macro[96];
 } created_row_t;

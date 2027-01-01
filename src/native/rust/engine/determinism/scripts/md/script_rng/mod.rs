@@ -20,6 +20,8 @@ mod types;
 use x4::Address;
 use x4::c::{Opaque, c_char};
 
+pub(crate) use types::UNMAPPED_OWNER;
+
 /// This thread's open scopes, the running one first.
 fn open_scopes() -> impl Iterator<Item = &'static types::Frame> {
     core::iter::successors(c_api::frame(c_api::current_frame()), |frame| c_api::frame(frame.parent.get()))

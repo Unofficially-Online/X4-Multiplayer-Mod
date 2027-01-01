@@ -261,23 +261,37 @@ def kit_text(commit, recipe, port, opened, snapshot_name, dll_sha):
 
 HELPER = '''"""The helper behind "Play in Steam, then Multiplayer" (repo/src/lockstep/launcher/steamplay.py).
 
-Run without a window (pythonw). No argument (or --quiet): start the helper; it shows nothing unless there is a problem.
+Run without a window (pythonw). --quiet: start the helper; it shows nothing unless there is a problem. No argument: a
+release opens X4, as --play does (a click of the player's); a playtest kit starts the helper.
 --stop: end a running helper. --remove: end it and take the menu extension out of X4 again. --play: the X4 Online icon
 (X4 on the Multiplayer page, with the launcher's status window from the click on). --installed VERSION: the installer's
 last step (the window that says X4 Online is installed, with "Start X4 Online now")."""
+import os
 import sys
+import time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(KIT / 'repo' / 'src'))
-if '--play' in sys.argv[1:]:   # the X4 Online icon: its window at once, before the rest of the launcher loads
+ARGS = sys.argv[1:]
+# the X4 Online icon: its window at once, before the rest of the launcher loads
+if '--play' in ARGS or not ARGS and (KIT / 'release.json').is_file():
     try:
         from lockstep.launcher import progress
         progress.icon_stage(KIT)
     except Exception:  # noqa: BLE001 - the launcher opens it later then
         pass
-from lockstep.launcher import steamplay  # noqa: E402
+try:
+    from lockstep.launcher import steamplay  # noqa: E402
+except BaseException as error:   # an update is at work, or a file is missing: without this row nobody would know of it
+    try:
+        with open(KIT / 'repo' / '.local' / 'helper.log', 'a', encoding='utf-8', errors='backslashreplace') as log:
+            log.write(time.strftime('%Y-%m-%d %H:%M:%S ') + f'start {os.getpid()} ({" ".join(ARGS) or "no argument"}): '
+                      f'the launcher could not be loaded: {type(error).__name__}: {error}' + chr(10))
+    except OSError:
+        pass
+    raise
 
 sys.exit(steamplay.main(KIT, '@SNAPSHOT@'))
 '''

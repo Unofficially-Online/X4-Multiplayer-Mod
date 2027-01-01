@@ -8,14 +8,16 @@
 //! the stop unrestored. Every module's call and state is C's, through imports (the locks and exchanges too: C
 //! tests put their own around them); the C comments on the order stay with the table rows.
 use x4::c::c_int;
-use x4::os;
+use x4::{Row, gate, os};
 
+use super::closes_find::close_find;
 use super::{c_api, links_close, sites_swap, state};
+use crate::diagnostics::crash_note::note_aside;
 
 /// The stop for X4's closed window (core stop 6): an armed save is made first (C's finish).
-const STOP_WINDOW_CLOSED: u32 = 6;
+pub(super) const STOP_WINDOW_CLOSED: u32 = 6;
 /// X4 loads another world already (`frames_tick`), or this is not its main thread.
-const STOP_LOADS: u32 = 2;
+pub(super) const STOP_LOADS: u32 = 2;
 
 /// One step of the stop, in C's order.
 #[derive(Clone, Copy)]
@@ -367,10 +369,35 @@ fn words_restore() {
     }
 }
 
+/// X4 steps the world this stop leaves on without us: for the last time where its window was closed, and not at all where it loads
+/// another one already. So the scripts of its ships rest (`sector_owner::stopped`).
+pub(super) const fn steps_on(reason: u32) -> bool {
+    reason != STOP_LOADS
+}
+
+/// The note says at once that X4's window was closed. The launcher counts from here on (launcher/closehang.py): this stop takes back
+/// our own limit on X4's last wait, and the watch in X4 is blind behind it. MEASURED (31 Dec, the owner's PC): one stood behind this
+/// for more than five minutes without a row (`sector_owner::stopped` has why). Not where X4's own menu ends the game,
+/// which is the same stop (session/leave): such an X4 goes on to its start menu, and however long that takes, nobody closed it.
+fn say_closed() {
+    let mut line = [0u8; 96];
+    let mut row = Row::begin(&mut line);
+    row.append_text("[X4LAN] NATIVE_GATE EXIT_NOTE what=window_closed tick=").append_u64(gate::tick());
+    row.append_text("\r\n");
+    let length = row.length() as usize;
+    if let Some(text) = line.get(..length) {
+        note_aside::write(text);
+    }
+    note_aside::write_out_at_end(); // now: what comes next may halt every thread for good
+}
+
 /// C's finish: the stop with its reason (kept unless the portable wire's stop already has one).
 pub fn finish(reason: u32) {
     super::checks_split::stop(); // cut 4's verify: a stop on a step whose checks N would have strided out
     c_api::leave_tell_c(reason);
+    if reason == STOP_WINDOW_CLOSED && close_find() {
+        say_closed(); // its message is in the queue still: nobody took it out
+    }
     if reason == STOP_WINDOW_CLOSED && os::thread_id() == c_api::main_thread.get() {
         // X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs waited
         c_api::psave_quit_c(1);
@@ -405,7 +432,7 @@ pub fn finish(reason: u32) {
     if !crate::perf::restore() {
         c_api::stats_unrestored_c();
     }
-    if reason != STOP_WINDOW_CLOSED && reason != STOP_LOADS {
+    if steps_on(reason) {
         crate::perf::sector_owner::stopped::behind_the_end();
     }
     if c_api::portable_wire_draining_c() == 0 {

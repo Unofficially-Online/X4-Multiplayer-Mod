@@ -124,6 +124,14 @@ pub(super) fn said(store: Address, faction: Address, now: f64) -> Option<(f32, f
     is_there.then_some((value, fades, rest))
 }
 
+/// X4's store of `person` has no passing standing of `faction` from now on, and nobody hears of it.
+pub(super) fn wipe(person: Address, faction: Address) {
+    let store = person.offset(STORE).load_plain::<Address>();
+    if !store.is_null() {
+        x4s::<EraseFn>(ERASE)(store, faction);
+    }
+}
+
 /// End `store`, as X4 does with a person's.
 pub(super) fn end(store: Address) {
     if !store.is_null() {

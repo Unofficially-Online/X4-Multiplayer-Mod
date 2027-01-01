@@ -82,9 +82,12 @@ class SlowUpload(MasterCase):
 
     def test_a_box_that_takes_the_save_at_once_and_lets_it_out_slowly(self):
         """A player's PC, 26 Dec: 15.9 MB handed over in a second, whole at the server after 43 s. The launcher had given the
-        first try up after 11 s, and its own second copy kept the server busy until the round was given up."""
+        first try up after 11 s, and its own second copy kept the server busy until the round was given up.
+        The launcher waits for the answer as much longer as the handing over took (drain_s, tested below). On Windows the box
+        here takes some seconds for it, so the answer came within that wait and the way tried here was never gone: without it."""
         for size, seconds, stall in [(6 << 20, 12, 3), *([(15 << 20, 43, 30)] if ALL else [])]:
-            with self.subTest(seconds=seconds), mock.patch.object(masterclient, 'SEND_STALL_S', stall):
+            with self.subTest(seconds=seconds), mock.patch.object(masterclient, 'SEND_STALL_S', stall), \
+                    mock.patch.object(masterclient, 'drain_s', lambda *_: 0.0):
                 took, way, log = self.send(size, timeout=min(stall, 10), up=size / seconds, delay=0.1, held=64 << 20)
                 said(f'upload {size >> 20} MB, taken at once, there after {seconds} s:', f'{took:.1f} s, {way.carried["up"] / size:.2f} times the save')
                 self.assertLess(way.carried['up'], 1.05 * size)

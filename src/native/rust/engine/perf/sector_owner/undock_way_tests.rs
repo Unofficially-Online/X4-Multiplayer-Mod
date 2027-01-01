@@ -2,7 +2,7 @@
 use x4::Address;
 use x4::data::undock_path_behaviour;
 
-use super::undock_way::{points_of, words};
+use super::undock_way::{points_of, told, words};
 
 /// X4's class of a way out of a dock, and of the plain way out, as in its file of 9.00.
 const WAY_OUT: u32 = undock_path_behaviour::global::VTABLE.rva as u32;
@@ -85,4 +85,23 @@ fn the_points_of_a_way_are_counted() {
     assert_eq!(of([begin, begin + 2 * 0x90]), 0x000c_0002);
     assert_eq!(of([begin, begin]), 0);
     assert_eq!(of([0, 0]), 0);
+}
+
+/// An autopilot without a flight model says so, and what it waits for all the same; of a model that does not steer nothing is read
+/// behind its points.
+#[test]
+fn every_autopilot_says_what_it_does_and_waits_for() {
+    let mut agent = [0u64; 0xf80 / 8];
+    (agent[0xf30 / 8], agent[0xf58 / 8]) = (1 << 24, 2);
+    (agent[0xf70 / 8], agent[0xf78 / 8]) = (3 << 32, 1 << 16);
+    let mut model = [0u64; 0xb0 / 8];
+    (model[0x68 / 8], model[0xa8 / 8]) = (1, 0x01_01);
+    let [agent, model] = [agent.as_ptr() as usize, model.as_ptr() as usize].map(Address::new);
+    let does = [1 << 24, 2, 3 << 32, 1 << 16];
+    let line = |model, class, steers| told(agent, model, (class, steers), [0x000c_0001, 2]);
+    let [first, second, third, fourth] = does;
+    let points = 2 << 32 | 0x000c_0001;
+    assert_eq!(line(Address::NULL, 0, false), [0, points, first, second, third, fourth, 0, 0]);
+    assert_eq!(line(model, PLAIN, false), [PLAIN.into(), points, first, second, third, fourth, 1, 0]);
+    assert_eq!(line(model, WAY_OUT, true), [WAY_OUT.into(), points, first, second, third, fourth, 1, 0x101]);
 }

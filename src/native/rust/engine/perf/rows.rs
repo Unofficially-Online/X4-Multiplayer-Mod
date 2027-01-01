@@ -373,8 +373,8 @@ pub(crate) fn write_perf_next(row: &mut Row<'_>) {
     row.uint("pj_left_out", left_out);
 }
 
-/// The `PERF_NOW` status row (`gate.path_parallel_status('now')`): the owners' counters before those. Nearly full: new ones go
-/// into `PERF_NEXT`. Empty in every other game.
+/// The `PERF_NOW` status row (`gate.path_parallel_status('now')`): the owners' counters before those. New ones go into
+/// `PERF_NEXT`. Empty in every other game.
 pub(crate) fn write_perf_now(row: &mut Row<'_>) {
     if !super::sector_owner::requested() {
         return;
@@ -424,6 +424,8 @@ fn modules(parts: &mut Parts<'_, '_>) {
         parts.add(super::particles_beside::fields);
     }
     parts.add(super::traffic_early::fields);
+    parts.add(crate::determinism::flight::spline_phase::beside::fields);
+    parts.add(crate::determinism::navigation::path_transforms::places_kept::fields);
     parts.add(super::font_guard::fields);
     parts.add(super::space_guard::fields);
     parts.add(super::env_pool::fields);

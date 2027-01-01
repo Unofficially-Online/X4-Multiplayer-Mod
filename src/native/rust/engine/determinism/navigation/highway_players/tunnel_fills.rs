@@ -33,7 +33,7 @@ use x4::{Address, Cell, image};
 
 use super::ships_read::find_highway;
 use super::state::STATE;
-use crate::perf::sector_owner::craft;
+use crate::perf::sector_owner::{craft, tunnel_ends};
 
 /// X4 makes one ship for a scene: the scene, which job it is to come from, and whether the tunnel has just opened.
 type Fills = extern "C" fn(Address, Address, u8);
@@ -135,8 +135,25 @@ fn empties(list: Address, releases: impl Fn(Address)) -> [u64; 2] {
     [many as u64, ships]
 }
 
-/// X4 makes a ship for the tunnel of `scene`: not while its sector stands.
+/// Which place in the `list` of a scene gets the next ship: the first one without a ship, or a new one behind them all (READING,
+/// 0x5f06b0).
+fn next_place(list: Address) -> usize {
+    let [first, end] = list.load_plain::<[usize; 2]>();
+    let many = end.saturating_sub(first) / size_of::<usize>();
+    (0..many).find(|&at| ship_in(list, at).is_none()).unwrap_or(many)
+}
+
+/// The ship in the place `at` of the `list` of a scene; None: there is none, or no such place.
+fn ship_in(list: Address, at: usize) -> Option<Address> {
+    let [first, end] = list.load_plain::<[usize; 2]>();
+    let place = first + at * size_of::<usize>();
+    (place < end).then(|| Address::new(place).load_plain::<Address>()).filter(|ship| !ship.is_null())
+}
+
+/// X4 makes a ship for the tunnel of `scene`: not while its sector stands. One that this PC alone has is noted (`tunnel_ends`).
 extern "C" fn fills(scene: Address, job: Address, is_opening: u8) {
+    let list = scene.offset(highway_scene::proposed::SHIPS);
+    let mut noted = None;
     if STATE.installed.is_set()
         && let Some(road) = find_highway(scene)
     {
@@ -144,9 +161,15 @@ extern "C" fn fills(scene: Address, job: Address, is_opening: u8) {
             return;
         }
         craft::fills_tunnel(road, job.load_plain::<u64>(), is_opening != 0);
+        noted = tunnel_ends::is_ours(road).then(|| (road, next_place(list)));
     }
     if let Some(x4s) = image::address(FILLS).as_c_fn::<Fills>() {
         x4s(scene, job, is_opening);
+    }
+    if let Some((road, at)) = noted
+        && let Some(ship) = ship_in(list, at)
+    {
+        tunnel_ends::made(road, ship);
     }
 }
 
@@ -170,5 +193,21 @@ mod tests {
         // As on a PC whose scene never had a place.
         assert_eq!(empties(at, releases), [0, 0]);
         assert_eq!(gone.get(), [72, 88]);
+    }
+
+    /// X4 puts a new ship into the first place without one, or behind the last. One that ended in the same call left its place empty.
+    #[test]
+    fn the_next_ship_is_found_by_its_place() {
+        let mut places = [72_usize, 0, 88, 0];
+        let first = places.as_mut_ptr() as usize;
+        let mut list = [first, first + 24, first + 32];
+        let at = Address::new(list.as_mut_ptr() as usize);
+        assert_eq!(next_place(at), 1);
+        assert_eq!(ship_in(at, 1), None);
+        Address::new(first + 8).store_plain(80_usize);
+        assert_eq!(ship_in(at, 1), Some(Address::new(80)));
+        assert_eq!((next_place(at), ship_in(at, 3)), (3, None));
+        at.store_plain([first, first]);
+        assert_eq!((next_place(at), ship_in(at, 0)), (0, None));
     }
 }

@@ -582,6 +582,7 @@ def second(kit, snapshot=None, extra=()):
         for line in output.splitlines():   # a report takes helper.log along, not this start's own file
             if line.startswith(('Steam:', 'no X4 started:')):
                 play_log(kit)(line)
+        play_log(kit)(f'this start ends here: {progress.plain_reason(output)}')
         if not progress.stage_failed(stage, progress.plain_reason(output), output, title='X4 cannot be started for '
                                      'multiplayer.', log_path=out):
             say('X4 cannot be started for multiplayer:\n\n' + output[-1200:], error=True, title=identity.title)
@@ -605,6 +606,7 @@ def second(kit, snapshot=None, extra=()):
                               env=env).returncode
     if code:
         output = out.read_text(encoding='utf-8', errors='replace').strip()
+        play_log(kit)(f'the launcher ended with a problem (code {code}): {progress.plain_reason(output)}')
         if not progress.stage_failed(stage, progress.plain_reason(output), output, log_path=out):
             say('The second window did not start, or ended with a problem.\n\n' + output[-1200:], error=True,
                 title=identity.title)
@@ -765,19 +767,21 @@ def game_refusal(kit, locate=None):
 
 
 def play(kit, snapshot=None, owner=None, popen=None, start_second=None, first=False, tell=None, x4s=None, locate=None,
-         fits=None, free_mutex=None, alive=None):
+         fits=None, free_mutex=None, alive=None, by='the X4 Online icon'):
     """helper.pyw --play ("X4 Online" on the desktop, in the Start menu and in the Steam library): X4 opens in its
     multiplayer profile on the Multiplayer page (second()), where hosting and joining need no restart at all; the helper
     is started first when none runs (it serves the Steam-started X4's page). first (--first, the installer's last step):
     nothing opens when an X4 runs already. Every way this ends short of X4 is said in the icon's window and stays there
-    until the player closes it or presses Try again. owner, popen, start_second, tell, x4s, locate, fits, free_mutex,
-    alive: a test's stand-ins."""
+    until the player closes it or presses Try again. Each start has its own rows in helper.log, the first one before
+    anything else is done (31 Dec: a player said X4 Online did not start again, and no row could say what was clicked); by:
+    what was clicked. owner, popen, start_second, tell, x4s, locate, fits, free_mutex, alive: a test's stand-ins."""
     kit = Path(kit)
     identity = identity_of(kit)
     stage = progress.STAGE if tell is None else None   # the icon's window (helper.pyw opened it at the click)
     if stage is not None:
         stage.again = stage.again or installed_shortcut(identity)   # Try again = a click on the icon
     log = play_log(kit)
+    log(f'a start: {by}' + (' (the installer\'s last step)' if first else ''))
     try:
         return _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first, tell, x4s, locate, fits,
                      free_mutex, alive)
@@ -830,16 +834,19 @@ def _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first
     ours, others, players = sort_x4s(listed, lobbies)
     log(f'X4s running: X4 Online\'s {ours}, other launchers\' {others}, the player\'s own {players}')
     if (ours or others or players) and first:
+        log('this start ends here: after an install nothing opens beside an X4 that runs')
         ensure_helper(kit, identity, owner, popen)
         progress.stage_done(stage)
         return 0
     if ours:   # this X4 Online's X4 is open already: the window says where it is, and stays until read
+        # An X4 that has crashed is there as long as its own crash reporter works (MEASURED 31 Dec: 8 s and more): Try again
+        log(f'this start ends here: X4 Online\'s own X4 is open already (pid {", ".join(map(str, ours))})')
         progress.stage_failed(stage, "Its X4 is open already: look for X4 on the taskbar. Close that X4 first if you "
                               'want X4 Online to start it again.', title='X4 Online is already open.', tone='info',
-                              help=[], log_path=helper_log, retry=False)
+                              help=['If X4 has just crashed: wait some seconds, then press Try again.'], log_path=helper_log)
         return 0
     if lobby_starting(lobbies, alive):   # a click a moment ago: its X4 is on its way
-        log('a lobby of this X4 Online is starting already: this click starts nothing')
+        log('this start ends here: X4 Online is starting X4 already, from an earlier click')
         progress.stage_failed(stage, 'X4 Online is starting X4 already (from an earlier click): its window comes up '
                               'in a moment.', title='X4 Online is already starting.', tone='info', help=[],
                               log_path=helper_log, retry=False)
@@ -847,6 +854,7 @@ def _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first
     if players:   # the player's own X4: X4 Online's X4 runs beside it when the PC has the memory and X4 lets it
         refusal = beside_refusal(players, log, fits, free_mutex)
         if refusal:
+            log(f'this start ends here: {refusal}')
             if not progress.stage_failed(stage, refusal, title='X4 is open.', tone='info', log_path=helper_log,
                                          help=['Close that X4, then press Try again (or click the X4 Online icon '
                                                'again).']):
@@ -1233,6 +1241,17 @@ def installed(kit, argv, start=None, folders=None, locate=None):
     return 0
 
 
+HELPER_ONLY = 'X4 Online (helper)'   # a release's shortcut in its own folder: the helper alone (make_playtest_msi.py)
+
+
+def helper_shortcut(kit, identity):
+    """The installed shortcut that starts the helper and nothing else: a release's in its own folder (the Start menu's
+    opens X4), a playtest kit's in the Start menu."""
+    if identity is RELEASE:
+        return Path(kit) / (HELPER_ONLY + '.lnk')
+    return Path(os.environ.get('APPDATA', '')) / 'Microsoft/Windows/Start Menu/Programs' / (identity.title + '.lnk')
+
+
 def redirection_guarded():
     """True when this process refuses folder links made by a normal user (Windows' redirection guard). What Windows
     Installer starts inherits that, and an X4 started from there cannot open its game view (Win32 error 448)."""
@@ -1249,9 +1268,12 @@ def redirection_guarded():
 
 
 def main(kit, snapshot=None, argv=None):
-    """helper.pyw of a kit: no argument starts the helper, without any message (--quiet is accepted and means the
-    same); --stop ends a running helper; --remove ends it and takes the menu extension out of X4 again. A release kit
-    (snapshot None, release.json) runs the netplay helper under the release's own names."""
+    """helper.pyw of a kit: --quiet starts the helper, without any message; --stop ends a running helper; --remove ends
+    it and takes the menu extension out of X4 again. A release kit (snapshot None, release.json) runs the netplay helper
+    under the release's own names. NO ARGUMENT is a click of the player's: a release opens X4 then, as its icon does.
+    Until 0.29.9 that, too, only started the helper, which runs since the log-in: a click on "X4 Online" in Windows'
+    Start menu, or Enter in Windows' search, did nothing at all and left no row (31 Dec). Its entry has --play now; one
+    the player has pinned keeps the old words. In a playtest kit no argument is the helper, as before."""
     console.guard()
     argv = sys.argv[1:] if argv is None else argv
     kit = Path(kit)
@@ -1264,6 +1286,8 @@ def main(kit, snapshot=None, argv=None):
         return steam_play(kit, argv[argv.index('--steam-play') + 1:])
     if '--play' in argv:
         return play(kit, snapshot, first='--first' in argv)
+    if not argv and identity is RELEASE:
+        return play(kit, snapshot, by='"X4 Online" in the Start menu, or an entry pinned from there')
     if '--stop' in argv or '--remove' in argv:
         stop_bounded(identity.pipe, kit)
         if '--remove' in argv:
@@ -1284,14 +1308,16 @@ def main(kit, snapshot=None, argv=None):
         if done and '--quiet' not in argv:
             say('X4\'s Play in Steam starts X4 again, and "X4 Online" is not in your Steam library.', title=identity.title)
         return 0 if done else 1
-    shortcut = Path(os.environ.get('APPDATA', '')) / 'Microsoft/Windows/Start Menu/Programs' / (identity.title + '.lnk')
+    shortcut = helper_shortcut(kit, identity)
     if redirection_guarded() and shortcut.is_file() and '--guarded' not in argv:
+        play_log(kit)('the helper: started by the installer, so Explorer starts it once more')
         subprocess.Popen(['explorer.exe', str(shortcut)])   # Explorer starts the helper again, without the guard
         return 0
     owner = first_instance(identity.pipe)
     if owner is None and replace_stale_helper(kit, identity):
         owner = first_instance(identity.pipe)
-    if owner is None:   # one is running already (this kit's own): nothing to do, and nothing to say
+    if owner is None:   # one is running already (this kit's own): nothing to do, and nothing to say to the player
+        play_log(kit)('the helper: one runs already, this one ends')
         return 0
     boot_t0 = time.monotonic()
     local = kit / 'repo' / '.local'

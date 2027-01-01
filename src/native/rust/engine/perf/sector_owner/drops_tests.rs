@@ -16,6 +16,15 @@ fn one_ware_is_read_as_it_was_put_in() {
     }
 }
 
+/// X4 writes into a list that says it has room for two in itself: one of zeros would have it look for a place elsewhere.
+#[test]
+fn an_empty_list_has_room_in_itself() {
+    let mut list = One::new();
+    let at = list.empty();
+    assert_eq!(amounts(at).count(), 0);
+    assert_eq!(at.offset(0x20).load_plain::<[usize; 2]>(), [2, 0]);
+}
+
 #[test]
 fn more_wares_than_lie_in_the_list_are_found_beside_it() {
     let mut beside = [[0u64; 2]; 3];

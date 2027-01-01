@@ -76,6 +76,12 @@ fn a_pair_of_one_pc_alone_is_seen_in_the_sum() {
     assert_eq!(all(&[[a, b], [b, c], [End::Gone(8), a]]), here, "its number is each PC's own");
     let own = all(&[[a, b], [b, c], [End::Gone(9), a], [End::Own, a], [End::Gone(3), End::Own]]);
     assert_eq!(own, Tally { own: 2, ..here });
+    let leak = all(&[[a, b], [End::Leak(8), c], [b, c], [End::Gone(9), a], [End::Gone(9), End::Leak(8)]]);
+    assert_eq!(leak, Tally { leaks: 1, gone: 2, ..here }, "a leak's pair is in a count of its own");
+    let lane = all(&[[a, b], [c, End::Lane(8)], [b, c], [End::Gone(9), a], [End::Own, End::Lane(8)]]);
+    assert_eq!(lane, Tally { lanes: 1, own: 1, ..here }, "and so is that of a small ship and its lane's end");
+    let held = all(&[[a, b], [End::Held(8), c], [b, c], [End::Gone(9), a], [End::Own, End::Held(8)]]);
+    assert_eq!(held, Tally { held: 1, own: 1, ..here }, "and that of a drone and the ore it carries");
     assert_eq!([of_list(0, here.sum), of_list(1, 0)], [here.sum, 0]);
     assert_ne!(of_list(1, here.sum), here.sum, "the same pair in the other list");
 }
@@ -89,4 +95,6 @@ fn a_missiles_line_says_what_it_passes_through() {
     assert_eq!(line_of(core::iter::empty()), (0, 0));
     assert_eq!([End::Gone(7), End::Own].map(there), [0; 2]);
     assert!(there(End::Key(5)) != 0 && there(End::Key(5)) != there(End::Key(9)));
+    assert_eq!(there(End::Leak(5)), there(End::Key(5)), "a missile may pass through a leak on one PC alone");
+    assert_eq!(there(End::Held(5)), there(End::Key(5)), "and through a drone's ore");
 }

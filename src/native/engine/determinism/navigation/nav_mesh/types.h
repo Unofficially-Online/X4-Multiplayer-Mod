@@ -27,12 +27,16 @@ static uint64_t nmesh_receipt = 0xcbf29ce484222325ull;
  * object that ends while its mesh is made stays in that map for longer on one PC than on another. */
 typedef int (*nmesh_exists_fn)(uint64_t id);
 static nmesh_exists_fn nmesh_exists;
+/* The object is in X4's map, wherever it lies; NULL: nobody asks. */
+static nmesh_exists_fn nmesh_is_there;
 /* And whether it lies in a sector one PC works out for all, and in one of those that is about to be everybody's; whether a plan of
  * everybody's waits, or, if not `only_everybodys`, one of such a sector (owned.h). */
 static nmesh_exists_fn nmesh_is_owned, nmesh_is_shared;
 static int (*nmesh_common_waits)(unsigned char *cache, int only_everybodys);
 /* Some sector has an owner in the step running now: the same on every PC (in_turn.h; NULL: none ever has). */
 static int32_t (*nmesh_has_owner)(void);
+/* The key of the sector an ID's object lies in, by which every PC knows it; 0: none (in_turn.h; NULL: nobody asks). */
+static uint64_t (*nmesh_sector_of)(uint64_t id);
 /* The PCs have other plans of the sectors that are handed over: those wait for the opening. The same on every PC (in_turn.h). */
 static int32_t (*nmesh_handed_rests)(void);
 /* That people can walk in an interior is not said to the object now: the event is kept (perf/sector_owner/rooms_ready.rs). */

@@ -13,7 +13,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'src'), str(HERE.parent)]
 
-from lockstep.launcher import customstarts, hostswitches, joinchoice, letin, lobby, masterclient, nethost, netjoin, netkit, netlan, netlobby, netplay, rejoin, savedgames, waitroom  # noqa: E402
+from lockstep.launcher import customstarts, hostswitches, joinchoice, letin, lobby, masterclient, nethost, netjoin, netkit, netlan, netlobby, netplay, rejoin, savedgames, serverkeep, waitroom  # noqa: E402
 from lockstep.master import relays  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 import test_launcher_drop_in_places as places  # noqa: E402
@@ -67,10 +67,15 @@ class When(unittest.TestCase):
         self.assertEqual(door.taken, (3,))
         self.assertEqual([one['slot'] for one in door.close()], [3])
 
-    def door(self, room=None, public=False, reloaded=None, held=None):
-        self.now, self.logs, self.seen = 1000.0, [], set()
+    def door(self, room=None, public=False, reloaded=None, held=None, before=(), now=1000.0, listed=True):
+        self.now, self.logs, self.seen = now, [], set()
         self.room = room or FakeRoom()
-        return letin.Door(self.room, public=public, reloaded=reloaded, held=held, clock=lambda: self.now, log=self.logs.append)
+        return letin.Door(self.room, public=public, listed=listed, reloaded=reloaded, held=held, before=before, clock=lambda: self.now,
+                          wall=lambda: self.now + 1.8e9, log=self.logs.append)
+
+    def ago(self, seconds, *keys, by_itself=True, new=True, got_in=()):
+        """A reload for friends that ended its session so long before the door's (Door.history)."""
+        return {'at': 1000.0 + 1.8e9 - seconds, 'by_itself': by_itself, 'new': new, 'keys': list(keys), 'got_in': list(got_in)}
 
     def run_for(self, door, seconds, phase='play', playing=True):
         """[(second, what)] of the lines and presses in that time."""
@@ -85,14 +90,58 @@ class When(unittest.TestCase):
             self.now += 0.5
         return out
 
-    def test_with_a_code_one_line_and_thirty_seconds_later_the_save(self):
+    def test_with_a_code_one_line_and_fifteen_seconds_later_the_save(self):
         door = self.door()
         self.assertEqual(self.run_for(door, 60), [])
         self.room.here = [friend(3)]
         done = self.run_for(door, 45)
         self.assertEqual([what for _, what in done], ['say', 'press'])
-        self.assertEqual([at for at, _ in done], [0, 30])
-        self.assertEqual(door.text, 'lets Tom in: in 30 s the game is saved and loaded again for everybody, about 2 minutes.')
+        self.assertEqual([at for at, _ in done], [0, 15])
+        self.assertEqual(door.text, 'lets Tom in: in 15 s the game is saved and loaded again for everybody, about 2 minutes.')
+
+    def test_at_a_server_with_nobody_in_it_three_seconds_are_enough(self):
+        door = self.door()
+        door.empty = True
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 45), [(0, 'say'), (3, 'press')])
+        door = self.door(reloaded=1000.0, held=lambda: True)
+        door.empty = True
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 45), [(0, 'say'), (3, 'press')])
+        door = self.door()
+        self.room.here = [friend(3)]
+        self.run_for(door, 2)
+        door.empty = True                                   # the last player goes meanwhile
+        self.assertEqual(self.run_for(door, 45), [(1, 'press')])
+
+    def test_who_is_in_the_game(self):
+        rows = {n: [{'slot': k, 'ready': True, 'host': k == 1} for k in range(1, n + 1)] for n in (0, 1, 2)}
+        for server, lobby_has_it, parked, here, nobody in (
+                ('1', False, (2, 3), 1, True), ('1', False, (3,), 1, False),        # the round's start says it
+                ('1', True, (3,), 1, True), ('1', True, (3,), 2, False),            # the lobby server: its last player went
+                ('1', True, (2, 3), 0, False), ('1', True, (2, 3), 2, False),       # it did not answer yet; somebody came in
+                ('', False, (2, 3), 1, False), ('', True, (2, 3), 1, False)):       # a person who hosts reads the line, alone too
+            with self.subTest(server=server, lobby_has_it=lobby_has_it, parked=parked, here=here), \
+                    mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': server}):
+                start = SimpleNamespace(slot=1, clients=3, stand_in=parked)
+                job = nethost.HostJob.__new__(nethost.HostJob)
+                self.assertIs(job.nobody_reads(start, {'watch': object() if lobby_has_it else None}, rows[here]), nobody)
+
+    def test_who_plays(self):
+        rows = [{'slot': 1, 'host': True, 'name': 'Ana'}, {'slot': 2, 'host': False, 'name': 'Ben'}, {'slot': 3, 'host': False}]
+        job, start = nethost.HostJob.__new__(nethost.HostJob), SimpleNamespace(slot=1, clients=4, stand_in=(4,))
+        ben = savedgames.name_key('Ben')
+        self.assertEqual(job.who_plays(start, {'watch': object(), 'seated': {4: 'Tom'}}, rows), [ben, nethost.savedgames_key('')])
+        self.assertEqual(job.who_plays(start, {'watch': None, 'seated': {2: 'Ben', 4: 'Tom'}}, []), [ben])
+
+    def test_a_server_is_not_asked_for_a_save_in_its_first_steps(self):
+        """With nobody in it a friend who already waits is let in after 3 s, and X4 loses a save asked for that early."""
+        job = nethost.HostJob.__new__(nethost.HostJob)
+        for server, step, plays in ((object(), 0, False), (object(), serverkeep.BEGUN_STEPS - 1, False),
+                                    (object(), serverkeep.BEGUN_STEPS, True), (None, 0, True)):
+            watch = SimpleNamespace(server=server, own_step=step, plays=True)
+            job.flow = SimpleNamespace(session_info={'rejoin_watch': watch, 'tick': lambda: 5})
+            self.assertIs(job.steps_run(), plays, (bool(server), step))
 
     def test_a_game_that_does_not_play_yet_is_not_reloaded(self):
         door = self.door()
@@ -105,7 +154,7 @@ class When(unittest.TestCase):
     def test_one_reload_in_five_minutes(self):
         door = self.door(reloaded=1000.0)
         self.room.here = [friend(3)]
-        self.assertEqual(self.run_for(door, 310), [(270, 'say'), (300, 'press')])
+        self.assertEqual(self.run_for(door, 310), [(285, 'say'), (300, 'press')])
         waits = [seconds for what, seconds in self.room.words if what == 'wait']
         self.assertEqual((waits[0], waits[-1] <= 5, sorted(waits, reverse=True) == waits), (300, True, True))
         self.assertLess(len(waits), 40)     # each is a request to the server
@@ -118,25 +167,248 @@ class When(unittest.TestCase):
         self.assertEqual(self.run_for(door, 40, playing=False), [])     # the load
         self.assertEqual(self.run_for(door, 23), [])                    # the first 600 steps
         held.append(True)
-        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (30, 'press')])
-        self.assertIn('lets Tom in: in 30 s', door.text)
-        self.assertEqual(self.room.words[0], ('wait', 300))
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+        self.assertIn('lets Tom in: in 15 s', door.text)
+        self.assertEqual(self.room.words[0], ('wait', letin.HELD_IN_S))  # (he read five minutes, and it was one: he might have given up)
 
         door = self.door(reloaded=1000.0, held=lambda: True)            # not before the game plays, whatever is said
         self.room.here = [friend(3)]
         self.assertEqual(self.run_for(door, 100, playing=False), [])
-        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (30, 'press')])
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
 
         door = self.door(reloaded=1000.0, held=lambda: False)           # it did not hold: the five minutes
         self.room.here = [friend(3)]
-        self.assertEqual(self.run_for(door, 310), [(270, 'say'), (300, 'press')])
+        self.assertEqual(self.run_for(door, 310), [(285, 'say'), (300, 'press')])
 
         door = self.door(reloaded=1000.0, held=lambda: self.now >= 1290.0)   # late: never later than the five minutes
         self.room.here = [friend(3)]
-        self.assertEqual(self.run_for(door, 310), [(270, 'say'), (300, 'press')])
+        self.assertEqual(self.run_for(door, 310), [(285, 'say'), (300, 'press')])
 
-    def test_only_the_hosts_own_resync_is_shortened(self):
-        """A friend whose X4 does not load it comes back into the room: he makes everybody reload every five minutes at the most."""
+    def test_who_has_a_place_comes_in_as_soon_as_the_game_holds(self):
+        """Whoever came in before him, and however often."""
+        for before in ([self.ago(75, 'ann')], [self.ago(400, 'ann'), self.ago(75, 'ida', new=False)],
+                       [self.ago(500, 'ann'), self.ago(300, 'ida'), self.ago(180, 'kim'), self.ago(75, 'eve')],
+                       [self.ago(75, 'tom', new=False, got_in=['tom'])],                       # he was in it, and left
+                       [self.ago(1201, 'tom'), self.ago(300, 'tom', got_in=['tom']), self.ago(75, 'tom', got_in=['tom'])]):
+            with self.subTest(before):
+                held = []
+                door = self.door(reloaded=1000.0, held=lambda held=held: bool(held), before=before)
+                self.room.here = [friend(3, known=2)]
+                self.assertEqual(self.run_for(door, 60), [])            # the load and the first 600 steps
+                held.append(True)
+                self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+
+    def test_who_is_new_waits_behind_another_who_was(self):
+        """A server takes strangers in by itself: under ever new names they made everybody load four times in ten minutes. Two come in
+        at once (main, 1 Jan: the owner's 15 seconds are for who comes the first time, too), the third within 15 minutes waits."""
+        ann = self.ago(200, 'ann')
+        for before, at in (([self.ago(80, 'ida')], 15), ([ann, self.ago(80, 'ida')], 220), ([ann, self.ago(80, 'ida', got_in=['ida'])], 220),
+                           ([ann, self.ago(301, 'ida')], 15), ([self.ago(880, 'ann'), self.ago(80, 'ida')], 20),
+                           ([self.ago(901, 'ann'), self.ago(80, 'ida')], 15),
+                           ([ann, self.ago(80, 'ida', new=False)], 15), ([ann, self.ago(80, 'ida', by_itself=False)], 15)):
+            with self.subTest(before):
+                door = self.door(reloaded=1000.0, held=lambda: True, before=before)
+                self.room.here = [friend(3)]
+                self.assertEqual(self.run_for(door, at + 1), [(at - 15, 'say'), (at, 'press')])
+                waits = [seconds for what, seconds in self.room.words if what == 'wait']
+                self.assertEqual((waits[-1], sorted(waits, reverse=True) == waits), (0, True))      # he reads his own wait
+        door = self.door(reloaded=1000.0, held=lambda: True, before=[ann, self.ago(80, 'ida')])
+        self.room.here = [friend(3)]
+        self.run_for(door, 20)
+        door.let_in()                                                   # the host's button goes at once
+        self.assertEqual(self.run_for(door, 10), [(0, 'say'), (3, 'press')])
+        self.room.here.append(friend(4, 'Ben', known=2))                # and a friend with a place takes him along
+        door = self.door(self.room, reloaded=1000.0, held=lambda: True, before=[ann, self.ago(80, 'ida')])
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+        self.assertIn('lets Tom and Ben in', door.text)
+
+    def rounds(self, seconds, who, *, play=True, empty=False, load=43, known=0, listed=True):
+        """A server's evening: behind each reload the next of `who` stands ready in the room at once. The seconds of the saves. load
+        and the rest: the public server's own times of 31 Dec."""
+        before, saves, begun, end = [], [], 1000.0, 1000.0 + seconds
+        for name in who:
+            door = self.door(reloaded=begun if before else None, held=lambda: True, before=before, now=begun, listed=listed)
+            self.now += load + 20 if before else 0
+            door.empty, self.room.here = empty, [friend(3, name, known=known)]
+            while not door.pressed and self.now < end:
+                door.look('play', True)
+                self.now += 0.5
+            if self.now >= end:
+                break
+            self.now += 13
+            door.look('saving', True)
+            before, begun = door.history(door.close()), self.now + 20
+            if play:
+                before[-1]['got_in'] = before[-1]['keys']
+            saves.append(self.now - 1000.0)
+        return saves
+
+    def test_strangers_do_not_make_everybody_load_without_end(self):
+        for load in (20, 43, 75):
+            for play in (True, False):
+                with self.subTest(load=load, play=play):
+                    saves = self.rounds(3600, (f'n{k}' for k in range(99)), play=play, load=load)
+                    self.assertLess(saves[1], load + 100)                      # the second one comes in at once, too
+                    self.assertGreaterEqual(min(b - a for a, b in zip(saves[1:], saves[2:])), letin.PAUSE_S)
+                    self.assertGreater(min(b - a for a, b in zip(saves, saves[3:])), 600)   # never four in ten minutes
+                    self.assertGreaterEqual(len(saves), 10)             # and each of them comes in
+
+    def test_with_the_code_alone_new_friends_were_invited(self):
+        """Three who come one after the other are in within ten minutes; in the public list the third waits."""
+        saves = self.rounds(3600, (f'n{k}' for k in range(99)), listed=False)
+        self.assertLess(saves[2], 300)
+        self.assertGreaterEqual(min(b - a for a, b in zip(saves, saves[3:])), letin.OFTEN_S)
+        self.assertGreater(self.rounds(3600, (f'n{k}' for k in range(99)))[2], 350)
+        text = Path(nethost.__file__).read_text(encoding='utf-8')
+        self.assertIn("listed=bool(game.get('public'))", text)
+
+    def test_one_friend_again_and_again(self):
+        """He was in the game each time and left it (a bad line): three times at once, and from then on five minutes each time. At a
+        server with nobody else in it three times in ten minutes."""
+        saves = self.rounds(3600, ['Tom'] * 99, known=2)
+        self.assertLess(saves[2], 300)
+        apart = [b - a for a, b in zip(saves, saves[1:])]
+        self.assertGreaterEqual(min(apart[2:]), letin.PAUSE_S)
+        self.assertLess(max(apart[2:]), letin.PAUSE_S + 60)
+        saves = self.rounds(3600, ['Tom'] * 99, known=2, empty=True)
+        self.assertLess(saves[2], 300)
+        self.assertGreaterEqual(min(b - a for a, b in zip(saves, saves[3:])), letin.OFTEN_S)
+        saves = self.rounds(3600, ['Tom'] * 99, known=2, play=False)    # he never got in
+        self.assertGreaterEqual(min(b - a for a, b in zip(saves, saves[1:])), letin.PAUSE_S)
+
+    def test_the_fourth_time_of_one_place_in_twenty_minutes(self):
+        def press(ago, *here):
+            door = self.door(reloaded=900.0, held=lambda: True, before=[self.ago(at, 'tom', new=False, got_in=['tom']) for at in ago])
+            self.room.here = [friend(3 + n, who, known=2) for n, who in enumerate(here)]
+            return [at for at, what in self.run_for(door, 300) if what == 'press'][0]
+        self.assertEqual(press((500, 300, 100), 'Tom'), 200)                    # five minutes behind the third
+        self.assertEqual(press((300, 100), 'Tom'), 15)
+        self.assertEqual(press((1100, 700, 50), 'Tom'), 100)                    # by then the first is 20 minutes ago
+        self.assertEqual(press((1201, 700, 50), 'Tom'), 15)
+        self.assertEqual(press((500, 300, 100), 'Ben'), 15)                     # another friend with a place
+        self.assertEqual(press((500, 300, 100), 'Tom', 'Ben'), 15)              # is not held up by him, and he comes along
+
+    def test_at_a_server_with_nobody_in_it(self):
+        """Nobody is there to be protected but the server's own X4: it grows with each load."""
+        for who, known in ((('Tom' for _ in range(99)), 0), ((f'n{k}' for k in range(99)), 0), (('Tom' for _ in range(99)), 2)):
+            saves = self.rounds(3600, who, known=known, empty=True, play=False)
+            self.assertLess(saves[2], 300)
+            self.assertGreaterEqual(min(b - a for a, b in zip(saves, saves[3:])), letin.OFTEN_S)
+
+    def test_the_clock_is_set_back(self):
+        """A reload from the future was just now: it was forgotten, and everybody loaded once more."""
+        door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(-3000, 'ann'), self.ago(-3000, 'ida')])
+        self.room.here = [friend(3)]
+        self.assertEqual([at for at, what in self.run_for(door, 400) if what == 'press'], [300])
+
+    def test_one_that_did_not_hold_keeps_the_five_minutes(self):
+        door = self.door(reloaded=1000.0, held=lambda: False, before=[self.ago(75, 'ann')])
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 310), [(285, 'say'), (300, 'press')])
+
+    def test_who_came_in_a_moment_ago_waits_the_rest_of_his_five_minutes(self):
+        """His X4 does not get into the game: he stands in the room again and again."""
+        for known in (0, 2):
+            with self.subTest(known=known):
+                door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(500, 'ann'), self.ago(80, 'tom', new=not known)])
+                self.room.here = [friend(3, known=known)]
+                self.assertEqual([at for at, what in self.run_for(door, 300) if what == 'press'], [220])
+                waits = [seconds for what, seconds in self.room.words if what == 'wait']
+                self.assertEqual((waits[0], waits[-1], sorted(waits, reverse=True) == waits), (210, 0, True))   # he reads his own wait
+        door = self.door(before=[self.ago(301, 'tom')])
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+        door = self.door(reloaded=None, held=lambda: True, before=[self.ago(80, 'tom')])
+        door.empty, self.room.here = True, [friend(3)]                  # nobody else is at the server
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (3, 'press')])
+
+    def test_who_is_seen_in_the_game_got_in(self):
+        held = []
+        door = self.door(reloaded=1000.0, held=lambda: bool(held), before=[self.ago(80, 'tom', 'ann', new=False)])
+        door.look('play', True)
+        door.plays_here(['tom', 'ann', ''])                             # his X4 may still fall: the game does not hold yet
+        self.assertEqual(door.inside, set())
+        held.append(True)
+        door.look('play', True)
+        door.plays_here(['tom', ''])
+        self.room.here = [friend(3, known=2)]                           # then he leaves, and comes back at once
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+        self.run_for(door, 2, phase='saving')
+        first, last = door.history(door.close())
+        self.assertEqual((first['got_in'], last['keys'], last['got_in']), (['tom'], ['tom'], []))
+
+    def test_who_leaves_in_the_last_moment(self):
+        """The save was for him: under the same name he would make everybody load again at once."""
+        for seconds in (16, 20):                                        # behind the press; once X4 saves
+            door = self.door()
+            self.room.here = [friend(3)]
+            self.run_for(door, 16)
+            if seconds == 20:
+                self.run_for(door, 2, phase='saving')
+            self.room.here = []
+            self.run_for(door, 2, phase='saving')
+            row = door.history(door.close())[-1]
+            self.assertEqual((row['keys'], row['new'], row['by_itself']), (['tom'], True, True))
+
+    def test_a_friend_who_rests_reads_his_own_wait(self):
+        """Beside him stood one who was not ready: he read 15 s for minutes."""
+        door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(20, 'tom')])
+        self.room.here = [friend(3), friend(4, 'Ann', ready=False, known=2)]
+        self.run_for(door, 10)
+        self.assertEqual(self.room.words[0], ('wait', 270))
+
+    def test_he_makes_nobody_else_wait_and_comes_in_with_them(self):
+        door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(80, 'tom')])
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 30), [])
+        self.room.here.append(friend(4, 'Ann', known=4))
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+        self.assertIn('lets Tom and Ann in', door.text)
+        self.run_for(door, 2, phase='saving')
+        self.assertEqual([one['name'] for one in door.close()], ['Tom', 'Ann'])
+        door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(80, 'tom')])
+        self.room.here = [friend(3)]
+        self.run_for(door, 2, phase='saving')                           # the host's own Resync: he comes in with it too
+        self.assertEqual([one['name'] for one in door.close()], ['Tom'])
+
+    def test_who_has_no_name_is_the_same_as_the_last_one_without(self):
+        nobody = dict(friend(3, ''), key='')
+        door = self.door(before=[self.ago(80, 'no name')])
+        self.room.here = [nobody]
+        self.assertEqual([at for at, what in self.run_for(door, 300) if what == 'press'], [220])
+
+    def test_in_a_public_game_the_hosts_click_decides(self):
+        door = self.door(public=True, reloaded=1000.0, held=lambda: True, before=[self.ago(80, 'tom')])
+        self.room.here = [friend(3)]
+        self.assertEqual(self.run_for(door, 30), [])
+        self.assertEqual(self.room.words, [('ask', 0)])
+        door.let_in(3)
+        self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
+
+    def test_what_a_reload_leaves_for_the_next_round(self):
+        before = [self.ago(1300, 'old'), self.ago(80, 'ann', new=False)]
+        for what, here, seconds, phase, more, row in (
+                ('by itself', [friend(3), friend(4, '')], 20, 'play', {}, (True, True, ['no name', 'tom'])),
+                ('his place is his', [friend(3, known=2)], 20, 'play', {}, (True, False, ['tom'])),
+                ('one of them is new', [friend(3, known=2), friend(4, 'Ann')], 20, 'play', {}, (True, True, ['ann', 'tom'])),
+                ('the button', [friend(3)], 20, 'play', {'now': True}, (False, True, ['tom'])),
+                ('his click on a stranger', [friend(3)], 20, 'play', {'public': True}, (False, True, ['tom'])),
+                ('the host\'s own Resync', [friend(3)], 0, 'play', {}, (False, True, ['tom'])),
+                ('nobody was ready', [friend(3, ready=False)], 20, 'play', {}, None)):
+            with self.subTest(what):
+                door = self.door(public=more.get('public', False), before=before)
+                self.room.here = here
+                self.run_for(door, 1)
+                if more:
+                    door.let_in(3 if more.get('public') else 0)
+                self.run_for(door, seconds)
+                self.run_for(door, 2, phase='saving')
+                info, result = {'role': 'host', 'let_in': before}, {'rejoin': {'role': 'host', 'save_players': 2}}
+                netlobby.out_of_the_room(SimpleNamespace(session_info={'wait_room': door}), result, info)
+                kept = rejoin.next_info(result, info, lambda *_: None)['let_in']
+                self.assertEqual((kept[0], [(one['by_itself'], one['new'], one['keys']) for one in kept[1:]]), (before[1], [row] if row else []))
+
+    def test_every_reload_that_held_is_enough(self):
         flow = SimpleNamespace(resync_hold=None)
         job = SimpleNamespace(flow=flow)
         for state, round_no, yes in ((None, 0, False), ('watching', 4, False), ('checking', 4, False), ('split', 4, False),
@@ -150,9 +422,7 @@ class When(unittest.TestCase):
             self.room.here = here
             self.run_for(door, seconds, phase=phase)
             self.room.here = []                                         # gone in the last moment: it was for him all the same
-            info, result = {'role': 'host', 'for_friends': not for_friends}, {'rejoin': {'role': 'host', 'save_players': 2}}
-            netlobby.out_of_the_room(SimpleNamespace(session_info={'wait_room': door}), result, info)
-            self.assertIs(rejoin.next_info(result, info, lambda *_: None)['for_friends'], for_friends, (seconds, phase))
+            self.assertEqual(len(door.history(door.close())), for_friends, (seconds, phase))
 
     def test_now(self):
         door = self.door(reloaded=1000.0)
@@ -260,14 +530,14 @@ class When(unittest.TestCase):
         self.room.here = [friend(3)]
         with mock.patch.object(letin.time, 'time', lambda: self.now):   # (the number of a press)
             over = self.suit_over(door, 330)
-            # 180 s after the press at 30; given up at 250; the press made anew at 310 has waited already
-            self.assertEqual([at for at, _ in over], [210, 250, 310])
+            # 180 s after the press at 15; given up at 235.5; the press made anew at 295.5 has waited already
+            self.assertEqual([at for at, _ in over], [195, 236, 296])
             self.assertEqual((over[0][1] < over[2][1], over[1][1]), (True, None))
             self.room.here = []
             self.assertEqual([at for at, _ in self.suit_over(door, 5)], [])
             self.assertNotIn('suit_over', door.look('play', True))
             self.room.here = [friend(4, 'Ann')]                         # another friend: the wait begins anew
-            self.assertEqual([at for at, _ in self.suit_over(door, 230)], [210])
+            self.assertEqual([at for at, _ in self.suit_over(door, 230)], [195])
 
     def test_x4s_slow_clock_lets_the_friend_in_all_the_same(self):
         """31 Dec, a friend was never let in while the host was out in the suit: X4's clock went 140 s in the launcher's 210,
@@ -419,7 +689,7 @@ class NextRound(unittest.TestCase):
         info = {**self.INFO, 'players': 3, 'seated': {'2': 'Ben', '3': 'Tom'}, 'names': {'1': 'Ana', '2': 'Ben'},
                 'brought': nethost.brought_of({'friends': {'3': {'start': 'x4ep1_gamestart_discover'}}}, {'id': 'a' * 16}, None), **info}
         result = {'rejoin': {'role': 'host', 'save_id': save * 16, 'save_players': save_players, 'dropped': list(dropped)}}
-        door = SimpleNamespace(close=lambda: list(friends), holder=lambda: None, never=never, reloaded_for_friends=lambda: True) if friends else None
+        door = SimpleNamespace(close=lambda: list(friends), holder=lambda: None, never=never, history=lambda friends: []) if friends else None
         netlobby.out_of_the_room(SimpleNamespace(session_info={'wait_room': door}), result, info)
         return netplay.parse_request(rejoin.next_round(result, info)), rejoin.next_info(result, dict(info), lambda *_: None), result
 
@@ -466,6 +736,78 @@ class NextRound(unittest.TestCase):
                          {'2': savedgames.name_key('Ben')})
         self.assertEqual(nethost.kept_keys(None, 1, {}, 0), {})
 
+    def round_of(self, before, seated=(), stand_in=()):
+        """One round of a server's game with three places, whose save names the server alone. (its host's job, its rejoin info as
+        the server's record has it)"""
+        job = nethost.HostJob.__new__(nethost.HostJob)
+        job.saved, job.manifest = {'players': 3, 'names': {1: 'Ana'}}, {'dlcs': []}
+        job.flow = SimpleNamespace(session_info={'game_name': 'Friday'}, config=SimpleNamespace(port=47000, rejoin=before, release='r'),
+                                   log=lambda text: None, chat_name=lambda: 'Ana')
+        job.on_end = lambda what: None
+        start = SimpleNamespace(mode='lan', token='t', clients=3, relay=None, open_slots=(), stand_in=stand_in)
+        info = job.rejoin_info(start, {'names': {1: 'Ana'}, 'seated': dict(seated)})
+        job.flow.session_info['rejoin'] = info = json.loads(json.dumps({k: v for k, v in info.items() if not callable(v)}))
+        return job, start, info
+
+    def test_a_round_played_without_him_does_not_forget_whose_place_it_is(self):
+        """31 Dec: the server played a round alone, and its friend of the round before was a new player to the waiting room."""
+        _, _, info = self.round_of(None, seated={2: 'Ben', 3: ''})
+        ended = {'role': 'host', 'save_id': 'a' * 16, 'save_players': 3, 'dropped': [2, 3]}
+        for _alone in range(2):                             # however often
+            job, start, info = self.round_of(rejoin.next_info({'rejoin': ended}, info, lambda *_: None), stand_in=(2, 3))
+        door = job.open_the_room(start, {}, SimpleNamespace())
+        places = [door.room.knock({'friend': who * 32, 'name': name, 'room_ready': True})['slot'] for who, name in (('a', 'Ben'), ('b', 'Ida'))]
+        self.assertEqual(places, [2, 4])                    # (3 was played by one without a name: it is no new friend's)
+        info = rejoin.next_info({'rejoin': dict(ended, dropped=[], never=door.never, friends=door.room.friends()[:1])}, info, lambda *_: None)
+        self.assertEqual((info['came'], info['friends']), ([2], {}))
+        self.assertEqual(nethost.kept_keys(job.saved, 1, info, 3), {'2': savedgames.name_key('Ben'), '3': rejoin.slot_key(3)})
+
+    def test_behind_the_reload_that_brought_ben_ida_does_not_wait_five_minutes(self):
+        job, start, info = self.round_of(None, stand_in=(2, 3))
+        door = job.open_the_room(start, {}, SimpleNamespace())
+        door.room.knock({'friend': 'a' * 32, 'name': 'Ben', 'room_ready': True})
+        door.look('saving', True)
+        result = {'rejoin': {'role': 'host', 'save_id': 'a' * 16, 'save_players': 3}}
+        netlobby.out_of_the_room(job.flow, result, info)
+        job, start, info = self.round_of(rejoin.next_info(result, info, lambda *_: None), seated={2: 'Ben'}, stand_in=(3,))
+        job.flow.resync_hold = SimpleNamespace(round_no=rejoin.ROUNDS[0], state='held')
+        door = job.open_the_room(start, {}, SimpleNamespace())
+        door.room.knock({'friend': 'b' * 32, 'name': 'Ida', 'room_ready': True})
+        door.look('play', True)
+        self.assertAlmostEqual(door.due - time.monotonic(), 15, delta=2)
+
+    def test_the_next_rounds_room_knows_the_reloads_before(self):
+        """Over the rounds, over a round without one, and out of the record a server's crash leaves."""
+        rows = [{'at': time.time() - 100, 'by_itself': True, 'new': True, 'keys': [savedgames.name_key('Ben')], 'got_in': []}]
+        job, start, info = self.round_of({'let_in': rows}, stand_in=(2, 3))
+        job, start, info = self.round_of(rejoin.next_info({'rejoin': {'role': 'host', 'save_players': 3}}, info, lambda *_: None), stand_in=(2, 3))
+        door = job.open_the_room(start, {}, SimpleNamespace())
+        self.assertEqual((door.before, door.held), (rows, job.resync_held))      # (a reload that brought friends holds as any other)
+        door.room.knock({'friend': 'a' * 32, 'name': 'Ben', 'room_ready': True})
+        self.assertTrue(190 - letin.SAY_S < door.rest(door.room.friends()[0], time.monotonic()) <= 201 - letin.SAY_S)
+        self.assertEqual(self.round_of(None)[2]['let_in'], [])                   # a new game begins with none
+
+    def test_a_place_without_a_name_has_no_key_at_the_lobby(self):
+        """Nobody can find it for its friend, and the lobby would give him somebody else's."""
+        keys = {'2': 'ben', '4': rejoin.slot_key(4), '5': 'ida'}
+        info = {'friends': {'4': {'key': ''}, '5': {'key': 'ida'}}}
+        self.assertEqual(nethost.given_keys(keys, info), {'2': 'ben', '5': 'ida'})
+        self.assertEqual(nethost.given_keys(keys, None), keys)
+        job, lan = nethost.HostJob.__new__(nethost.HostJob), SimpleNamespace()
+        job.flow = SimpleNamespace(config=SimpleNamespace(rejoin=info))
+        job.slot_keys = lambda: keys
+        job.keys_to(lan)
+        self.assertEqual((sorted(lan.slot_keys), sorted(lan.place_keys)), ([2, 5], [2, 4, 5]))
+
+    def test_who_holds_a_place(self):
+        held = nethost.names_held
+        before = {'names': {'1': 'Ana', '2': 'Ben', '3': 'Tom'}, 'seated': {'2': 'Ida'}}
+        self.assertEqual(held({1: 'Ana'}, {}, before, 3), {'1': 'Ana', '2': 'Ida', '3': 'Tom'})     # who sat there last
+        self.assertEqual(held({1: 'Ana', 2: 'Kim'}, {}, before, 3), {'1': 'Ana', '2': 'Kim', '3': 'Tom'})   # the save's word counts more
+        self.assertEqual(held({1: 'Ana'}, {2: 'Tom'}, before, 3), {'1': 'Ana'})                     # Tom sits in 2 now, and not in 3 too
+        self.assertEqual(held({1: 'Ana'}, {}, dict(before, seated={'2': ''}), 2), {'1': 'Ana'})     # no name; no place 3
+        self.assertEqual((held({1: 'Ana'}, {}, None, 3), held(None, None, {}, 3)), ({'1': 'Ana'}, {}))
+
     def test_what_he_brought_is_in_no_report(self):
         _request, _info, result = self.behind_a_crash()
         result['rejoin_info'] = {'players': 3, 'brought': {'3': {'start': 'x4ep1_gamestart_discover'}}}
@@ -484,7 +826,7 @@ class NextRound(unittest.TestCase):
         self.assertEqual((ahead.call_args[0][2], ahead.call_args[1]['new_start']), (request.players, dict(request.starts)))
 
     def test_the_round_continues_the_room(self):
-        door = SimpleNamespace(close=lambda: [friend(3)], holder=lambda: {'game_id': 'room', 'secret': 's'}, never=(2,), reloaded_for_friends=lambda: True)
+        door = SimpleNamespace(close=lambda: [friend(3)], holder=lambda: {'game_id': 'room', 'secret': 's'}, never=(2,), history=lambda friends: [])
         flow, info, result = SimpleNamespace(session_info={'wait_room': door}), dict(self.INFO), {'rejoin': {}}
         netlobby.out_of_the_room(flow, result, info)
         self.assertEqual(nethost.code_holder(info), {'game_id': 'room', 'secret': 's'})
@@ -496,6 +838,115 @@ class NextRound(unittest.TestCase):
         self.assertNotIn('Tom', written)
         self.assertNotIn('tom', written)
         self.assertEqual(json.loads(written)['rejoin']['friends'], [3])
+
+
+class AtHome(unittest.TestCase):
+    """Behind the room's reload, before the start: a friend in the place he had before, not in the one the host gave him (31 Dec)."""
+    def job(self, friends, parked=(2, 3, 5, 6, 7, 8), players=8, names=None, mode='coop', knocked=()):
+        self.logs = []
+        job = nethost.HostJob.__new__(nethost.HostJob)
+        job.saved, job.continue_players = {'players': players, 'names': names or {1: 'Ana'}, 'mode': mode}, 8
+        job.flow = SimpleNamespace(log=self.logs.append, host_inbox=SimpleNamespace(knocked=lambda keys, _s: keys & set(knocked)),
+                                   config=SimpleNamespace(start_after=90, rejoin={
+            'role': 'host', 'game_id': 'old', 'parked': list(parked), 'seated': {}, 'friends': {
+                str(k): {'key': savedgames.name_key(name) or '', 'name': name, 'start': 'x4ep1_gamestart_discover', 'card': None}
+                for k, name in friends.items()}}))
+        return job
+
+    @staticmethod
+    def row(slot, name='', ready=True):
+        return {'slot': slot, 'ready': ready, 'host': False, **({'name': name} if name else {})}
+
+    def begins(self, job, *rows, players=8):
+        """One look of the lobby's loop: the round begins without waiting for anybody."""
+        rows = [{'slot': 1, 'ready': True, 'host': True, 'name': 'Ana'}, *rows]
+        job.friends_at_home(rows)
+        return job.all_back(nethost.missing_slots(rows, players), all(row['ready'] for row in rows))
+
+    def test_he_sits_in_his_own_place_and_nobody_waits_for_the_other(self):
+        """The server alone, places 2 to 8 parked, its friend came out of the room as the new player 4 and sat ready in 2."""
+        job = self.job({4: 'Ben'})
+        self.assertFalse(self.begins(job))                                       # on his way
+        self.assertFalse(self.begins(job, self.row(4, 'Ben', ready=False)))      # the server gave him 4
+        self.assertFalse(self.begins(job, self.row(2, 'Ben', ready=False)))      # his launcher took 2 back, and loads
+        self.assertTrue(self.begins(job, self.row(2, 'Ben')))
+        self.assertEqual(len([line for line in self.logs if 'place 4' in line]), 1)
+        self.assertNotIn('Ben', ' '.join(self.logs))
+        game = {}
+        job.note_not_back(SimpleNamespace(stand_in=(3, 4, 5, 6, 7, 8)), game)
+        self.assertEqual(game['not_back'], ())
+        self.assertEqual(job.slot_keys()['2'], savedgames.name_key('Ben'))       # should he come once more, it is kept for him
+        self.assertEqual(nethost.friend_starts(job.config.rejoin, 8), {})        # his ship there is not made anew
+
+    def test_another_friend_on_his_way_is_waited_for(self):
+        job = self.job({4: 'Tom', 5: 'Ben'}, parked=(2, 3, 6, 7, 8))
+        self.assertFalse(self.begins(job, self.row(2, 'Ben')))
+        self.assertFalse(self.begins(job, self.row(2, 'Ben'), self.row(4, 'Tom', ready=False)))
+        self.assertTrue(self.begins(job, self.row(2, 'Ben'), self.row(4, 'Tom')))
+
+    def test_two_friends_of_one_name(self):
+        job = self.job({4: 'Ben', 5: 'Ben'}, parked=(2, 3, 6, 7, 8))
+        for _look in range(3):
+            self.assertFalse(self.begins(job, self.row(2, 'Ben')))
+        self.assertTrue(self.begins(job, self.row(2, 'Ben'), self.row(4, 'Ben (2)')))   # in whichever of the two places
+
+    def test_who_it_is_counts_not_how_many_there_are(self):
+        for what, rows in (('another player', [self.row(2, 'Tom')]), ('nobody knows who', [self.row(2)])):
+            with self.subTest(what):
+                self.assertFalse(self.begins(self.job({4: 'Ben'}), *rows))
+        self.assertFalse(self.begins(self.job({4: ''}), self.row(2)))            # two without a name are not one
+        self.assertFalse(self.begins(self.job({4: 'Ben'}, parked=(3, 5, 6, 7, 8)), self.row(2, 'Ben')))   # somebody else is expected in 2
+
+    def test_his_own_launcher_knows_his_place_better_than_the_room(self):
+        """He changed his place once: the host's names have him in 2, his own saves in 3, and everybody waited START_AFTER_S for 2."""
+        result = {'rejoin': {'role': 'host', 'save_players': 8, 'friends': [friend(2, 'Ben', known=2), friend(4, '', known=0)], 'never': [5]}}
+        info = rejoin.next_info(result, {'role': 'host', 'slot': 1, 'parked': [2, 3, 4, 5, 6, 7, 8], 'back': {'9': 'old'}}, lambda *_: None)
+        self.assertEqual((info['back'], sorted(info['friends']), info['parked']), ({'2': 'ben'}, ['5'], [3, 4, 6, 7, 8]))
+        self.assertNotIn('back', rejoin.next_info({'rejoin': {'role': 'host', 'save_players': 8}}, info, lambda *_: None))
+        job = self.job({}, parked=(3, 4, 5, 6, 7, 8))
+        job.config.rejoin['back'] = {'2': savedgames.name_key('Ben')}
+        self.assertFalse(self.begins(job, self.row(3, 'Ben', ready=False)))
+        self.assertTrue(self.begins(job, self.row(3, 'Ben')))
+        job = self.job({}, parked=(3, 4, 5, 6, 7, 8))
+        job.config.rejoin['back'] = {'2': savedgames.name_key('Ben')}
+        self.assertFalse(self.begins(job, self.row(3, 'Tom')))                   # somebody else there: Ben is waited for
+
+    def test_he_falls_out_of_the_lobby_again(self):
+        job = self.job({4: 'Ben'})
+        self.assertFalse(self.begins(job, self.row(2, 'Ben', ready=False)))
+        self.assertFalse(self.begins(job))                                       # not the host alone: he is waited for as any player
+        self.assertFalse(self.begins(job, self.row(4, 'Ben', ready=False)))      # the server gives him 4 once more
+        self.assertTrue(self.begins(job, self.row(2, 'Ben')))
+
+    def test_he_had_knocked_at_the_ended_games_lobby(self):
+        job = self.job({4: 'Ben'}, knocked=[savedgames.name_key('Ben')])
+        self.assertTrue(self.begins(job, self.row(2, 'Ben')))
+
+    def test_a_place_made_for_him_behind_the_saves_players(self):
+        job = self.job({4: 'Ben'}, parked=(2, 3), players=3)
+        self.assertTrue(self.begins(job, self.row(2, 'Ben'), players=4))
+        game = {'friends_since': time.monotonic() - nethost.FRIEND_COMES_S - 1}
+        with mock.patch.object(nethost.HostJob, 'go_on_without') as again:       # nor is the game made once more without him
+            job.friends_gone(game, [self.row(2, 'Ben')], ())
+        again.assert_not_called()
+
+    def test_the_place_he_gave_back_goes_to_the_next_friend(self):
+        """The round made again without one who gave up: the friend who moves up into that place is waited for."""
+        job = self.job({4: 'Ben', 5: 'Tom', 6: 'Ida'}, parked=(2, 3), players=3)
+        self.assertFalse(self.begins(job, self.row(2, 'Ben'), players=6))
+        job.request, job.flow.begin = netplay.Request('CONTINUE', save='a' * 16, players=6), lambda request: None
+        friends = {int(k): one for k, one in job.config.rejoin['friends'].items() if int(k) > 3}
+        with self.assertRaises(netplay.Cancelled):
+            job.go_on_without({}, [6], job.config.rejoin, friends)
+        self.assertEqual(sorted(job.config.rejoin['friends']), ['2', '4'])
+        self.assertFalse(self.begins(job, self.row(2, 'Ben'), players=4))
+        self.assertTrue(self.begins(job, self.row(2, 'Ben'), self.row(4, 'Tom'), players=4))
+
+    def test_a_company_still_changes_hands_only_by_the_hosts_allow(self):
+        job = self.job({4: 'Tom'}, names={1: 'Ana', 2: 'Ben'}, mode='factions')
+        row = self.row(2, 'Tom')
+        job.friends_at_home([row])
+        self.assertEqual([one['slot'] for one in job.takeovers({}, [row])], [2])
 
 
 class WhatTheyBring(unittest.TestCase):
@@ -532,7 +983,7 @@ class WhosePlace(unittest.TestCase):
 
     def test_at_the_hosts_own_lobby(self):
         for what, mine, whose, stays in self.ROWS:
-            gate = SimpleNamespace(places_kept=True, free_slots=lambda: [2], slot_for=lambda hello: 2, slot_keys={2: whose} if whose else {})
+            gate = SimpleNamespace(places_kept=True, free_slots=lambda: [2], slot_for=lambda hello: 2, place_keys={2: whose} if whose else {})
             hello = {'join': 1, 'friend': 'f' * 32, **({'name_key': mine} if mine else {})}
             with self.subTest(what):
                 self.assertIs(netlan.GameHost.kept_from(gate, hello), not stays)
@@ -692,7 +1143,7 @@ class Game(flows.FlowCase):
         return host.session_info.get('wait_room') and host.session_info['wait_room'].room.game
 
     def player(self, name, **kw):
-        folder = name
+        folder = name or 'no name'
         while (self.root / folder).exists():   # the same person's launcher in one more round
             folder += ' again'
         flow = self.flow(folder, self.net(), master_url=self.url, **kw)
@@ -748,6 +1199,8 @@ class Game(flows.FlowCase):
         door = host.session_info['wait_room']
         self.assertTrue(fakes.wait_for(lambda: door.under_way and door.taken and self.told(door.room), WAIT_S), host.logs[-5:])
 
+    mode = 'coop'
+
     def saved(self, players, names):
         runs = self.root / 'runs'
         folder = runs / 'r1' / 'saves' / 'player'
@@ -758,7 +1211,7 @@ class Game(flows.FlowCase):
         (folder / 'one-t900.json').write_text(json.dumps({
             'format': 'X4LAN_MILESTONE_SAVE_1', 'kind': 'player', 'name': 'one-t900', 'tick': 900, 'file': 'one-t900.xml.gz',
             'sha256': sha, 'names': names, 'collected': '2026-12-27 10:00:00', 'recipe': {'open': []}, 'save_name': 'one',
-            'session': {'players': players, 'mode': 'coop', 'base_start': 'x4ep1_gamestart_discover'},
+            'session': {'players': players, 'mode': self.mode, 'base_start': 'x4ep1_gamestart_discover'},
             'game': {'id': 'a' * 16, 'name': 'Friday', 'played_ticks': 900, 'tick_hz': 30, 'slot': 1}}))
         return runs, sha[:16]
 
@@ -783,6 +1236,7 @@ class Game(flows.FlowCase):
             return fakes.make_session(self.root / f'again-{len(asked)}', players or saved['players'])
         again.backend.continue_session = continued
         again.config.rejoin, again.config.start_after = info, rejoin.START_AFTER_S
+        self.info = info
         if between is not None:
             waitroom.settled()
             between()
@@ -823,6 +1277,111 @@ class WholeGame(Game):
         self.assertIsNotNone(mine, self.why(again, tom))
         self.assertEqual((his.slot, mine.stand_in, mine.open_slots), (2, (3,), ()))
         self.assertEqual(len(asked), 1)
+
+    def ben_played_here(self, *friends):
+        """A host alone with the places 2 to 8 parked, 2 and 3 played before by players no save names; the friends come into its room
+        in this order, and the next round's lobby opens. Ben's own saves say that he is player 2. (its host, its lines)"""
+        for patch in (mock.patch.object(rejoin, 'START_AFTER_S', 600),           # (else a red run begins by that, a little later)
+                      mock.patch.object(netjoin, 'own_record_of', lambda flow, _session:
+                                        {'slot': 2, 'how': 'saved', 'slots': []} if flow.backend.chat_name() == 'Ben' else None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        host = self.host('HOST|0|8|Friday')
+        code = self.fields(host)['code']
+        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, WAIT_S), self.why(host))
+        host.request('START')
+        self.assertEqual(self.runs(host).stand_in, (2, 3, 4, 5, 6, 7, 8))
+        self.assertTrue(fakes.wait_for(lambda: self.stands(host), WAIT_S), self.why(host))
+        door = host.session_info['wait_room']
+        door.room.never = (4, 5, 6, 7, 8)
+        with mock.patch.object(letin, 'SAY_S', 60):
+            for n, name in enumerate(friends, 1):
+                self.here.append(self.comes(name, code))
+                self.assertTrue(fakes.wait_for(lambda n=n: len([one for one in door.friends if one['ready']]) == n, WAIT_S), self.why(host, *self.here))
+        door.let_in()
+        self.pressed(host)
+        self.assertEqual(len(door.taken), len(friends))
+        self.old, self.said = (host.session_info['rejoin']['game_id'], code), []
+        host.session_info['rejoin']['names'].update(self.held)
+        again, request, _asked = self.next_round(host, 8, {'1': 'Ana', **self.saves_name}, between=self.between)
+        self.assertEqual(request.players, 0)
+        return again
+
+    held = {}        # whose the places are that the save names nobody in (nethost.names_held)
+    saves_name = {}  # whom the save names besides the host
+
+    def between(self):
+        pass
+
+    def test_a_friend_who_takes_his_own_place_back_is_not_waited_for_in_another(self):
+        """31 Dec, the public server: both were ready, and the round began START_AFTER_S later, 'without player 4'."""
+        self.here = []
+        again = self.ben_played_here('Ben')
+        self.assertIn('new player(s) 4', ' '.join(self.said))
+        mine, his = again.take_start(timeout=WAIT_S), self.here[0].take_start(timeout=WAIT_S)
+        self.assertNotIn(None, (mine, his), self.why(again, *self.here))
+        self.assertEqual((his.slot, mine.stand_in), (2, (3, 4, 5, 6, 7, 8)))
+        self.assertFalse([line for line in again.logs if 'did not come back' in line])
+
+    def at_a_server_with_companies(self, **named):
+        """The next round is a headless server's, in a world with a company for everybody; the save names these players."""
+        self.here, self.mode, self.saves_name = [], 'factions', named
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        self.between = lambda: os.environ.update(X4LS_SERVER_SLOT='1')
+
+    def test_a_changed_name_stops_no_server(self):
+        """1 Jan, soak: Ben's own saves say place 2, the world has another name for it. The round waited for an Allow nobody could press,
+        and with it everybody. Place 2 stays with its name; he plays in the place that was made for him."""
+        self.at_a_server_with_companies(**{'2': 'Old Ben'})
+        again = self.ben_played_here('Ben')
+        self.assertIn('new player(s) 4', ' '.join(self.said))
+        mine, his = again.take_start(timeout=WAIT_S), self.here[0].take_start(timeout=WAIT_S)
+        self.assertNotIn(None, (mine, his), self.why(again, *self.here))
+        self.assertEqual((his.slot, mine.stand_in), (4, (2, 3, 5, 6, 7, 8)))
+        self.assertIn("player 2 is another name's: who sits there now gets place 4, as a new player", ' '.join(again.logs))
+
+    def test_who_played_there_under_this_very_name_goes_on(self):
+        """The save has him under another form of his name than the lobby: he is no newcomer at every visit."""
+        self.at_a_server_with_companies(**{'2': 'Old Ben'})
+        server, self.between = self.between, lambda: (server(), self.info['sat_as'].update({'2': savedgames.name_key('Ben')}))
+        again = self.ben_played_here('Ben')
+        mine, his = again.take_start(timeout=WAIT_S), self.here[0].take_start(timeout=WAIT_S)
+        self.assertNotIn(None, (mine, his), self.why(again, *self.here))
+        self.assertEqual((his.slot, mine.stand_in), (2, (3, 4, 5, 6, 7, 8)))
+
+    def test_one_who_is_still_on_his_way_is_waited_for_beside_him(self):
+        self.here = []
+        self.between = lambda: self.here[0].cancel()                             # Tom's launcher stands still for a while
+        again = self.ben_played_here('Tom', 'Ben')
+        self.assertIn('new player(s) 4, 5', ' '.join(self.said))
+        self.assertTrue(fakes.wait_for(lambda: [(row['slot'], row['ready']) for row in self.fields(again).get('players') or ()]
+                                       == [(1, True), (2, True)], WAIT_S), self.why(again, *self.here))
+        self.assertIsNone(again.take_start(timeout=5), self.why(again))
+        tom = self.comes_back('Tom', 4, *self.old)
+        starts = [flow.take_start(timeout=WAIT_S) for flow in (again, self.here[1], tom)]
+        self.assertNotIn(None, starts, self.why(again, self.here[1], tom))
+        self.assertEqual([start.slot for start in starts], [1, 2, 4])
+        self.assertEqual(starts[0].stand_in, (3, 5, 6, 7, 8))
+
+    def test_a_friend_without_a_name_gets_the_place_the_host_gave_him(self):
+        """Place 2 is kept for Ben, who is not there. The lobby gave it to the friend it knew no key for, his launcher left it to Ben
+        again and again, and everybody had loaded for nobody."""
+        self.here, self.held = [], {'2': 'Ben'}
+        again = self.ben_played_here('')
+        self.assertIn('new player(s) 4', ' '.join(self.said))
+        mine, his = again.take_start(timeout=WAIT_S), self.here[0].take_start(timeout=WAIT_S)
+        self.assertNotIn(None, (mine, his), self.why(again, *self.here))
+        self.assertEqual((his.slot, mine.stand_in), (4, (2, 3, 5, 6, 7, 8)))
+
+    def test_a_friend_who_comes_to_an_empty_server(self):
+        with mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': '1'}), mock.patch.object(letin, 'SAY_S', 600):
+            host = self.host('HOST|0|1+2|Friday', auto_start=True)
+            self.runs(host)
+            self.assertTrue(fakes.wait_for(lambda: self.stands(host), WAIT_S), self.why(host))
+            self.comes('Tom', self.fields(host)['code'])
+            self.pressed(host)
 
     def test_a_host_nobody_sits_at_begins_without_those_who_come_later(self):
         host = self.host('HOST|0|1+2|Friday', auto_start=True)
@@ -916,10 +1475,10 @@ class WholeGame(Game):
         self.assertEqual(his.slot, 2)
         self.waits(late[0])   # the game goes on, and he waits in its room
 
-    def between_rounds(self, tom_first):
+    def between_rounds(self, tom_first, request='HOST|0|2|Friday', asks=None):
         """Ana's and Ben's game is reloaded. Its new lobby is open, Ben is not back yet, and Tom has asked with the code: since the
         old round ended, or not before the new lobby is there. (its host, Tom, Ben's old game id, the code)"""
-        host = self.host('HOST|0|2|Friday')
+        host = self.host(request)
         code = self.fields(host)['code']
         ben = self.comes('Ben', code)
         self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True
@@ -931,14 +1490,14 @@ class WholeGame(Game):
         self.watch.phase = 'saving'   # the host's own Resync: nobody waits yet
         old, late = host.session_info['rejoin']['game_id'], []
 
-        def asks():
+        def before():
             if tom_first:
                 late.append(self.comes('Tom', code))
                 self.assertTrue(fakes.wait_for(lambda: 'at the moment' in ' '.join(late[0].state.lines), WAIT_S), self.why(late[0]))
-        again, _request, _asked = self.next_round(host, 2, {'1': 'Ana', '2': 'Ben'}, between=asks)
+        again, _request, _asked = self.next_round(host, 2, {'1': 'Ana', '2': 'Ben'}, between=before)
         self.wait_phase(again, 'hosting')
         if not tom_first:
-            late.append(self.comes('Tom', code))
+            late.append(asks(self.player('Tom')) if asks else self.comes('Tom', code))
         # he met the new lobby: his launcher says that he has to wait, or (the fault) he sits there
         self.assertTrue(fakes.wait_for(lambda: any('player\'s place' in line for line in late[0].logs)
                                        or len(self.fields(again).get('players') or ()) > 1, WAIT_S), self.why(late[0], again))
@@ -962,6 +1521,47 @@ class WholeGame(Game):
     def test_so_he_does_when_the_friend_asks_the_new_lobby_first(self):
         with mock.patch.object(netjoin, 'PLACE_EVERY_S', 2):
             self.the_place_is_bens(*self.between_rounds(tom_first=False))
+
+    def out_of_the_list(self, flow):
+        """Join on the one row that the public list shows while the game is being reloaded."""
+        master, _note = flow.master()
+        rows = []
+        self.assertTrue(fakes.wait_for(lambda: rows.extend(row for row in master.games(flow.config.release) if row['state'] == 'lobby'
+                                                           and not waitroom.is_room(row)) or rows, WAIT_S))
+        flow.listing['games'] = rows[:1]
+        flow.request('JOINGAME|' + rows[0]['game_id'])
+        return flow
+
+    def test_so_does_a_friend_out_of_the_public_list(self):
+        """1 Jan 2027, the public server: somebody new pressed Join in the list during a Resync, and read 'takes no new players' the
+        moment the round ran: without a code his launcher asked for the old entry until the end. Another host's game has the same
+        name here, and its room stands before his in the list, and before that a lobby that calls itself a room in the list alone: he
+        leaves both again."""
+        if self.url is None:
+            self.skipTest('the list is the server\'s')
+        strangers, plain = [], masterclient.MasterClient.games   # both first in the list, whenever his own room comes into it
+        with (mock.patch.object(netjoin, 'PLACE_EVERY_S', 4),    # (the server takes 30 joins a minute from one address)
+              mock.patch.object(masterclient.MasterClient, 'games', lambda client, *asked: sorted(
+                  plain(client, *asked), key=lambda row: strangers.index(row['game_id']) if row['game_id'] in strangers else 9))):
+            again, tom, old, code = self.between_rounds(False, 'HOST|1|2|Friday', self.out_of_the_list)
+            master, _note = tom.master()
+            other = master.create_game('Friday', True, again.config.release, 2, 'c' * 64, want='relay')
+            room = waitroom.WaitRoom(master=master, errors=(masterclient.MasterError, OSError), running=other, name='Friday', public=True,
+                                     release=again.config.release, manifest={'mode': 'coop'}, keys={}, players=2, log=self.said.append)
+            self.addCleanup(waitroom.settled)
+            self.addCleanup(room.close)
+            self.assertTrue(room.make(), self.said)
+            room.start()
+            master.delete(other['game_id'], other['secret'])   # (the server takes four games from one address)
+            false = master.create_game('Friday', True, again.config.release, 2, 'c' * 64, want='relay', gamestart=waitroom.MARK)
+            strangers += [false['game_id'], room.game['game_id']]
+            self.the_place_is_bens(again, tom, old, code)
+            mine = again.session_info['wait_room'].room
+            self.assertTrue(fakes.wait_for(lambda: [one['name'] for one in mine.friends()] == ['Tom'], WAIT_S), self.why(tom, again))
+            self.assertTrue(fakes.wait_for(lambda: room.friends() == [], WAIT_S))   # (its host reads that he left a moment later)
+            rows = master.lobby(false['game_id'], false['host_ticket'], since=0, wait=0)['players']
+            self.assertEqual([row['slot'] for row in rows], [1])
+            self.assertEqual(sum('goes into its waiting room' in line for line in tom.logs), 3, self.why(tom))
 
     def test_a_player_whose_place_is_taken_for_a_moment_asks_again(self):
         """A friend's launcher holds the place until it knows whose it is."""

@@ -776,20 +776,23 @@
        <actions>
         <do_all exact="$ships.count" counter="$i">
          <set_value name="$h" exact="$ships.{$i}"/>
+         <!-- asked in every look: what its pilot is at only the PC that owns its sector knows, so the lines below are
+              written there alone, and a look of theirs at the world would be one that the other PCs do not make -->
+         <set_value name="$far" exact="(@$h.distanceto.{$near})i"/>
          <set_value name="$tgt" exact="@$h.pilot.command.param"/>
          <set_value name="$act" exact="@$h.pilot.commandaction.param"/>
          <set_value name="$line" exact="'order=%s command=%s target=%s target_class=%s target_slot=%s action=%s action_target=%s action_slot=%s alive=%s'.[@$h.order.id, @$h.pilot.command.value, @$tgt.idcode, @$tgt.class, @$tgt == $near, @$h.pilot.commandaction.value, @$act.idcode, @$act == $near, @$h.isoperational]"/>
          <do_if value="$line != @$last.{$i}">
           <set_value name="$last.{$i}" exact="$line"/>
-          <debug_text text="'[X4LAN] HOSTILE_WATCH name=%s i=%s time=%s distance=%s %s'.[@$p.$a, $i, player.age, (@$h.distanceto.{$near})i, $line]"/>
+          <debug_text text="'[X4LAN] HOSTILE_WATCH name=%s i=%s time=%s distance=%s %s'.[@$p.$a, $i, player.age, $far, $line]"/>
          </do_if>
          <do_if value="@$tgt == $near and not $engaged.{$i}?">
           <set_value name="$engaged.{$i}" exact="player.age"/>
-          <debug_text text="'[X4LAN] HOSTILE_ENGAGE name=%s i=%s after=%s distance=%s time=%s'.[@$p.$a, $i, player.age - $t0, (@$h.distanceto.{$near})i, player.age]"/>
+          <debug_text text="'[X4LAN] HOSTILE_ENGAGE name=%s i=%s after=%s distance=%s time=%s'.[@$p.$a, $i, player.age - $t0, $far, player.age]"/>
          </do_if>
          <do_if value="@$act == $near and not $acted.{$i}?">
           <set_value name="$acted.{$i}" exact="player.age"/>
-          <debug_text text="'[X4LAN] HOSTILE_ACTS name=%s i=%s after=%s action=%s distance=%s time=%s'.[@$p.$a, $i, player.age - $t0, @$h.pilot.commandaction.value, (@$h.distanceto.{$near})i, player.age]"/>
+          <debug_text text="'[X4LAN] HOSTILE_ACTS name=%s i=%s after=%s action=%s distance=%s time=%s'.[@$p.$a, $i, player.age - $t0, @$h.pilot.commandaction.value, $far, player.age]"/>
          </do_if>
         </do_all>
         <set_value name="$line" exact="'hull=%s shield=%s'.[(@$near.hullpercentage)i, (@$near.shieldpercentage)i]"/>

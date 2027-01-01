@@ -288,7 +288,7 @@ pub(super) fn station(at: u64) -> Option<Component> {
 }
 
 /// The stations of all factions, one after the other.
-pub(super) fn each_station(mut each: impl FnMut(Address)) {
+pub(crate) fn each_station(mut each: impl FnMut(Address)) {
     let galaxy = galaxy();
     if galaxy.is_null() {
         return;

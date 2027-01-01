@@ -14,6 +14,7 @@ use super::record_read::{gun_at, record};
 use super::ship_place_resolve;
 use super::state::{STATE, bump_slot, count};
 use super::types::{AimCall, LockState, STEER_ASSIST, STEER_MANUAL, path};
+use crate::perf::sector_owner::aim_rows;
 
 /// A controller as the handshake variables keep it (C's `void *`).
 fn opaque(at: Address) -> Opaque {
@@ -41,6 +42,10 @@ fn lock(slot: u32, index: u32, call: &AimCall, target: Address, gun: Address) ->
     count(if result != 0 { &STATE.counts.assisted } else { &STATE.counts.assist_missed });
     if result != 0 {
         bump_slot(&STATE.slot_locks, slot);
+    }
+    if index == 0 {
+        let to = (result != 0).then(|| c_api::read_point(call.first));
+        aim_rows::note(slot, gun, target, call.space, to);
     }
     result
 }

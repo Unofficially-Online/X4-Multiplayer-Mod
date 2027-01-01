@@ -370,6 +370,7 @@ pub fn pass(tick: u64) -> bool {
         c_api::offer_pass(tick); // every player's mission offers discovered alike on every client
         crate::players::player_timer::fleet_pass(tick); // every company's fleets that wait for ships
         crate::players::player_timer::memory_pass(tick); // what every player has remembered long enough
+        crate::perf::sector_owner::price_memory::pass(tick); // and the stations that have left a company's sight
         c_api::engine_event_pass(tick, take); // ships whose engine-parameter refresh was lost get it back
         c_api::stage_set(CText::of(c"live"));
         return true;

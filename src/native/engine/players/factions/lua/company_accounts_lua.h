@@ -17,6 +17,16 @@ static int lua_company_accounts_status(lua_State *L) {
     p_lua_pushlstring(L, out, (size_t)(n > 0 ? n : 0));
     return 1;
 }
+/* What a company remembers of stations is the Rust module's only: the C module has no list and takes none. */
+static int lua_company_prices(lua_State *L) {
+    p_lua_pushlstring(L, "", 0);
+    p_lua_pushnumber(L, 0);
+    return 2;
+}
+static int lua_company_remembers(lua_State *L) {
+    p_lua_pushnumber(L, -1);
+    return 1;
+}
 #ifdef X4MP_RUST_SHELL_CHECK
 #include "players/factions/company_accounts/rust_check.h"
 #endif

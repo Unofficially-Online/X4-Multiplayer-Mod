@@ -27,4 +27,6 @@ mod status_write;
 mod types;
 pub(crate) mod yards;
 
+pub(crate) use known_sum::end_as_given;
+pub(crate) use offers_sum::each_station;
 pub use refund::{overlaps, unpatch_copy};

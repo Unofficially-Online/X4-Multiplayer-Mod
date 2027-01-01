@@ -1,5 +1,5 @@
 //! When a thing that one PC alone has ends.
-use super::lone::{Next, Seen, next, next_of_zone};
+use super::lone::{Next, Seen, goes_to, next, next_of_zone};
 
 /// A thing that was found in the look 2, and whose end was told behind the look `told`.
 const fn seen(told: u32) -> Option<Seen> {
@@ -50,4 +50,15 @@ fn a_zones_end_is_told_once_in_a_look() {
     assert_eq!(next_of_zone(zone(2, 1), 2, false), Next::Turn);
     assert_eq!(next_of_zone(zone(0, 0), 2, true), Next::Turn);
     assert_eq!(next_of_zone(zone(4, 2), 4, true), Next::Turn);
+}
+
+/// A ship in a zone that one PC has alone goes into the one its owner told, if that is another one and is here. Nothing was told of it,
+/// or just that zone: it stays, and the zone with it.
+#[test]
+fn a_ship_goes_out_of_a_lone_zone_into_the_one_it_was_told_in() {
+    let is_here = |zone: u64| zone != 0xdead;
+    assert_eq!(goes_to(7, Some(9), is_here), Some(9));
+    assert_eq!(goes_to(7, Some(7), is_here), None);
+    assert_eq!(goes_to(7, Some(0xdead), is_here), None);
+    assert_eq!(goes_to(7, None, is_here), None);
 }

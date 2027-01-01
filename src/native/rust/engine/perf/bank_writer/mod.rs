@@ -323,6 +323,7 @@ pub(crate) fn outer(bank: u64, now: f64, call: impl FnOnce() -> u64) -> u64 {
     let start = os::performance_counter() as u64;
     // Fallback Move-phase close when WaitAndSwapBuffers (`background::finish`) is not installed.
     step_breakdown::end_move_at(start);
+    super::step_parts::copies();
     let p = par();
     if p == 0 {
         let result = call();

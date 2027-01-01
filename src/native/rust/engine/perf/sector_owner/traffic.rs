@@ -17,6 +17,14 @@
 //! What every PC begins in one step stays: any other trade's traffic, which brings the goods, and that of a build or a
 //! dismantling. `sown_mt_left` and `sown_mt_sum` are made of it: equal on all PCs, or one of them has other drones
 //! there.
+//! WHAT RUNS OUT IS NOT AMONG THEM (row 517). When a stage of a build is done X4 gives its traffic an end: where that is switched
+//! on, the time when its last drone is through, elsewhere now (READING, 0x8bb3c0). While a sector has an owner it is on only
+//! where a player looks on, so at a hand-over one PC may have one that runs out and the others none. MEASURED
+//! (heard495-0595v-touch0, shipped95t, shipped94, try9-fight-join3-0595u): `_left` was 1 and 0, by `_sum` the same yard's in zone
+//! a0457 each time, with all numbers of builds alike; when the sector opened none went on on either PC (`sown_qu_others` 0 and 0),
+//! and all four stayed in step. That it ran out is INFERENCE from that. In `PERF_NEXT`, each PC's own: `sown_mt_running`, those,
+//! and `sown_mt_running_in`, of these with somebody in them still. Above 0 that one is a LOOK: who waits for such a traffic may
+//! hear later on that PC that it is over.
 //! WHO WAITS FOR SUCH A TRAFFIC. X4 leaves one that is over in its zone's list until the last part of it is gone. Before a big
 //! ship lets go of its pier, and when its trade is done, its script asks whether it is still in any (0x830df0), and if so
 //! waits: for the event X4 posts when the last one with the ship in it goes (0x831440), five minutes at most. MEASURED
@@ -106,6 +114,9 @@ const IS_KIND: usize = 0x18;
 const ALONE: [u32; 2] = [6, 4];
 /// The kind of the traffic that brings a trade's goods, and of no other (0x7c9760).
 const TRADES: [u32; 1] = [7];
+/// The kind of the traffic of drones that were sent out to work, be it a repair, a fight, a build, a dismantling or welding, and of
+/// no other: not that of a trade, nor what a zone's stations had before X4 renewed it.
+const SENT: [u32; 1] = [5];
 /// In a traffic: what it stands around, if that is no zone; X4 takes it along when that comes into another one (0x82d0b0).
 const AROUND: usize = 0x108;
 /// In what works that one out: the number of the trade (0x83cd60).
@@ -164,6 +175,10 @@ static LEFT: AtomicU64 = AtomicU64::new(0);
 /// and one number made of it, in no order: both the same on every PC.
 static SUM: AtomicU64 = AtomicU64::new(0);
 
+/// Traffic that runs out there,
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+/// and of these, with somebody in it: each PC's own numbers.
+static RUNNING_IN: AtomicU64 = AtomicU64::new(0);
 /// Traffic nobody is in any longer: each PC's own number.
 static LET_GO: AtomicU64 = AtomicU64::new(0);
 /// Ships that heard at an opening that they are in none,
@@ -191,7 +206,8 @@ static HEARERS: [Cell<[u64; 2]>; SHIPS] = [const { Cell::new([0; 2]) }; SHIPS];
 pub(super) fn forget() {
     let all = [&LOOKED, &ENDED, &LEFT_BEHIND, &NOT_OUT, &LEFT, &SUM, &LET_GO, &OUT, &OUT_SUM];
     let more = [&PASSED, &PASSED_SHIPS, &TURNS, &TURNS_SUM, &ALONG, &HEARD, &HEARD_SUM];
-    all.into_iter().chain(more).for_each(|own| own.store(0, Relaxed));
+    let last = [&RUNNING, &RUNNING_IN];
+    all.into_iter().chain(more).chain(last).for_each(|own| own.store(0, Relaxed));
 }
 
 /// X4's functions are the known ones.
@@ -280,33 +296,59 @@ fn owner_of(one: Address) -> u64 {
     one.offset(OWNER).read::<u64>().unwrap_or(0)
 }
 
-/// Every drone of the ship or station with this runtime ID that is in a traffic only this PC has in one of the `zones`:
-/// `each` gets the macro and how many.
+/// Every drone of the ship or station with this runtime ID that is in a traffic only this PC has in one of the `zones`, or on its
+/// way `home` from any other work then, None: not these. `each` gets the macro and how many.
 pub(super) fn drones_in(
     zones: impl Iterator<Item = Address>,
     runtime: u64,
+    home: Option<f64>,
     mut each: impl FnMut(Address, u32),
 ) {
     for traffic in zones.flat_map(all_in) {
         if trade::air::is_own(traffic) {
             trade::air::drones_in(traffic, runtime, &mut each);
-        } else if is_a_scripts(traffic) {
-            for own in whose(traffic).filter(|&own| owner_of(own) == runtime).flat_map(drones) {
-                let many =
-                    own.offset(MANY).read::<u64>().map_or(0, |many| many.min(u64::from(u32::MAX)) as u32);
-                let thing = own.offset(MACRO).read::<Address>();
-                if let Some(thing) = thing.filter(|own| many != 0 && !own.is_null()) {
-                    each(thing, many);
-                }
-            }
+        } else if is_a_scripts(traffic) || home.is_some_and(|now| returns(traffic, now)) {
+            whose(traffic).filter(|&own| owner_of(own) == runtime).for_each(|own| lots(own, &mut each));
+        }
+    }
+}
+
+/// The lots of drones in `one` of `whose`: `each` gets the macro and how many X4 has not given back.
+fn lots(one: Address, mut each: impl FnMut(Address, u32)) {
+    for own in drones(one) {
+        let many = own.offset(MANY).read::<u64>().map_or(0, |many| many.min(u64::from(u32::MAX)) as u32);
+        let thing = own.offset(MACRO).read::<Address>();
+        if let Some(thing) = thing.filter(|own| many != 0 && !own.is_null()) {
+            each(thing, many);
+        }
+    }
+}
+
+/// The drones in `one` of `whose` are nobody's from now on: X4 gives none of them back.
+pub(super) fn is_nobodys_now(one: Address) {
+    one.offset(OWNER).store_plain::<u64>(0);
+}
+
+/// The drones of the `traffic` were sent out to work, and that is over at `now`.
+fn returns(traffic: Address, now: f64) -> bool {
+    !goes_on(traffic, now) && worker_of(traffic, &SENT).is_some()
+}
+
+/// The drones in the live `zone` that are on their way home at `now`: those sent out to work whose traffic is over. `each` gets
+/// the one of `whose` they are in, whose they are, their macro and how many.
+pub(super) fn returning(zone: Address, now: f64, mut each: impl FnMut(Address, u64, Address, u32)) {
+    for own in all_in(zone).filter(|&own| returns(own, now)).flat_map(whose) {
+        let home = owner_of(own);
+        if home != 0 {
+            lots(own, |thing, many| each(own, home, thing, many));
         }
     }
 }
 
 /// See `drones_in`: of the live ship or station `object`, in the sector it is in.
-pub(super) fn drones_of(object: Address, mut each: impl FnMut(Address, u32)) {
+pub(super) fn drones_of(object: Address, home: Option<f64>, mut each: impl FnMut(Address, u32)) {
     let runtime = object.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
-    drones_in(zones_around(object), runtime, |thing, many| {
+    drones_in(zones_around(object), runtime, home, |thing, many| {
         NOT_OUT.fetch_add(many.into(), Relaxed);
         each(thing, many);
     });
@@ -345,7 +387,7 @@ pub(super) fn keeps_drones(object: Address, now: f64) {
         }
         if !goes_on(traffic, now) {
             X4Lock::at(image::address(mass_traffic::global::LOCK.rva))
-                .plain(|| its().for_each(|own| own.offset(OWNER).store_plain::<u64>(0)));
+                .plain(|| its().for_each(is_nobodys_now));
         }
     }
 }
@@ -361,7 +403,7 @@ pub(super) fn zones_under(sector: Address) -> impl Iterator<Item = Address> {
 }
 
 /// The live `own` is a zone.
-fn is_zone(own: &Address) -> bool {
+pub(super) fn is_zone(own: &Address) -> bool {
     own.component().and_then(|own| own.is_class(zone::CLASS_ZONE as i32)) == Some(true)
 }
 
@@ -528,6 +570,11 @@ pub(super) fn handed(objects: &[Cell<u64>], stays: bool) {
             return true;
         }
         trade::freights::handed(traffic);
+        if runs_out(traffic, now) {
+            count(&RUNNING);
+            RUNNING_IN.fetch_add((!is_nobodys(traffic)).into(), Relaxed);
+            return false;
+        }
         count(&LEFT);
         SUM.fetch_add(made_of(traffic, mark(zone)), Relaxed);
         false
@@ -684,6 +731,11 @@ pub(super) fn crossed(ship: Address, objects: &[u64]) {
         Decides::Here => local::by_some(|| tells(ships, |_| ())),
         Decides::Elsewhere => {}
     }
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_mt_running", RUNNING.load(Relaxed)).u64("sown_mt_running_in", RUNNING_IN.load(Relaxed));
 }
 
 /// The part of the `PERF_NOW` row.

@@ -30,6 +30,11 @@
 //! It begins from its tug instead. `sown_tow_put`: loads put somewhere while they answered from their tugs, `_put_spin`: the most
 //! any of them would have turned, in thousandths of a radian a second, and `_put_last`: step, load and spin of the last four that
 //! would have turned at all. Unlike spins there on two PCs: this was needed.
+//! A LOAD ON A HIGHWAY THAT COMES NEAR STOOD ELSEWHERE ON ONE PC (row 523, tow_state.h; the witness alone, no cure yet). `sown_tow_ways`:
+//! how often something put a load on a highway to a place, and `sown_tow_way_last` the last six: step, load, what it was, and where it
+//! is then, across the way and along it, as the bits of two numbers. What it was: 1 it began from its tug in a step, 2 it changed its
+//! space, 3 it was put and waits for its tug, 4 it was put and flies on from there; with 10 its clock was 0 before, with 20 its tug is
+//! near a player, with 40 it was due to begin. Along the way is 0 to 1: a larger number there is a place of the sector. Each PC's own.
 //! Not covered: a script broken off also takes back that its ship has claimed a wreck, and no turn tells who claims one.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -80,6 +85,10 @@ static PUT: AtomicU64 = AtomicU64::new(0);
 static PUT_SPIN: AtomicU64 = AtomicU64::new(0);
 /// and the last ones that would have turned at all: the step, the load's key and the spin.
 static PUT_LAST: Lasts<3, 4> = Lasts::new();
+/// What put loads on highways to a place, see the head,
+static WAYS: AtomicU64 = AtomicU64::new(0);
+/// and the last of it.
+static WAY_LAST: Lasts<5, 6> = Lasts::new();
 /// In thousandths of a radian a second: no ship that is steered turned so fast in 517 rows.
 const TURNS: u32 = 400;
 
@@ -97,6 +106,14 @@ pub(super) fn forget() {
     PUT.store(0, Relaxed);
     PUT_SPIN.store(0, Relaxed);
     PUT_LAST.clear();
+    WAYS.store(0, Relaxed);
+    WAY_LAST.clear();
+}
+
+/// C, on any thread: the load `named` (the step and its key) on a highway was put to a place by `what`, see the head.
+pub(super) fn tells(named: [u64; 2], what: u32, across: u32, along: u32) {
+    count(&WAYS);
+    WAY_LAST.add([named[0], named[1], what.into(), across.into(), along.into()]);
 }
 
 /// X4 put a load somewhere, and it would have flown on with the spin `spin`, in thousandths of a radian a second; `named`: the
@@ -222,6 +239,12 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     PUT_LAST.field(row, "sown_tow_put_last");
 }
 
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_tow_ways", WAYS.load(Relaxed));
+    WAY_LAST.field(row, "sown_tow_way_last");
+}
+
 /// What C calls (determinism/flight/solver_init/tow_state.h).
 mod to_c {
     use x4::data::component;
@@ -235,6 +258,13 @@ mod to_c {
             {
             let key = || load.offset(component::RUNTIME_ID.offset).read().map_or(0, world_identity::portable_key);
             super::put(|| [gate::tick(), key()], spin);
+        }
+    }
+    x4::c_api_function! {
+        [] x4sown tow_tells(load: Address, what: u32, across: u32, along: u32) =
+            {
+            let key = load.offset(component::RUNTIME_ID.offset).read().map_or(0, world_identity::portable_key);
+            super::tells([gate::tick(), key], what, across, along);
         }
     }
     x4::c_api_function! {

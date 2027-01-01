@@ -126,7 +126,8 @@ pub fn probe_row(row: &mut Row<'_>) {
     }
 }
 
-/// Forward only the scoped player's own post, then pass the original event and flags through unchanged.
+/// Forward only the scoped player's own post, then pass the original event and flags through unchanged. Of a leak that is open
+/// now the other PCs hear (`scans::posts`).
 pub fn post(source: Address, event: Address, time: f64, immediate: u8) -> usize {
     let k = c_api::scope_slot();
     let forwarded = (2..=PLAYER_SLOTS).contains(&k)
@@ -138,6 +139,9 @@ pub fn post(source: Address, event: Address, time: f64, immediate: u8) -> usize 
         c_api::scan_forward(k, event, time);
     }
     scan_log::event(source, event, forwarded);
+    if !event.is_null() {
+        scans::posts(source, event);
+    }
     let entry = image::address_in(c_api::native_base(), event_source::function::POST_EVENT.rva);
     let send: extern "C" fn(Address, Address, f64, u8) -> usize = entry.as_c_fn().expect("scan post");
     send(source, event, time, immediate)

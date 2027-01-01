@@ -23,17 +23,17 @@ use x4::hook::Code;
 use x4::patch::{self, CodePage};
 use x4::{Address, Cell, Row, image, mem};
 
-use super::{air, deal, freights, lowered, searches, stowed};
+use super::{air, deal, freights, lowered, refits, searches, stowed};
 use crate::perf::sector_owner::orders::RemoveAllFn;
 use crate::perf::sector_owner::share::TransformFn;
 use crate::perf::sector_owner::{
-    afoot, ahead, arrivals, attention, berths, built, called_off, choices, claims, closest, copied,
-    crates_whole, crews, dock_lets_go, doings, drops, dug, exchange, failed, fitted, fleets, found,
+    afoot, ahead, aimed, arrivals, attention, berths, built, called_off, choices, claims, closest, copied,
+    crates_whole, crews, dock_lets_go, doings, drops, dug, exchange, explored, failed, fitted, fleets, found,
     given_back, gives, hulls, hurt, idles, indoors, jams, job_notes, job_places, job_ships, just_put,
     key_aboard, known, laid_out, landed, launched, loot, melts, missing, moves, near_words, newer, orders,
     ores, people, persons, pictures, player_news, player_spaces, pressed, props, purse, put_down, questions,
-    queued, radars, relations, released, rooms, rooms_go, safe, scans, script_chairs, searched, seats,
-    shared_tables, sights, skills, slot_places, spots, standing, stock, supplied, taken_in, takers,
+    queued, radars, relations, released, rooms, rooms_go, rounds, safe, scans, script_chairs, searched,
+    seats, shared_tables, sights, skills, slot_places, spots, standing, stock, supplied, taken_in, takers,
     talk_lines, talks, tallies, tows, vacant, wanted, ways, welds, wing_notes, wings, workers, worn, wounds,
     yards,
 };
@@ -223,11 +223,17 @@ pub(in crate::perf::sector_owner) enum Site {
     PointJoins,
     /// or taken off (all four: `released`).
     PointLeaves,
+    /// A script asks for the nearest cell of a sector that nobody has discovered (`explored`).
+    NextCell,
+    /// A script calls another one (`rounds`).
+    Calls,
+    /// Whether a gun of somebody aims at who was hit (`aimed`).
+    Aims,
 }
 
 impl Site {
     /// Number of entries.
-    const COUNT: usize = 91;
+    const COUNT: usize = 94;
 
     /// Our function there; behind the entries those of `CALLS` and `TABLE_CALLS`.
     fn hook(index: usize) -> Code {
@@ -323,6 +329,9 @@ impl Site {
             Code::of::<released::SwitchFn>(released::on_switch),
             Code::of::<released::JoinFn>(released::on_join),
             Code::of::<released::LeaveFn>(released::on_leave),
+            Code::of::<explored::SearchFn>(explored::on_search),
+            Code::of::<rounds::CallFn>(rounds::on_call),
+            Code::of::<aimed::AimsFn>(aimed::on_aims),
             Code::of::<DockedFn>(super::on_docked::<0>),
             Code::of::<DockedFn>(super::on_docked::<1>),
             Code::of::<DockedFn>(super::on_docked::<2>),
@@ -587,6 +596,8 @@ impl Site {
             Code::of::<dock_lets_go::PlaceFn>(dock_lets_go::on_place),
             Code::of::<dock_lets_go::PlaceFn>(dock_lets_go::on_place),
             Code::of::<dock_lets_go::ReadyFn>(dock_lets_go::on_alone),
+            Code::of::<refits::PutFn>(refits::on_put),
+            Code::of::<refits::GiveFn>(refits::on_give),
             Code::of::<loot::PutFn>(loot::on_put),
             Code::of::<job_places::KindFn>(job_places::on_way),
         ][index]
@@ -1181,6 +1192,24 @@ const SPECS: [Spec; Site::COUNT] = [
         len: 5,
         digest: c"25c910e813e83fa9cfe334203f4e5af7411bf1ab4ece7184b6d02542f6612d5c",
     },
+    Spec {
+        rva: 0x10b_5bc0,
+        offset: 0,
+        len: 7,
+        digest: c"ad8271c9679f975dd818aabb897e36600fca5f2ff4bd004a22f3ccd0ff8763ce",
+    },
+    Spec {
+        rva: 0x106_eca0,
+        offset: 0,
+        len: 5,
+        digest: c"a2609886e6da0f23f1a37ae455e4eef376ad58fe62f536d076f8809823b85659",
+    },
+    Spec {
+        rva: 0x4f_1a10,
+        offset: 0,
+        len: 5,
+        digest: c"f1f17cc6edd7b3ab5df04fcaab63021602d697af79d4f78c6b029e14d03f97f9",
+    },
 ];
 
 /// X4's question whether two objects are docked.
@@ -1253,8 +1282,9 @@ const DOCKED: u32 = 0x3d_8cd0;
 /// the one where X4 works out what a station is short of and looks for the wreck in one of its modules (`melts`). Then
 /// the two where X4 takes the rooms out of a ship or station nobody is near any longer (`rooms_go`). Then where a miner's
 /// script gets the nearest rock with ore (`ores`). And the one where the undock key takes a player on foot aboard
-/// (`key_aboard`). And the two where a script has X4 turn a chair (`script_chairs`).
-pub(super) const CALLS: [(u32, u32); 264] = [
+/// (`key_aboard`). And the two where a script has X4 turn a chair (`script_chairs`). The last two are where a refit gives back
+/// half of what it takes off: a station's modules and a docked ship (`refits`).
+pub(super) const CALLS: [(u32, u32); 266] = [
     (0x40_c11b, DOCKED),
     (0x40_c1fb, DOCKED),
     (0x40_c256, DOCKED),
@@ -1519,6 +1549,8 @@ pub(super) const CALLS: [(u32, u32); 264] = [
     (0x54_436f, dock_lets_go::PLACE),
     (0x54_44a7, dock_lets_go::PLACE),
     (0x53_451c, dock_lets_go::READY),
+    (0x3a_5227, refits::PUT),
+    (0x38_ffa3, refits::GIVE),
 ];
 /// The calls through the table of an object's kind, and where in that table: the wares of a crate go into pockets; and is
 /// the zone of a leader a highway?

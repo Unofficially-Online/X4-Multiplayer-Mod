@@ -22,6 +22,10 @@ extern uint64_t x4sown_sums_solid(const uint64_t *runtimes, size_t count); /* an
 /* perf/sector_owner/staff.rs: who is aboard and who works there, in six numbers; what each is stands there */
 enum { OWN_SNAP_STAFF = 6 };
 extern void x4sown_sums_staff(const uint64_t *runtimes, size_t count, uint64_t *numbers);
+/* perf/sector_owner/rock_sums.rs: the rocks named by their place, which no other sum has: how many, and a sum each of their names,
+ * of how many hold them and of what is in them */
+enum { OWN_SNAP_ROCKS = 4, OWN_SNAP_ROCKS_ROOM = 1 << 17 };
+extern void x4sown_sums_rocks(const uint64_t *runtimes, size_t count, uint64_t *numbers);
 /* So much was left out of the sums so far: the sign of zeros (join_flight_zeros), shields of wrecks, the times of engines whose
  * ship has no autopilot */
 extern void x4sown_sums_left(uint64_t zeros, uint64_t wrecks, uint64_t rests);
@@ -49,6 +53,8 @@ typedef struct {
     uint32_t (*ships)(const uint64_t *runtimes, size_t count, uint64_t tick, uint64_t *marks);
     uint64_t (*probes)(void);
     uint64_t (*offers)(void);
+    uint32_t (*parts)(uint64_t *to);
+    uint32_t (*shields)(uint32_t which, uint64_t *to);
 } own_snap_equal_doors;
 extern void x4sown_equal_by(const own_snap_equal_doors *doors);
 
@@ -215,6 +221,24 @@ static void own_snap_staff_put(const join_tables *t, char *row, size_t size) {
     free(runtimes);
 }
 
+/* " rocks=<n> rname=<sum> rheld=<sum> rmuch=<sum>" to the end of `row`, for the rocks under `root`; nothing where there is no room for
+ * all. In the row alone, as the docks are: a rock has no key in `join_tables`, so this goes by all that hangs there. */
+static void own_snap_rocks_put(const unsigned char *root, char *row, size_t size) {
+    uint64_t *const under = malloc(OWN_SNAP_ROCKS_ROOM * sizeof(*under));
+    const int64_t count = under ? own_snap_runtimes_under(root, under, OWN_SNAP_ROCKS_ROOM) : -1;
+    if (count >= 0 && count <= OWN_SNAP_ROCKS_ROOM) {
+        static const char *const names[OWN_SNAP_ROCKS] = {"rocks", "rname", "rheld", "rmuch"};
+        uint64_t numbers[OWN_SNAP_ROCKS] = {0};
+        x4sown_sums_rocks(under, (size_t)count, numbers);
+        const size_t used = strlen(row);
+        snprintf(row + used, size - used, " %s=%llu", names[0], (unsigned long long)numbers[0]);
+        for (unsigned i = 1; i < OWN_SNAP_ROCKS; i++) {
+            own_snap_sum_put(row, size, names[i], numbers[i]);
+        }
+    }
+    free(under);
+}
+
 /* `runtime` is one of the `count` people at `people`. */
 static int own_snap_is_one_of(uint64_t runtime, const uint64_t *people, size_t count) {
     size_t i = 0;
@@ -279,6 +303,19 @@ static uint32_t own_snap_shield_name(uint32_t number) {
     own_snap_shields_unnamed++;
     return 0;
 }
+/* The first of the groups that the last reading counted, for a test's line (perf/sector_owner/left_over.rs): the container, the
+ * ship or station the group is of, its name, what it has and since when, what it may have, and its generators. */
+enum { OWN_SNAP_SHIELDS_LAST = 8, OWN_SNAP_SHIELD_WORDS = 7 };
+static uint64_t own_snap_shields_last[OWN_SNAP_SHIELDS_LAST][OWN_SNAP_SHIELD_WORDS];
+static uint32_t own_snap_shields_read;
+/* Group `which` of these into `to`; 0: there is none. */
+static uint32_t own_snap_shields_left(uint32_t which, uint64_t *to) {
+    const int is_one = which < own_snap_shields_read && which < OWN_SNAP_SHIELDS_LAST;
+    if (is_one) {
+        memcpy(to, own_snap_shields_last[which], sizeof(own_snap_shields_last[which]));
+    }
+    return (uint32_t)is_one;
+}
 /* One number for the shields of the objects of `t`, at this thread's game time. X4 makes such a group when somebody asks for
  * it, and writes down that it is full when somebody asks after that: a picture of one PC is enough. So a full one counts as
  * none (as in determinism/physics/shield_state.h), and so does what is no such group, as the join has it. A wreck's counts as
@@ -290,6 +327,7 @@ static uint64_t own_snap_sum_shields(const join_tables *t, int *ok) {
     double now = 0.0;
     uint64_t sum = 0;
     *ok = tls && join_read(tls + OWN_SNAP_TLS_TIME, &now, 8);
+    own_snap_shields_read = 0;
     for (uint32_t i = 0; *ok && i < t->nids; i++) {
         const unsigned char *const object = join_object(t->ids[i].runtime);
         uintptr_t all[2] = {0, 0};
@@ -316,6 +354,11 @@ static uint64_t own_snap_sum_shields(const join_tables *t, int *ok) {
             }
             const uint64_t own[] = {t->ids[i].portable, world_identity_portable(ship), own_snap_shield_name(which), value,
                                     changed};
+            if (own_snap_shields_read < OWN_SNAP_SHIELDS_LAST) {
+                const uint64_t last[OWN_SNAP_SHIELD_WORDS] = {own[0], own[1], own[2], value, changed, most, count};
+                memcpy(own_snap_shields_last[own_snap_shields_read], last, sizeof(last));
+            }
+            own_snap_shields_read++;
             sum += own_snap_bytes(own, sizeof(own), OWN_SNAP_SEED_SHIELDS);
         }
     }
@@ -752,7 +795,7 @@ static void own_snap_ship_keeps_x4(uint64_t key, uint64_t to[OWN_SNAP_SHIP_KEEPS
     const uint64_t runtime = own_snap_runtime(key);
     unsigned char *const object = runtime ? join_object(runtime) : NULL;
     const unsigned char *const agent = object ? join_nav_agent(object) : NULL;
-    const unsigned char *const model = agent ? own_snap_bends_model(key) : NULL;
+    const unsigned char *const model = agent ? own_snap_bends_model(key, own_snap_bends_pilots()) : NULL;
     if (model) {
         join_tables own;
         memset(&own, 0, sizeof(own));
@@ -801,7 +844,7 @@ static void own_snap_bends_columns(const join_splme_rec *e, uint32_t ne, const j
     }
 }
 static int own_snap_ship_bends_x4(uint64_t key, char *to) {
-    const unsigned char *const model = own_snap_bends_model(key);
+    const unsigned char *const model = own_snap_bends_model(key, own_snap_bends_pilots());
     join_tables own;
     if (!model) {
         return 0;
@@ -937,6 +980,7 @@ static int own_snap_sums_put(uint64_t sector, uint64_t tick, char *row, size_t s
         own_snap_sum_put(row, size, "parks", own_snap_parks_sum(&t));
         own_snap_sum_put(row, size, "boxes", own_snap_boxes_sum(&t));
         own_snap_staff_put(&t, row, size);
+        own_snap_rocks_put(root, row, size);
         own_snap_nav_put(row, size);
         own_snap_bodies_put(&t, row, size);
         if (x4sown_was_owned(sector)) {
@@ -1013,6 +1057,12 @@ _Static_assert(OWN_SNAP_PART_RAMPS == 22, "perf/sector_owner/fought.rs, RAMPS");
 /* The room for the solvers of a few ships, kept from one reading to the next: 1.6 MB, which the heap would fetch from the system
  * and give back for each ship by itself (INFERENCE). NULL: none yet. */
 static join_solver_rec *own_snap_solver_room;
+/* What the last reading found of each part, for the same line; all 0: nothing could be read. */
+static uint64_t own_snap_ships_last[OWN_SNAP_SUM_PARTS];
+static uint32_t own_snap_ships_parts(uint64_t *to) {
+    memcpy(to, own_snap_ships_last, sizeof(own_snap_ships_last));
+    return OWN_SNAP_SUM_PARTS;
+}
 static uint32_t own_snap_ships_sum(const uint64_t *runtimes, size_t count, uint64_t tick, uint64_t *marks) {
     const unsigned char **const roots = malloc((count ? count : 1u) * sizeof(*roots));
     uint64_t parts[OWN_SNAP_SUM_PARTS], sum = 0;
@@ -1041,8 +1091,10 @@ static uint32_t own_snap_ships_sum(const uint64_t *runtimes, size_t count, uint6
     join_tables_free(&t);
     free((void *)roots);
     *marks = 0;
+    memset(own_snap_ships_last, 0, sizeof(own_snap_ships_last));
     for (unsigned i = 0; ok && i < OWN_SNAP_SUM_PARTS; i++) {
         const uint64_t own = i == OWN_SNAP_PART_NEED ? 0 : own_snap_fold(parts[i]);
+        own_snap_ships_last[i] = own;
         sum = own_snap_fold(sum ^ own);
         *marks |= (own & 3u) << 2u * i;
     }
@@ -1097,7 +1149,8 @@ extern void x4sown_fought_by(const own_snap_fought_doors *doors);
 
 /* At the session's arm (op 20). */
 static void own_snap_back_by(void) {
-    static const own_snap_equal_doors equal = {own_snap_ships_sum, own_snap_probes_were, own_snap_offers_were};
+    static const own_snap_equal_doors equal = {own_snap_ships_sum, own_snap_probes_were, own_snap_offers_were,
+                                               own_snap_ships_parts, own_snap_shields_left};
     x4sown_equal_by(&equal);
     static const own_snap_bends_doors ways = {own_snap_bends_shift};
     x4sown_bends_by(&ways);
@@ -1114,6 +1167,8 @@ static void own_snap_back_by(void) {
     x4sown_adrift_by(&adrift);
     static const own_snap_opened_doors opened = {own_snap_opened_read};
     x4sown_opened_by(&opened);
+    static const own_snap_fronts_doors fronts = {own_snap_fronts_go};
+    x4sown_fronts_by(&fronts);
     static const own_snap_computer_doors computers = {own_snap_no_click};
     x4sown_computers_by(&computers);
     static const own_snap_fought_doors fought = {own_snap_halt_opens, own_snap_halt_number, own_snap_halt_began,

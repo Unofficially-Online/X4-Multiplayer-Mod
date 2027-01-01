@@ -23,7 +23,7 @@ from . import netplay
 
 MARK = 'x4mp_waiting_room'
 ROOM_WORD = '2:-:-:-'     # the 'resync' that keeps the code for the next round; no player of the room reads it
-HOST_SAYS = re.compile(r'x4mp-room:(wait|ask|now|no|fast):(\d{1,5})')   # the name of the 'card' on the host's own row (say)
+HOST_SAYS = re.compile(r'x4mp-room:(wait|ask|now|no|fast|out):(\d{1,5})')   # the name of the 'card' on the host's own row (say)
 LOOK_S = 1.0
 AGAIN_S = 30              # a room the server did not take (no answer, too many games), or one with another code: asked again
 OTHER_CODE_MAX = 6        # so often another code is thrown away; then nobody has the old one any more, and the new one is told
@@ -50,7 +50,8 @@ def host_says(answer):
     """What the host tells the friends in the room (WaitRoom.say): ('wait', seconds until the game is saved and reloaded),
     ('ask', 0): the host lets friends in by a click, ('now', places): it begins, with the friends in those places of the room
     (one bit each, comes_in), ('no', 0): this game cannot be saved while it runs,
-    ('fast', place): the friend in it goes straight into the running game (by_himself); None: nothing yet."""
+    ('fast', place): the friend in it goes straight into the running game (by_himself), ('out', place * 1000 + minutes): a server
+    does not let the friend in it in for so long (out_for; a launcher of 0.29.9.3 or older passes over it); None: nothing yet."""
     for row in (answer or {}).get('players') or ():
         says = says_of(row.get('card_name')) if isinstance(row, dict) and row.get('host') else None
         if says:
@@ -86,6 +87,11 @@ def by_himself(says, room):
 def comes_in(says, slot):
     """Whether the host's word takes the friend in this place of the room into the reload."""
     return bool(says and slot and says[0] == 'now' and says[1] >> (int(slot) - 1) & 1)
+
+
+def out_for(says, slot):
+    """The minutes for which the host does not let the friend in this place of the room in, else 0."""
+    return says[1] % 1000 if says and slot and says[0] == 'out' and says[1] // 1000 == int(slot) else 0
 
 
 def settled(timeout=SETTLE_S):

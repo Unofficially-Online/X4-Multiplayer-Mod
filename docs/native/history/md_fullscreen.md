@@ -139,3 +139,33 @@ an earlier one, with an activity tree that holds only the shot's own entry: on. 
 while the camera answers 'off' itself (+0x870, which X4's recompute writes from the tree's highest entry); one that
 answers 'on' gets our entry. An entry with no place left still switches the camera off (it was left on before).
 MD_FULLSCREEN again= counts the cameras switched off at a remembered address, full= x/n those without a place.
+
+## X4's bar at the top after a stream (31 Dec 2026)
+
+A player's report: after a live stream, ended by Escape, the bar at the top of the screen (X4's TopLevelMenu, its tabs) was
+gone until the player had got up and sat down again. MEASURED in that game's log: the click on Live Stream closed the map
+and opened the bar at step 6,003, the stream call ran at 6,007, and our seat code found no menu open at 6,395. READ: X4's
+stream call (0x9fb870) and the cinematic camera key's (0x9fb6e0) raise the UI event autoclose before they signal the
+scripts, every open menu then closes without a word and nothing opens after it. In X4's click that comes before the map
+closes and the bar opens; here the call runs at its applied step, behind them. INFERRED: so it takes the bar too. Nobody
+has seen it with a reading before, during and after a stream yet: the action test `streambar` is for that, its red twin
+`--cure off`.
+
+Cure (Lua alone: `scene_watch` in tools/dev/native_gate_ui_replay_core.lua, switch `native_gate_scene_bar`, on by default, a
+PC's own): 15 steps after the last scene of the own player has left the screen the seat code's question is asked. No menu
+open and the player at the controls in flight: TopLevelMenu opens; docked: DockedMenu. Row `UI_REPLAY_SEAT ... at=scene`.
+
+- Whose scene: X4's IsFullscreenCutsceneActive (+0xb0, every client's) and this row's `live=ALL/OWNED/ANOTHER'S`.
+- Who raises autoclose (the UI controller's slot 5, 0xb3f430), READ: the two calls above, a player's death (0x7046e0), and
+  0x5c3d20 and 0xfa2e0, no scene's either. A mission's scene (PlayCutsceneAction 0x10d25e0, the manager's pass 0x10f1a50, the
+  presentation 0x10ea140) does not: it hides HUD layers and leaves the menus open, so it takes no bar; the question then
+  finds the bar and does nothing.
+- The camera key closes the bar that is open when it is pressed, in X4 alone as well (READ): that order is X4's own.
+- Docked, X4 opens the dock menu by itself when a key ends the scene (cinematic_camera_deactivated, menu_docked.lua). When
+  the scripts end it (no target left) that event does not come; then this opens it, and what the menu says of itself to
+  the scripts stays on this PC, for nobody clicked.
+- While the own player talks nothing opens; it is asked 15 steps after the talk's end (row `at=scene_wait why=talk`, once). READ:
+  X4's menu helper marks a menu that opens during a talk as one of the talk (helper.lua, conversationMenu), the map's
+  opening closes the bar, and the close of such a menu is CancelConversation, which goes to every PC. So a bar opened in
+  the middle of a call would have let the next click on the map end that call; one that was open before the call does
+  not. Another player's talk holds nothing back. Shown on a model of X4's menus (SceneWatchTests), in no game.

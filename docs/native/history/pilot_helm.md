@@ -100,3 +100,24 @@ leaves the player on foot, with sector loading on or off. For player 1 the same 
 
 The third number of `helm=` and `helm<k>=` counted the sit-downs that waited for the pilot; it counts now those that
 sent him away and sat. `helm_first=<player 1>/<players 2 to 8>` stands in every PILOT_INPUTS row.
+
+## The captain asks for every player (31 Dec 2026)
+
+A player of place 2: "sometimes when I am in a ship the captains chair turns when I am sitting in it and the npc captain
+goes in". The server's rows of that game show two ways into it.
+
+- Player 2 sat at the controls of a ship and hired a captain for it. 342 steps later the captain sat down in the same
+  chair, and his order script began some 150 steps behind that. Nobody had told him to keep out: the signals above go out
+  when a player sits down or gets up, and here nobody did.
+- Player 2 got up and sat down again 1.5 and 5.7 seconds later. The captain, just sent for, had the seat as his at the
+  second click. He was told to leave, and the chair turned for him with the player in it.
+
+X4 asks at each of these moments whether the player steers the ship (MD conversations.xml, where somebody is assigned to
+a post; npc_state_machines.xml, before a captain goes to his post), and means player 1. Now each question counts the ships
+the players 2 to 8 steer as well, and one more is asked when the captain has come to his post
+(native_gate_player_pilots.xml, native_gate_player_askway.xml). They read `.controlled` of each player, which is empty in
+the step of the stand-up, before the signal to return goes out. With sector sharing a script's word to turn the chair away
+from its desk is not done while a player of places 2 to 8 sits there (perf/sector_owner/helm_chairs.rs), and the same
+module counts the steps in which a captain has the seat or is at work beside such a player (`sown_kx_` in PERF_NEXT).
+
+Not cured: two people in one chair for the time the captain needs to get up, when the player's click finds him in it.

@@ -78,7 +78,7 @@ const STRIDE: u32 = 64;
 /// Offset from an entry site's wrapper jump to its stolen-bytes trampoline.
 const BACK: u32 = 16;
 /// Total verified P2 sensory hook sites.
-pub(super) const SITES: usize = 9;
+pub(super) const SITES: usize = 10;
 /// Bitmask with every site bit set.
 const ALL_MASK: u32 = (1u32 << SITES) - 1;
 
@@ -100,6 +100,8 @@ pub(super) const IDX_RANDOM_NOISE_CALL: usize = 6;
 pub(super) const IDX_EFFECT_RUMBLE_CTOR: usize = 7;
 /// Site 8: an effect's `call` of X4's shake maker (`0xd799f7` / `0xd79b17`, its only one).
 pub(super) const IDX_EFFECT_SHAKE_CALL: usize = 8;
+/// Site 9: the gate pass's `call StartSound2` (`0x5cf2f2` / `0x5cf412`), its `gate_flythrough` at the passing ship.
+pub(super) const IDX_GATE_PASS_SOUND: usize = 9;
 
 /// Dual-pinned 16-byte SHA-256 digest of `Positional::GetRelativeTransformAndVelocity` (`0x3dc690` / `0x3dc7b0`).
 const DIGEST_REL_XFORM_VEL: &CStr = c"ce6d697642cf3c8f1c53668108aac07b488f39535de75b13a2def632d8e683d8";
@@ -206,6 +208,14 @@ pub(super) const SPECS: [Spec; SITES] = [
         digest_634: c"957c4ae4572651dc94e9be3c1e5f6641f9571c86e2f15a8123a646c3fd8cf7b8",
         name: "effect_shake_call",
     },
+    Spec {
+        rva: 0x5cf2f2,
+        len: 5,
+        kind: Kind::Call,
+        digest_900: c"1b85acb70edf22990d6b75d6ac4da4abb167d9cd213df23da006576f378ff513",
+        digest_634: c"72307de563792c2fb8d68e277d0efe5102d2ae114b68e5de32412a5c47a38f70",
+        name: "gate_pass_sound_call",
+    },
 ];
 
 /// Live address and saved/patched byte sequences for one prepared site.
@@ -295,6 +305,7 @@ fn wrapper(i: usize) -> Option<Code> {
         IDX_RANDOM_NOISE_CALL => dispatch::random_noise_hook as StartSound2Fn as usize,
         IDX_EFFECT_RUMBLE_CTOR => dispatch::effect_rumble_ctor_hook as EffectRumbleCtorFn as usize,
         IDX_EFFECT_SHAKE_CALL => dispatch::effect_shake_hook as EffectShakeFn as usize,
+        IDX_GATE_PASS_SOUND => dispatch::gate_pass_sound_hook as StartSound2Fn as usize,
         _ => return None,
     };
     Code::from_c(ptr as *const c_void)
@@ -462,6 +473,11 @@ pub(super) fn restore() -> bool {
 /// The mask of the sites that stand and the refused attempts so far.
 pub(super) fn standing() -> (u32, u64) {
     (INSTALLED.load(Acquire), REFUSED.load(Relaxed))
+}
+
+/// Whether site `i` is ours now.
+pub(super) fn stands(i: usize) -> bool {
+    INSTALLED.load(Acquire) & (1 << i) != 0
 }
 
 /// Return the prepared entry trampoline for `IDX_PLAYER_IS_PILOTING`.

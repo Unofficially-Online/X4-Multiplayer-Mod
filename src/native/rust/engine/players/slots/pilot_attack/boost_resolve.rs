@@ -3,6 +3,7 @@ use x4::{Address, Ordering, data};
 
 use super::c_api::{self, PILOT_GUNS, PLAYER_SLOTS};
 use super::state::STATE;
+use crate::perf::sector_owner::aimed;
 
 /// The controller's own answer (its vfunc: a player's controller), false when its vtable or entry is unreadable
 /// or NULL.
@@ -36,29 +37,31 @@ fn leased_slot(weapon: Address, controller: Address, attacker: Address) -> u32 {
     0
 }
 
-/// 1 when the weapon's shot is the player's own: X4's answer first, else a slot player's aimed gun of the fire
-/// lease on the attacker; 0 a stray shot (patk_manual).
-pub fn manual(weapon: Address, attacker: Address) -> u8 {
-    let controller = if weapon.is_null() {
-        None
-    } else {
+/// Whose own shot it is: Some(0) X4's own player's by X4's answer, Some(slot) a slot player's, whose aimed gun of the fire
+/// lease on the attacker it is; None a stray shot.
+fn whose(weapon: Address, attacker: Address) -> Option<usize> {
+    let controller = Some(weapon).filter(|weapon| !weapon.is_null()).and_then(|weapon| {
         weapon.offset(data::weapon::SHOOT_CONTROLLER).read::<Address>().filter(|c| !c.is_null())
-    };
-    let Some(controller) = controller else {
-        STATE.counts.stray.fetch_add(1, Ordering::SeqCst);
-        return 0;
-    };
+    })?;
     if players_controller(controller) {
-        STATE.counts.boost[0].fetch_add(1, Ordering::SeqCst);
-        return 1;
+        return Some(0);
     }
-    if !attacker.is_null() && c_api::fire_is_mindless(controller) != 0 {
-        let slot = leased_slot(weapon, controller, attacker);
-        if slot != 0 {
-            STATE.counts.boost[slot as usize].fetch_add(1, Ordering::SeqCst);
-            return 1;
-        }
+    if attacker.is_null() || c_api::fire_is_mindless(controller) == 0 {
+        return None;
     }
-    STATE.counts.stray.fetch_add(1, Ordering::SeqCst);
-    0
+    Some(leased_slot(weapon, controller, attacker) as usize).filter(|&slot| slot != 0)
+}
+
+/// The shot of `weapon` on the ship `attacker` is its player's own. Asks only; nothing is counted.
+pub(crate) fn is_by_hand(weapon: Address, attacker: Address) -> bool {
+    whose(weapon, attacker).is_some()
+}
+
+/// 1 when the weapon's shot is the player's own (`whose`), 0 a stray shot (patk_manual). Of a hit in a sector one PC works
+/// out that PC says it (perf/sector_owner/aimed.rs).
+pub fn manual(weapon: Address, attacker: Address) -> u8 {
+    let own = whose(weapon, attacker);
+    let counter = own.map_or(&STATE.counts.stray, |slot| &STATE.counts.boost[slot]);
+    counter.fetch_add(1, Ordering::SeqCst);
+    aimed::by_hand(own.is_some()).into()
 }

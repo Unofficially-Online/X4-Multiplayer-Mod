@@ -1,6 +1,9 @@
 //! Live dual-pinned wiring for `X4MP_OOS_STRIDE`, `X4MP_OOS_SHARD`, `X4MP_AI_BUDGET`, and `X4MP_SPIKE_LOG`.
 //! `X4MP_AI_BUDGET` defaults ON (`2`, 160 OOS wakes/tick; `=0` disables); installs lazily at `boot_phase == 3` with zero pin conflicts.
 pub(crate) mod dispatch;
+pub(crate) mod given_back;
+#[cfg(test)]
+mod given_back_tests;
 pub(crate) mod sites;
 #[cfg(test)]
 mod tests;
@@ -14,7 +17,7 @@ use core::sync::atomic::{
 use x4::{Row, gate, net};
 
 use super::sector_owner;
-use sites::{AI_BUDGET_MASK, COUNTED_MASK, OOS_MASK, SPIKE_MASK};
+use sites::{AI_BUDGET_MASK, COUNTED_MASK, GIVEN_BACK_MASK, OOS_MASK, SPIKE_MASK};
 
 /// Environment switch for the 14-bucket spike logger (`0` off default, `1` = 25 ms, `5..=10000` = custom ms).
 const SPIKE_SWITCH_KEY: &CStr = c"X4MP_SPIKE_LOG";
@@ -155,20 +158,24 @@ fn pace_mask(ai_mode: u32) -> u32 {
     desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_mode) | owners
 }
 
-/// Return `true` when any of `X4MP_OOS_STRIDE`, `X4MP_OOS_SHARD`, `X4MP_AI_BUDGET`, or `X4MP_SPIKE_LOG` is enabled.
+/// Return `true` when any of `X4MP_OOS_STRIDE`, `X4MP_OOS_SHARD`, `X4MP_AI_BUDGET`, or `X4MP_SPIKE_LOG` is enabled, or X4's list of
+/// octrees is walked under its lock (`given_back`).
 pub(crate) fn requested() -> bool {
     x4::perf_hooks::oos_stride_mode() != 0
         || spike_threshold_us() != 0
         || ai_budget_enabled()
         || sector_owner::requested()
         || sector_owner::by_sector::is_on()
+        || given_back::is_on()
+        || given_back::test_ms() != 0
 }
 
 /// Single-branch fast check called on admitted ticks to arm lazily once `boot_phase == 3`.
 pub(crate) fn ensure_installed() -> bool {
     let pace = pace_mask(ai_budget_config().0); // reads the owners' switches, the counter's among them
     let counted = if sector_owner::by_sector::is_on() { COUNTED_MASK } else { 0 };
-    let want = pace | desired_mask(0, spike_threshold_us(), 0) | counted;
+    let walked = if given_back::is_on() || given_back::test_ms() != 0 { GIVEN_BACK_MASK } else { 0 };
+    let want = pace | desired_mask(0, spike_threshold_us(), 0) | counted | walked;
     if want == 0 || sites::mask_installed(want) {
         return true;
     }

@@ -2573,7 +2573,9 @@ def load_guard(o, flow, lobby_game, arm_at, log):
     if not getattr(o, 'rejoin', None) or not isinstance(info, dict) or info.get('role') not in ('host', 'join') \
             or getattr(lobby_game, 'over_round', None) == rejoin.ROUNDS[0]:
         return loadguard.OwnGame(refused=refused)
-    return loadguard.OwnGame(loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked), refused=refused)
+    # (nobody presses the window's button at a headless server: its X4 that hangs in the load is started again at once)
+    asked = progress.load_asked if getattr(o, 'server', None) is None else lambda: True
+    return loadguard.OwnGame(loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=asked), refused=refused)
 
 
 def x4_refuses(flow, lobby_game, names, log):
@@ -2851,6 +2853,9 @@ def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
             return {'outcome': 'failed'}, start
         if lobby_game.exited():
             return {'outcome': 'closed', 'ended': 'X4 was closed in the menu'}, None
+        keep = getattr(o, 'server', None)   # x4ls server: a stop was heard only once the round had begun (RESTART waits for that)
+        if keep is not None and keep.stopped_between(of=('STOP',)):
+            return {'outcome': 'closed', 'ended': 'the server was stopped'}, None
         if getattr(backend, 'single', False):   # Single-player (helper.pyw --steam-play starts X4 for it)
             return {'outcome': 'closed', 'ended': 'single-player'}, None
         if guard is not None:
@@ -3186,6 +3191,8 @@ def play_awake(o, flow, lobby_game, start, relay, run_dir, log, arm_at, awakened
     result.update(slot=start.slot, relay=f'{start.relay_host}:{start.port}', mode=start.mode,
                   log_start=log_start(lobby_game) if log_from is None else log_from)   # this round's rows (hand_over)
     out_of_the_room(flow, result, info)
+    if watch is not None and getattr(watch, 'server', None) is not None:
+        watch.server.room_closed(info)
     note_next_round(result, info)
     return result
 
@@ -3198,7 +3205,7 @@ def out_of_the_room(flow, result, info):
     if door is not None and isinstance(info, dict) and door.holder():
         info['code_holder'] = door.holder()
     if door is not None and isinstance(info, dict):
-        info['for_friends'] = door.reloaded_for_friends()   # the next round's room lets nobody in for five minutes (letin.PAUSE_S)
+        info['let_in'] = door.history(friends)   # the next round's room does not reload without end (letin.Door)
     if isinstance(told, dict) and isinstance(info, dict) and info.get('role') == 'host':
         friends = [*rejoin.played_since(told, info, friends), *friends]
     if friends and isinstance(told, dict):
@@ -3210,8 +3217,8 @@ def written(result):
     told = result.get('rejoin')
     if isinstance(told, dict) and told.get('friends'):
         result = dict(result, rejoin=dict(told, friends=[one.get('slot') for one in told['friends']]))
-    if isinstance(result.get('rejoin_info'), dict):   # nor what they brought (nethost.brought_of)
-        result = dict(result, rejoin_info={k: v for k, v in result['rejoin_info'].items() if k != 'brought'})
+    if isinstance(result.get('rejoin_info'), dict):   # nor what they brought (nethost.brought_of) and their names' keys
+        result = dict(result, rejoin_info={k: v for k, v in result['rejoin_info'].items() if k not in ('brought', 'let_in', 'back')})
     return json.dumps(result, indent=2, default=str) + '\n'
 
 
@@ -3909,7 +3916,8 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
                         origin_walk=role == 'host' and (bool(info.get('again')) or rejoin.by_restart(getattr(start, 'snapshot', None))),
                         on_saved=getattr(getattr(flow, 'backend', None), 'prepare_ahead', None) if role == 'host' else None,
                         join_slots=join_slots, tell_slot=tell_slot, player_names=info.get('names'),
-                        away=info.get('away') or (), look=continued_look(flow, info) if role == 'join' else None)
+                        away=info.get('away') or (), look=continued_look(flow, info) if role == 'join' else None,
+                        by_itself=rejoin.by_itself_on())
 
 
 class InPlaceJoin:

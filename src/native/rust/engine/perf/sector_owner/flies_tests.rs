@@ -1,5 +1,5 @@
 //! Tests of a sector that flies while all PCs look at it.
-use super::flies::{counts, goes_flying, has_last_turns_in_flight, said, says_so, sum};
+use super::flies::{as_said, counts, goes_flying, has_last_turns_in_flight, said, says_so, sum, taken};
 use super::near::Rule;
 
 /// The record of a hand-over says how many objects there are, as before, and above that whether the sector flies.
@@ -7,8 +7,7 @@ use super::near::Rule;
 fn a_hand_over_says_that_its_sector_flies() {
     for own in [[0, 0], [7, 1], [2_250, 701], [0xffff, 0xffff]] {
         assert!(!says_so(said(own, false)) && says_so(said(own, true)));
-        assert_eq!(said(own, false), own[0], "a sector that stands is told as ever");
-        assert_eq!(counts(said(own, false)), [own[0] as u32, 0]);
+        assert_eq!(counts(said(own, false)), own.map(|count| count as u32), "it may fly all the same");
         assert_eq!(counts(said(own, true)), own.map(|count| count as u32));
         assert_eq!(
             counts(said(own, true) | 0xffff_fffe << 32),
@@ -25,6 +24,30 @@ fn who_flies_through_the_last_turns() {
     let by = |switch: u32, is_played: bool| has_last_turns_in_flight(switch, || is_played);
     assert_eq!([0, 1, 2].map(|switch| by(switch, false)), [false, false, true]);
     assert_eq!([0, 1, 2].map(|switch| by(switch, true)), [true; 3]);
+}
+
+/// THE FAULT (row 565, r60on-dayA-0595w12-1, 55,551): the record said that the sector stands, and a player came in before it was
+/// heard. What the record went by counts, both ways; with no record, or with the switch at 0, who is in there now.
+#[test]
+fn what_the_record_went_by_counts() {
+    for now in [false, true] {
+        assert_eq!(as_said(now, None, true), now);
+        for said in [false, true] {
+            assert_eq!(as_said(now, Some(said), true), said);
+            assert_eq!(as_said(now, Some(said), false), now, "the red game");
+        }
+    }
+}
+
+/// THE FAULT (row 565): with a player inside such a sector opened at once, without a look. All take the record as `flies` then, and
+/// it says all the looks need; without one it stands as it was told.
+#[test]
+fn a_sector_that_was_to_stand_flies_with_a_player_in_it() {
+    let word = said([2_250, 701], false);
+    assert!(says_so(taken(word, true)) && !says_so(taken(word, false)));
+    assert_eq!(taken(word, true), said([2_250, 701], true));
+    let missed = word | 4 << 40;
+    assert_eq!(taken(missed, true) >> 33, missed >> 33, "what stands above it is left alone");
 }
 
 /// A place somebody waits to come into flies by the rule `near` alone: by `far` nobody works in a sector with a player in it.

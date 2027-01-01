@@ -24,6 +24,7 @@ use x4::sync::X4Lock;
 use x4::{Address, Row, gate, image, os, patch};
 
 use super::pipe_line::line::{self, Why};
+use super::step_parts::{self, Part};
 use super::{ab, switches};
 use crate::presentation::render::character_play;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
@@ -198,6 +199,7 @@ extern "C" fn anim_move(object: Opaque) {
         STEP.store(gate::tick(), Release);
         if line::hand(part, argument) {
             HANDED.fetch_add(1, Relaxed);
+            step_parts::add(Part::Animation, os::now_ns().saturating_sub(start));
             return;
         }
         part(argument);
@@ -205,8 +207,10 @@ extern "C" fn anim_move(object: Opaque) {
         line::join(Why::Next);
         x4_move(object, manager, door);
     }
+    let ns = os::now_ns().saturating_sub(start);
     HERE.fetch_add(1, Relaxed);
-    HERE_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    HERE_NS.fetch_add(ns, Relaxed);
+    step_parts::add(Part::Animation, ns);
 }
 
 /// X4's update; in verify with the time the split writes compared (the word it clears then counts the bodies: X4's own

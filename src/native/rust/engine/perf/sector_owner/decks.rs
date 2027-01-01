@@ -28,18 +28,36 @@
 //! ships in a ship that lie elsewhere: nothing is done about them, for X4 makes a ship's body itself (`Ship::Move`). Must stay 0:
 //! `sown_dk_left`, things that lie elsewhere behind it or have no body any more, and `sown_dk_full`, those there was no room for.
 //! Not covered: what the physics kept of a touch with such a deck, which only the PC that had it in the right scene can have.
+//!
+//! AND IT CAN BE PUSHED WHERE ITS SHIP CAN (row 535). X4 asks what moves the ship when it makes a deck's or a dock area's body, and
+//! never again (READING, 0x51c5a0, 0xbe550): one made before its ship had anything that moves it stands for good, and lies still in
+//! each step of the physics while its ship flies through it. Who was near when the ship was made has such ones, and who came later
+//! has others. MEASURED (arms533-0595w4-touch, steps 4,996 to 5,059, a sector that was everybody's): both decks and the dock area of
+//! a destroyer at 7.6 m/s went along with it on PC 1 and stood on PC 2, and nothing else of the 224 bodies there was of another
+//! kind; the same in four more games, behind every opening. What flies against one, or through the dock, meets another body on
+//! each PC. That it was this which parted games by a drone on its way out is INFERENCE.
+//! So in the same look what hangs in a ship and can be pushed where the ship can not, or the other way round, is made anew, too.
+//! Each PC's own: `sown_dk_kinds`, bodies of another kind than their ship's: above 0 on one PC alone says that it was needed.
+//! `sown_dk_kinds_left`, those that are so behind it, must stay 0. `sown_dk_kind_sum`, one number of which of them can be pushed
+//! behind it, in places that are everybody's: the same on every PC. `X4MP_DECK_KINDS=0`, the same on every PC: they are counted and
+//! stay as they are. Not covered: a ship in a ship; a body made between two openings, which every PC makes in the same step.
 
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{destructible, physics_body_record};
-use x4::{Address, Row, registry};
+use x4::{Address, Row, gate, lockstep, net, registry};
 
 use super::attention::runtime_of;
 use super::events::count;
-use super::{hangs, leave, local, pilot, poses};
+use super::{Decides, decides, hangs, leave, local, pilot, poses};
 
-/// Things that can lie elsewhere in one step.
-const ROOM: usize = 64;
+/// Things that can lie elsewhere, or be of another kind, in one step: a sector that opens has three or four for each big ship.
+const ROOM: usize = 1 << 9;
+/// The switch for those of another kind.
+const SWITCH: &CStr = c"X4MP_DECK_KINDS";
+/// What `KIND_SUM` is made of, "X4LDECKS".
+const DOMAIN: u64 = 0x5834_4c44_4543_4b53;
 
 /// X4 makes the bodies of this thing where it hangs now, or takes them away.
 type BodiesFn = extern "C" fn(Address);
@@ -51,14 +69,30 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 static DOCKED: AtomicU64 = AtomicU64::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(0);
 static FULL: AtomicU64 = AtomicU64::new(0);
+static KINDS: AtomicU64 = AtomicU64::new(0);
+static KINDS_LEFT: AtomicU64 = AtomicU64::new(0);
+static KIND_SUM: AtomicU64 = AtomicU64::new(0);
+/// See `SWITCH`.
+static KINDS_ON: AtomicBool = AtomicBool::new(true);
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&MOVED, &THIRDS, &LAST, &DOCKED, &LEFT, &FULL].into_iter().for_each(|own| own.store(0, Relaxed));
+    let mut text = [0; 4];
+    let length = net::environment_variable(SWITCH, &mut text);
+    KINDS_ON.store(!(length == 1 && text[0] == b'0'), Relaxed);
+    let all = [&MOVED, &THIRDS, &LAST, &DOCKED, &LEFT, &FULL, &KINDS, &KINDS_LEFT, &KIND_SUM];
+    all.into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
-/// Every PC between two steps: what `is_there` names and hangs in a ship has its bodies in that ship's scene behind it.
+/// Every PC between two steps: what `is_there` names and hangs in a ship has its bodies in that ship's scene behind it, and they
+/// can be pushed where the ship can.
 pub(super) fn home(is_there: impl Fn(Address) -> bool) {
+    in_their_scene(&is_there);
+    of_their_kind(&is_there);
+}
+
+/// The first of these.
+fn in_their_scene(is_there: impl Fn(Address) -> bool) {
     let (mut those, mut many) = ([(0, Bodies::Two); ROOM], 0);
     poses::each_body(|record, _, own| {
         let Some(which) = Bodies::of(record, own) else { return };
@@ -94,6 +128,41 @@ pub(super) fn home(is_there: impl Fn(Address) -> bool) {
             {
                 count(&LEFT);
             }
+        }
+    });
+}
+
+/// The second.
+fn of_their_kind(is_there: impl Fn(Address) -> bool) {
+    let (mut those, mut many) = ([(0, Bodies::Two); ROOM], 0);
+    let odd = |record: Address, own: Address| {
+        let which = Bodies::of(record, own).filter(|_| !pilot::is_ship(own) && is_there(own))?;
+        ship_of(own, which).map(|ship| (which, is_of_another_kind(record, records(ship))))
+    };
+    poses::each_body(|record, _, own| {
+        let Some((which, true)) = odd(record, own) else { return };
+        count(&KINDS);
+        let one = (runtime_of(own), which);
+        if !those[..many].contains(&one) {
+            match those.get_mut(many) {
+                Some(to) => (*to, many) = (one, many + 1),
+                None => count(&FULL),
+            }
+        }
+    });
+    if many != 0 && KINDS_ON.load(Relaxed) {
+        local::by_some(|| {
+            let things = those[..many].iter().filter_map(|&(own, which)| Some((registry::find(own)?, which)));
+            things.for_each(|(own, which)| which.anew(Address::of(own)));
+        });
+    }
+    poses::each_body(|record, _, own| {
+        let Some((which, is_odd)) = odd(record, own) else { return };
+        KINDS_LEFT.fetch_add(is_odd.into(), Relaxed);
+        let key = leave::key_by_all(runtime_of(own));
+        if let Some(key) = key.filter(|_| decides(local::sector_key(own.value())) == Decides::Everyone) {
+            let what = u64::from(which == Bodies::Third) << 1 | u64::from(can_be_pushed(record));
+            KIND_SUM.fetch_add(lockstep::seed(DOMAIN, gate::tick(), key, what, 0, 0), Relaxed);
         }
     });
 }
@@ -161,6 +230,23 @@ fn scene_of(record: Address) -> Option<Address> {
 pub(super) fn lies_elsewhere(record: Address, ship: [Option<Address>; 2]) -> bool {
     let home = ship.into_iter().flatten().next().and_then(scene_of);
     home.is_some() && scene_of(record).is_some_and(|scene| Some(scene) != home)
+}
+
+/// X4 made the body with this `record` as one that can be pushed.
+fn can_be_pushed(record: Address) -> bool {
+    record.offset(physics_body_record::proposed::DYNAMIC.offset).load_plain::<u8>() != 0
+}
+
+/// The body with this `record` can be pushed and the first of those of its `ship` can not, or the other way round; a ship
+/// without a body says nothing.
+pub(super) fn is_of_another_kind(record: Address, ship: [Option<Address>; 2]) -> bool {
+    ship.into_iter().flatten().next().is_some_and(|own| can_be_pushed(own) != can_be_pushed(record))
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_dk_kinds", KINDS.load(Relaxed)).u64("sown_dk_kinds_left", KINDS_LEFT.load(Relaxed));
+    row.hex64("sown_dk_kind_sum", KIND_SUM.load(Relaxed));
 }
 
 /// Its part of the `PERF_SINCE` row.

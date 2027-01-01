@@ -9,7 +9,7 @@ use super::events::{FIRST, VALUES};
 use super::events_tests::stays;
 use super::region_things::is_of_a_rock;
 use super::theirs::{
-    IS_OFF, SHIP_HIT, STOPS, asks, docks_a_copy, done_in, is_a_scenarios, is_deal, is_deed, is_drive, is_work, lands, of_deal,
+    IS_OFF, SHIP_HIT, STOPS, asks, docks_a_copy, done_in, is_a_scenarios, is_deal, is_deed, is_drive, is_leaks, is_work, lands, of_deal,
     place_of, says_off, signals, victim_of,
 };
 use super::trade::sector_of;
@@ -49,6 +49,15 @@ fn eleven_kinds_are_drives() {
     let drives = (0x480..0x600).filter(|&kind| is_drive(kind));
     assert!(drives.eq([0x4fa, 0x58a, 0x58b, 0x58c, 0x58d, 0x59b, 0x59c, 0x5e0, 0x5e1, 0x5e2, 0x5e3]));
     assert!(!(0..0x1000).any(|kind| is_drive(kind) && (is_deed(kind) || is_deal(kind))));
+}
+
+/// THE FAULT, by what the round on 0.29.9.3 did in 41,565: the word that a player has opened a leak was heard by the scripts of the
+/// one PC that scans for that player. All four words of that scan are the player's own, and nothing else has one of them.
+#[test]
+fn four_kinds_are_a_leaks() {
+    let leaks = (0..0x1000).filter(|&kind| is_leaks(kind));
+    assert!(leaks.clone().eq([0x5e4, 0x5e5, 0x5e6, 0x5e7]));
+    assert!(!leaks.clone().any(|kind| is_deed(kind) || is_deal(kind) || is_drive(kind) || is_work(kind)));
 }
 
 /// A script, with room for what X4 has in a mission script, hears the event `keyword` about somebody, with the value of type

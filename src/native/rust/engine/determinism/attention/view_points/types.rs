@@ -234,6 +234,10 @@ pub struct LatchSet {
     pub left: [Option<Component>; POINTS_MAX],
     /// The zone a point came into since the last latch, or none.
     pub entered: [Option<Component>; POINTS_MAX],
+    /// Where each view is worked out for itself: the points that are as they were at the last latch, bit place,
+    pub stay: u32,
+    /// and the places those had then.
+    pub stood: u32,
 }
 
 impl LatchSet {
@@ -251,5 +255,7 @@ impl LatchSet {
         zone_ids: [0; POINTS_MAX],
         left: [None; POINTS_MAX],
         entered: [None; POINTS_MAX],
+        stay: 0,
+        stood: 0,
     };
 }

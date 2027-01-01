@@ -88,6 +88,9 @@ SAVE_SLOT_AFTER = re.compile(r'NATIVE_GATE SAVE_SLOT_AFTER name=(\S+) tick=(\d+)
 # slot k's blueprints, own companies, 50 a row: part I/N of COUNT; 'error': the probe could not read them all
 SAVE_SLOT_BLUEPRINTS = re.compile(r'NATIVE_GATE SAVE_SLOT_BLUEPRINTS name=(\S+) tick=(\d+) slot=([2-8]) part=(\d{1,4})/(\d{1,4}) of=(\d{1,5}) '
                                   r'wares=([A-Za-z0-9_,]{1,8000}) at=\d+')
+# the stations whose prices slot k's company remembers, 100 a row, 'station:until' in hex (row 544): part I/N of COUNT; 'none'
+SAVE_SLOT_PRICES = re.compile(r'NATIVE_GATE SAVE_SLOT_PRICES name=(\S+) tick=(\d+) slot=([2-8]) part=(\d{1,4})/(\d{1,4}) of=(\d{1,5}) '
+                              r'prices=(none|[0-9a-f]{1,16}:[0-9a-f]{16}(?:,[0-9a-f]{1,16}:[0-9a-f]{16}){0,99}) at=\d+')
 ACTIVE = re.compile(r'([1-9]\d{0,4}):([A-Za-z0-9_]{1,40}|-)')   # slot k's active mission: its place in the list and its type
 MILESTONE_REACHED = re.compile(r'NATIVE_GATE MILESTONE reached name=(\S+) age=(\S+) due=(\d+) save=(\S+)')
 MILESTONE_NAME = re.compile(r'([a-z][a-z0-9_]{0,31})-M(\d{1,3})-slot([1-8])')
@@ -891,6 +894,7 @@ class Collector:
         self.players = {}                                  # a person's saves: name -> what its sidecar says
         self.slot_rows, self.reached = {}, {}              # (client, name, tick) -> {slot: row}; name -> reached row
         self.blueprint_parts = {}                          # (client, name, tick, slot) -> {part: wares}, until all are there
+        self.price_parts = {}                              # the same with the stations whose prices are remembered
         self.zipper = Gzipper()                            # raw saves (.xml) gzipped off the steps
         self.owed, self.owed_at = {}, 0.0                  # records the disk did not take: path -> data; the next try
         self.trouble = self.game_trouble = False           # the disk does not take something of ours / of X4's: said once
@@ -1006,6 +1010,17 @@ class Collector:
                 if sorted(read) == list(range(1, int(parts) + 1)) and len(every) == int(count):
                     row['blueprints'] = sorted(set(every))
                     del self.blueprint_parts[(client, name, int(tick), int(slot))]
+            return True
+        match = SAVE_SLOT_PRICES.search(line)
+        if match:   # behind the slot's row, too: no list until every part is there
+            name, tick, slot, part, parts, count, got = match.groups()
+            row = (self.slot_rows.get((client, name, int(tick))) or {}).get(int(slot))
+            if row is not None:
+                read = self.price_parts.setdefault((client, name, int(tick), int(slot)), {})
+                read[int(part)] = [] if got == 'none' else got.split(',')
+                if sorted(read) == list(range(1, int(parts) + 1)) and sum(map(len, read.values())) == int(count):
+                    row['prices'] = [' '.join(read[i]) for i in sorted(read) if read[i]]
+                    del self.price_parts[(client, name, int(tick), int(slot))]
             return True
         match = SAVE_SLOT_AFTER.search(line)
         if match:   # the read nearest the save wins: an item spent or gained between the row and the save is as saved

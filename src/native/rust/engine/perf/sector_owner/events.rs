@@ -32,10 +32,10 @@ use super::hearers::Lists;
 use super::reached::{Place, reached};
 use super::values::{self, Maker, Reader, VALUE, Writer};
 use super::{
-    Decides, afoot, answers, asks, at_once, attention, bails, boarding_waits, budgets, builders, clicks,
-    crossed, decides, expands, hired, hulls, hurt, last_near, late, leave, local, looks, persons, picked,
-    region_things, remains, script_ends, sent, sights, spoken, theirs, touched, turns, underway, wrote,
-    zones,
+    Decides, afoot, aimed, answers, asks, at_once, attention, bails, boarding_waits, budgets, builders,
+    clicks, crossed, decides, expands, handed_near, hired, hulls, hurt, last_near, late, leave, local, looks,
+    persons, picked, region_things, remains, script_ends, sent, sights, spoken, theirs, touched, tunnel_ends,
+    turns, underway, wrote, zones,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::determinism::creation::world_created::CREATED_BIT;
@@ -60,7 +60,7 @@ const WHOLE: usize = 1 << 21;
 /// Words of the lists of scripts.
 const LISTS_ROOM: usize = 1 << 17;
 /// Words before an event's values: how many follow in all, the sector it came from (two; 0: not known), the keyword, the
-/// step it happened in, how many words the values take, with what stands in front of them (`hurt`, `picked`, `sights`).
+/// step it happened in, how many words the values take, with what stands in front of them (`hurt`, `picked`, `sights`, `aimed`).
 pub(super) const HEAD: usize = 6;
 /// Words that name a script that is to hear it: key (two), how and in whose name (`NAME`), path (two).
 pub(super) const HEARER: usize = 5;
@@ -463,7 +463,10 @@ pub(crate) fn hold(script: Address) -> bool {
         // every PC's heard the site itself
     } else if is_a_strangers(script) {
         count(&PERSONS_ALONE);
-    } else if boarding_waits::lays_aside(script) || at_once::is_of_one_gone(script) {
+    } else if boarding_waits::lays_aside(script)
+        || at_once::is_of_one_gone(script)
+        || tunnel_ends::is_its_end(script)
+    {
         // counted there
     } else if crossed::is_silent(script) {
         count(&crossed::SILENCED);
@@ -491,6 +494,7 @@ pub(crate) fn hold(script: Address) -> bool {
             last_near::settle(script);
             note_passage(script, WRITTEN);
             wrote::heard(script, wrote::WRITTEN);
+            handed_near::heard(script);
             at_once::heard(script);
             zones::heard(script);
             return false;
@@ -504,6 +508,7 @@ pub(crate) fn hold(script: Address) -> bool {
                 note_passage(script, HEARD);
                 wrote::heard(script, 0);
                 touched::heard();
+                handed_near::heard(script);
                 at_once::heard(script);
                 zones::heard(script);
                 return false;
@@ -550,8 +555,10 @@ pub(super) fn nearness(script: Address) -> Option<(Decides, u64)> {
         return None;
     }
     let (_, object) = about(script)?;
-    Some(in_sector(local::sector_key(object.value())))
-        .filter(|&(who, _)| is_told(keyword, attention::is_on(), who))
+    let sector = local::sector_key(object.value());
+    // In the moment a sector changes hands it has nobody, and its owner tells all the same.
+    let who = if crossed::SILENT.contains(&keyword) { handed_near::decides(sector) } else { decides(sector) };
+    Some((who, sector)).filter(|&(who, _)| is_told(keyword, attention::is_on(), who))
 }
 
 /// See `nearness`: such an event is for the owner to tell; `is_apart`: each PC counts the views of its own places alone.
@@ -760,6 +767,7 @@ fn write(room: &[Cell<u32>], sector: u64, keyword: u32, script: Address) -> Opti
     hurt::beside(&mut out, sector, things);
     picked::beside(&mut out, sector, keyword, things[0]);
     sights::beside(&mut out, sector, keyword, things[0]);
+    aimed::beside(&mut out, keyword, script);
     for i in 0..VALUES {
         out.value(script.offset(FIRST + i * VALUE));
     }
@@ -986,9 +994,10 @@ fn tell_whole(maker: &Maker, event: Option<Event<'_>>, is_last: bool) {
     let whole = event.and_then(|event| {
         let (left, rest) = hurt::split(event.values)?;
         let (holds, rest) = picked::split(event.keyword, rest)?;
-        Some((left, holds, sights::split(event.keyword, rest)?, event))
+        let (seen, rest) = sights::split(event.keyword, rest)?;
+        Some((left, holds, seen, aimed::split(event.keyword, rest)?, event))
     });
-    let Some((left, holds, (seen, values), Event { keyword, since, mut hearers, .. })) = whole else {
+    let Some((left, holds, seen, (meant, values), Event { keyword, since, mut hearers, .. })) = whole else {
         count(&LOST);
         return;
     };
@@ -1013,7 +1022,7 @@ fn tell_whole(maker: &Maker, event: Option<Event<'_>>, is_last: bool) {
             }
         }
     };
-    hurt::as_then(left, is_last, || picked::as_then(holds, all));
+    hurt::as_then(left, is_last, || picked::as_then(holds, || aimed::as_told(meant, all)));
 }
 
 /// An event as `write` and `join` leave it.
@@ -1022,7 +1031,7 @@ pub(super) struct Event<'a> {
     pub(super) keyword: u32,
     /// The step it happened in.
     pub(super) since: u32,
-    /// How it stood with what it is about (`hurt::split`, `picked::split`, `sights::split`), and the four values.
+    /// How it stood with what it is about (`hurt`, `picked`, `sights`, `aimed`: `split`), and the four values.
     pub(super) values: &'a [u8],
     /// The scripts that are to hear it.
     pub(super) hearers: Reader<'a>,

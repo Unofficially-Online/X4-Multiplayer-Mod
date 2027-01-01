@@ -14,7 +14,12 @@
 //! main thread, where nothing can be told, so the finds wait for the owner's next message.
 //! When the place a player is in gets an owner, another one or none, a scan that has begun begins anew on every PC: how far
 //! it was only its owner knows. The noise of a leak that was near ends, for X4 makes it of what its last scan found.
-//! That the leak itself goes needs nothing here: a script all PCs run does it when it hears of the unlocking (`happened`).
+//! That the leak itself goes needs nothing here: a script all PCs run does it when it hears of the unlocking (`happened`; whose
+//! word that is: `theirs`, `LEAKS`).
+//! X4 MARKS A LEAK AS OPEN ON THE PC THAT SCANNED IT, and there alone (READING, 0x71cf10). A save keeps that mark (0x650cd0), the
+//! list of offers leaves out what hangs on a closed leak (0x114f180), and a scan looks for closed ones: behind a Resync from
+//! another PC's save, or when the place had another owner, the leak could be opened once more. Now that is told, too (`OPENED`).
+//! `sown_sc_opened`: so many, the same on every PC.
 //! Not covered: when each PC's radars last saw a station's offers (`+0x7410`) is its own; a player in a place of another
 //! player's PC does not see the deep scan's bar move and does not hear the sound of a leak that was found.
 //! `sown_sc_sum` is made of all that was done by record: equal on all PCs. `X4MP_SECTOR_SCANS=1`, the host's, for a test:
@@ -28,11 +33,12 @@ use x4::{Address, Cell, Row, gate, guard, image, lockstep, net};
 use super::events::count;
 use super::known::Finds;
 use super::near::Rule;
+use super::passes::is_leak;
 use super::stores;
 use super::trade::sites::{self, Site};
 use super::values::{self, Reader};
 use super::wanted::x4s;
-use super::{Decides, PLAN, built, decides, leave, local, news, owner_now, records, told};
+use super::{Decides, PLAN, built, decides, leave, local, news, owner_now, price_memory, records, told};
 use crate::determinism::attention::view_points::PLAYERS_MAX;
 use crate::players::slots::pilot_slots;
 
@@ -52,8 +58,12 @@ const SHARE: u32 = 4;
 const PLAN_OF: u32 = 5;
 /// a deep scan is over,
 const OVER: u32 = 6;
-/// the player has gone too far from the station that gave wares which vanish then.
+/// the player has gone too far from the station that gave wares which vanish then,
 const GONE: u32 = 7;
+/// a station has left the sight of a company's radars (`price_memory`),
+const SIGHT: u32 = 8;
+/// the player has opened a leak.
+const OPENED: u32 = 9;
 
 /// X4's functions for the gifts of a leak: when the station gives the next one,
 pub(super) const BONUS: u32 = 0x72_5140;
@@ -97,6 +107,12 @@ const POCKET: usize = 0x8_a5f0;
 const LEVELS: usize = 0x1_3000;
 /// and a level in a node of that.
 const LEVEL: usize = 0x28;
+/// X4's event that says so (the table of U::SignalUnlockFinishedEvent), and where it has the leak's runtime ID;
+const IS_DONE: u32 = 0x2ba_6720;
+/// see `IS_DONE`
+const ITS_LEAK: usize = 0x18;
+/// and X4's mark in a leak that is open.
+const MARK: usize = 0x2e0;
 /// X4's "no time".
 const NEVER: f64 = -1.0;
 /// X4's "no leak is near".
@@ -137,6 +153,8 @@ static GIVEN: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicU64 = AtomicU64::new(0);
 /// players who went too far from a station that gave wares which vanish,
 static EMPTIED: AtomicU64 = AtomicU64::new(0);
+/// leaks opened,
+static OPENS: AtomicU64 = AtomicU64::new(0);
 /// scans begun anew under another owner,
 static ANEW: AtomicU64 = AtomicU64::new(0);
 /// and one number made of all that was done.
@@ -206,7 +224,7 @@ pub(super) fn forget() {
     SAID.clear();
     SAID_GONE.clear();
     OWNERS.iter().for_each(|owner| owner.store(0, Relaxed));
-    for sum in [&LEARNT, &GIVEN, &ENDED, &EMPTIED, &ANEW, &SUM] {
+    for sum in [&LEARNT, &GIVEN, &ENDED, &EMPTIED, &OPENS, &ANEW, &SUM] {
         sum.store(0, Relaxed);
     }
 }
@@ -302,6 +320,27 @@ fn send(what: u32, player: Address, about: Option<u64>, numbers: [u64; 2], name:
         });
     count(if is_sent { &TOLD } else { &UNSENT });
     is_sent
+}
+
+/// X4's scan of the player at `player` posts `event` on them. Does it say that a leak is open? X4 has marked that leak then,
+/// here, and where this PC alone scans for the player the others hear of it.
+pub(crate) fn posts(player: Address, event: Address) {
+    if !tells(player) || event.read::<Address>() != Some(image::address(IS_DONE)) {
+        return;
+    }
+    let leak = event.offset(ITS_LEAK).load_plain::<u64>();
+    send(OPENED, player, leave::key_told(leak), [0; 2], &[]);
+}
+
+/// Tell that the station with the key `station` has left the sight of the `company`.
+pub(super) fn tells_sight(station: u64, company: u32) -> bool {
+    gate::on_frame_thread()
+        && news::send(|out| {
+            out.word(CODE);
+            out.word(SIGHT);
+            out.long(station);
+            out.word(company);
+        })
 }
 
 /// A leak of `station`'s gives the player at `player` something, here. True: that was told, and comes with the record.
@@ -560,6 +599,12 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
     if what == FOUND {
         return learn(from);
     }
+    if what == SIGHT {
+        let (station, company) = (from.long()?, from.word()?);
+        add([station, company.into(), SIGHT.into(), 0]);
+        price_memory::go(station, company);
+        return Some(&LISTS);
+    }
     let [who, about, much, more] = [from.long()?, from.long()?, from.long()?, from.long()?];
     let name = from.letters()?;
     add([who ^ u64::from(what), about, much, more ^ values::hash(name)]);
@@ -570,6 +615,13 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
         SAID.take(runtime_of(player));
         OVERS.put((runtime_of(player), about, much as u32));
         return Some(&ENDED);
+    }
+    if what == OPENED {
+        // A script may have taken it away by now.
+        if let Some(leak) = leave::here(about).filter(|&own| is_leak(own)) {
+            leak.offset(MARK).store_plain::<u8>(1);
+        }
+        return Some(&OPENS);
     }
     if what == GONE {
         SAID_GONE.take(runtime_of(player));
@@ -620,7 +672,7 @@ fn learn(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
     Some(&LISTS)
 }
 
-/// The part of the `PERF_NEAR` row. The first seven are the same on every PC.
+/// The part of the `PERF_NEAR` row. The first eight are the same on every PC.
 pub(super) fn fields(row: &mut Row<'_>) {
     for (name, value) in [
         ("sown_sc_learnt", &LEARNT),
@@ -628,6 +680,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
         ("sown_sc_given", &GIVEN),
         ("sown_sc_ended", &ENDED),
         ("sown_sc_emptied", &EMPTIED),
+        ("sown_sc_opened", &OPENS),
         ("sown_sc_anew", &ANEW),
     ] {
         row.u64(name, value.load(Relaxed));

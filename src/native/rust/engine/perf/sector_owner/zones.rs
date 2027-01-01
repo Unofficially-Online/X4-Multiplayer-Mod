@@ -55,6 +55,16 @@
 //!   for something new and its owner has no longer (`put_down::is_left`): at the last turns, and at the hand-over and the
 //!   opening. The cell takes the one that was told, or on all PCs in one step a new one. Until then both lie in one place, and
 //!   X4 takes the first in its sector's list, where what has no name stands last (`kids`).
+//! ONE SOMEBODY IS IN STAYS AS THE SECTOR OPENS, AND GETS ONE NAME ON EVERY PC THEN. MEASURED (row 571, r60on-dayA-0595w13-1): player
+//! 1 jumped into player 2's sector, which flew behind its hand-over, and in that step, 19,657, the thread made 48 such zones
+//! around that player on both PCs, behind the list of the first look. The sector was equal at once and opened in 19,696, 47 of them
+//! went on both, and in the last one was player 1's ship: a zone with its owner's name on PC 2 and with none on PC 1, and the game
+//! parted in that step. In the hour of 0595w10 the same came at the same jump, 40 zones, and nobody was in one. So each that
+//! stays gets the name of its place, made of the step, the sector and where it lies (`gets_name`, as `put_down` names what is
+//! new), and its owner gives up the one that PC had for it. It also holds for who flies into one in the last steps before the
+//! opening, which one look more would not see. `sown_zo_field_left`: field zones that stayed so, `sown_zo_field_named` those that
+//! got a name, `_sum` a number of these names: all the same on every PC, and the last two say that this stands.
+//! `X4MP_FIELD_ZONE_NAMES=0`: none gets one, for the red game; the same on every PC.
 //! ONE WITHOUT A RECORD. A turn is made of what is written down of each object, and nothing is of a zone that has no movement of
 //! its own. MEASURED (hl07-loop): two of them went on their owner's PC, he told nobody, no proof and no answer of the others
 //! named them, all three looks did, and the sector opened with them on one PC. So a turn's reading gives each such zone a
@@ -94,8 +104,12 @@
 //! two players, parted in 7,746): b2bbc was put in 7,495 and its sector opened in 7,521; both times PC 1 alone renewed it
 //! (worked out of `sown_zo_ships_sum`), the PCs had it alike until 7,682, and at the next look it flew 160 m/s here and 198 there.
 //! So who is steered by such a controller gets one on every PC, and who is not loses one that was left over (`Again::ship`).
-//! `sown_zo_ships` counts those steered so, the same on every PC. `sown_zo_ships_given`: who had none, `sown_zo_ships_off`: what was
-//! left over, each PC's own; the first above 0 on one PC alone is the fault that came and was met. `X4MP_ENGINES_OF_ALL=0`: as before.
+//! `sown_zo_ships` counts those steered so, the same on every PC but for two kinds. Small ships X4 made on one PC alone for its
+//! own player's view are in it there, until they go. And a ship that is otherwise at a hand-over counts as it was then: the looks
+//! that find it, and the put, come behind it. MEASURED (loop3k-places-0595v-touch0, three PCs, worked back from `_ships_sum`): of
+//! 17 apart 16 were small civil ships of PC 1's alone, made 45 to 530 steps before, and one, 84d31, was found by the first look
+//! and put. `sown_zo_ships_given`: who had none, `sown_zo_ships_off`: what was left over, each PC's own; the first above 0 on one
+//! PC alone is the fault that came and was met. `X4MP_ENGINES_OF_ALL=0`: as before.
 //! ONE A SCRIPT LISTENS TO FOR ITS END stays while its sector has an owner (`is_awaited`). A faction's reconnaissance waits for
 //! the end of the place it is to look at, and that may be a zone X4 made for ships. Its owner's X4 let it go at once, the
 //! others had it until his next turn, and X4 takes a zone off its sector before it ends it, so the event was nobody's and each
@@ -127,10 +141,11 @@ use super::events::count;
 use super::held::Under;
 use super::plan::NAMED_MAX;
 use super::{
-    Decides, PLAN, books, built, craft, crossed, decides, empties, equal, events, hangs, leave, local,
-    open_zones, pilot, put_down, told, tows, travel, turns,
+    Decides, PLAN, books, built, craft, crossed, decides, empties, equal, events, hangs, leave, local, lone,
+    open_zones, pilot, put_down, share, told, tows, travel, turns, whereto,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
+use crate::determinism::creation::world_created;
 use crate::determinism::scripts::engine_event::ships_check;
 
 /// So many zones an owner told to be made and still has are remembered: see the head. Only X4's check of a zone and a turn that
@@ -185,8 +200,10 @@ pub(super) struct Again {
     sum: AtomicU64,
 }
 
+/// X4's kind of the event for a look whether something may go: a zone, or a piece of a rock.
+pub(super) const CHECK: i32 = 0xec;
 /// A zone: X4 looks whether it may go.
-pub(super) static CHECKS: Again = Again::new(0xec, kill_check_event::global::VTABLE.rva, (1.0, 60.0));
+pub(super) static CHECKS: Again = Again::new(CHECK, kill_check_event::global::VTABLE.rva, (1.0, 60.0));
 /// 0: only a ship that has such an event gets it anew.
 const OF_ALL_SWITCH: &CStr = c"X4MP_ENGINES_OF_ALL";
 static OF_ALL: AtomicBool = AtomicBool::new(true);
@@ -399,6 +416,12 @@ static GIVEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// 0: a zone goes whoever listens to it.
 const AWAITED_SWITCH: &CStr = c"X4MP_ZONES_AWAITED";
 static IS_AWAITED: AtomicBool = AtomicBool::new(true);
+/// The switch for the names of the field zones that stay as their sector opens: see the head.
+const FIELD_SWITCH: &CStr = c"X4MP_FIELD_ZONE_NAMES";
+/// It is on.
+static IS_FIELD_NAMED: AtomicBool = AtomicBool::new(true);
+/// Field zones that stayed, those of them that got a name, and one number of these names: see the head.
+static FIELD: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Looks at which an empty zone stayed as a script listens for its end,
 static AWAITED: AtomicU64 = AtomicU64::new(0);
 /// and the key of the last one.
@@ -606,6 +629,9 @@ fn gone(runtime: u64) {
     {
         return;
     }
+    if !empties::is_empty(own) {
+        lone::turned(own);
+    }
     end(own, now);
 }
 
@@ -688,7 +714,25 @@ pub(super) fn end_untold(sector: u64, late: bool, is_looked_at: bool, alone: Und
             end(own, now);
         } else {
             count(&LEFT);
+            if late && MADE.has(runtime_of(own)) {
+                gets_name(own, sector);
+            }
         }
+    }
+}
+
+/// Every PC, in the step the sector with the key `sector` opens: the zone at `own` of a rock field stays, for somebody is in it,
+/// and it gets the name of its place. One its owner alone had for it goes.
+fn gets_name(own: Address, sector: u64) {
+    let [left, named, sum] = &FIELD;
+    count(left);
+    let place = leave::here(sector).and_then(|space| share::place_in(own, space));
+    let Some(place) = place.filter(|_| IS_FIELD_NAMED.load(Relaxed)) else { return };
+    let (runtime, name) = (runtime_of(own), put_down::name_at(gate::tick(), sector, place));
+    world_created::lets_go(runtime);
+    if world_created::adopt(runtime, name) {
+        count(named);
+        sum.fetch_add(lockstep::mix(name), Relaxed);
     }
 }
 
@@ -720,17 +764,17 @@ pub(super) fn is_full(many: usize) -> bool {
 
 /// Every PC, in the step the owner of `sector` ends his untold zones in: those that go by no name go, too. Each PC made them for
 /// itself while the sector had an owner, so they have a number of its own; one that every PC made together has another number.
-/// So do those made for something new that he has not told (`put_down::is_left`).
-pub(super) fn end_strays(sector: u64) {
+/// So do those made for something new that he has not told (`put_down::is_left`). `opens`: in this step the sector is everybody's.
+pub(super) fn end_strays(sector: u64, opens: bool) {
     let is_left = |own: Address| key_at(own).is_none() || put_down::is_left(own, sector);
     let found = leave::here(sector).zip(now()).filter(|_| super::requested());
-    let Some((sector, now)) = found else { return };
+    let Some((space, now)) = found else { return };
     let is_zone =
         |own: Address| own.component().and_then(|own| own.is_class(zone::CLASS_ZONE as i32)) == Some(true);
     let is_stray = |&own: &Address| is_zone(own) && is_own(runtime_of(own)) && !goes(own) && is_left(own);
     let mut all = [0u64; GO_MOST];
     let mut many = 0;
-    for own in built::children(sector).filter(is_stray) {
+    for own in built::children(space).filter(is_stray) {
         match all.get_mut(many) {
             Some(place) => {
                 *place = runtime_of(own);
@@ -745,6 +789,9 @@ pub(super) fn end_strays(sector: u64) {
             end(own, now);
         } else {
             count(&LEFT);
+            if opens && key_at(own).is_none() && whereto::is_of_a_field(runtime_of(own)) {
+                gets_name(own, sector);
+            }
         }
     }
 }
@@ -862,6 +909,12 @@ pub(super) fn handed(objects: &[Cell<u64>], opens: bool) {
     drifting(objects, opens);
 }
 
+/// X4 looks at the game time `due` whether the live `thing` may go, and at no other time.
+pub(super) fn looks_at(thing: Address, due: f64) {
+    books::cancel(thing, &[CHECK]);
+    CHECKS.plan(thing, due);
+}
+
 /// What is `on_a_rope` is not looked at yet: its sector is handed over and not opened.
 pub(super) const fn waits(on_a_rope: bool, opens: bool) -> bool {
     on_a_rope && !opens
@@ -974,10 +1027,12 @@ pub(super) fn forget() {
         .chain(&GIVEN)
         .chain([&BACK, &LOADS, &AWAITED, &AWAITED_LAST])
         .chain(&HEARD)
+        .chain(&FIELD)
         .for_each(|own| own.store(0, Relaxed));
     ODD.iter().for_each(|own| own.store(0, Relaxed));
     let mut text = [0u8; 4];
-    for (own, name) in [(&OF_ALL, OF_ALL_SWITCH), (&IS_AWAITED, AWAITED_SWITCH)] {
+    let switches = [(&OF_ALL, OF_ALL_SWITCH), (&IS_AWAITED, AWAITED_SWITCH), (&IS_FIELD_NAMED, FIELD_SWITCH)];
+    for (own, name) in switches {
         own.store(net::environment_variable(name, &mut text) == 0 || text[0] != b'0', Relaxed);
     }
     SINCE.iter().for_each(|since| since.store(0, Relaxed));
@@ -1063,6 +1118,13 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     row.hex_u64("sown_zo_awaited_last", AWAITED_LAST.load(Relaxed));
     let [heard, sum] = HEARD.each_ref().map(|own| own.load(Relaxed));
     row.u64("sown_zo_heard", heard).hex_u64("sown_zo_heard_sum", sum);
+}
+
+/// The part of the `PERF_NEXT` row: the same on every PC.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    let [left, named, sum] = FIELD.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_zo_field_left", left).u64("sown_zo_field_named", named);
+    row.hex_u64("sown_zo_field_named_sum", sum);
 }
 
 /// The part of the `PERF_HANDS` row.

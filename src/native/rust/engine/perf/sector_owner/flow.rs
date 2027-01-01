@@ -12,7 +12,8 @@
 //! MEASURED (owntug6-0570): PC 2 had the sector 98fcb since 717 and had begun its turn when its own player came in at 2,186; until
 //! 2,259 neither the ship beside them nor the player's docking, autopilot or SETA had a step. `sown_fl_beside`: such turns,
 //! `sown_fl_beside_not` those that stood all the same for a script; `sown_tu_stood_in`: steps in which a sector with a player in it
-//! stood still for a turn (`turns`), and the goal is 0. Each PC's own numbers. `X4MP_SECTOR_BESIDE=0`: as before.
+//! stood still for a turn (`turns`), and the goal is 0. Each PC's own numbers. `X4MP_SECTOR_BESIDE=0`: as before. Who comes from
+//! elsewhere, by a far jump, has the turn go on from then on (`turns::flows_from_now`).
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 

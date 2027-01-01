@@ -25,6 +25,7 @@
  *   native_gate_hit_claims   'victim' (default) | 'shooter' (also true) | 'first'; 'carry': Lua test carrier
  *   X4MP_HIT_HOLD            0 (default) | 1..200: a test's, hits wait until so many are there (resolve.h)
  *   X4MP_HIT_KEPT            1 (default) | 0 (kept.h); the same on every client
+ *   X4MP_HIT_BORDER          1 (default) | 0 (own_place.h); the same on every client
  *   X4MP_HIT_NAMES           1 (default) | 0 (names.h); the same on every client
  *   X4MP_HIT_THROUGH         0 (default) | 1 verify | 2 on (through.h); the same on every client
  * Needs native_gate_pilot_inputs with native_gate_pilot_source = 'wire', native_gate_world_identities and

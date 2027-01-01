@@ -1,8 +1,29 @@
 //! Tests of when the cells of rock fields are filled anew, and near whom nothing is put.
-use super::cells_anew::{Lives, Opened, change, forget, is_early, is_everyones, is_filled, notes, word_of};
+extern crate std;
+use std::vec::Vec;
+
+use x4::Address;
+use x4::data::region_store;
+
+use super::cells_anew::{
+    Lives, Opened, change, forget, is_early, is_everyones, is_filled, lays, notes, word_of,
+};
 
 /// The views of the players 1 and 2, bit slot - 1.
 const BOTH: u32 = 0b11;
+
+/// THE FAULT: the cells of a store lie by the way its view came, also when it was emptied, so each PC had them in another order and
+/// X4 gave the zones in them each other's numbers. X4 lays them anew itself once it is told that they have no places yet; no
+/// other word of the store is touched.
+#[test]
+fn a_store_that_begins_empty_is_laid_by_x4_itself() {
+    let mut store = [u64::MAX; 0x90 / 8];
+    lays(Address::new(store.as_mut_ptr() as usize));
+    let bytes: Vec<u8> = store.iter().flat_map(|own| own.to_le_bytes()).collect();
+    let touched: Vec<_> = (0..bytes.len()).filter(|&at| bytes[at] != u8::MAX).collect();
+    assert_eq!(touched, [region_store::proposed::GRID_LAID]);
+    assert_eq!(bytes[touched[0]], 0);
+}
 
 /// Two players meet and part: each change is one, and says who is new. The first pass of a session is none.
 #[test]

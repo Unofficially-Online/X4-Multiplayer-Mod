@@ -25,11 +25,15 @@
 //!
 //! In `PERF_YOUNG`: `sown_rl_held`, those all PCs have, as their owner knows, and `sown_rl_sum`, made of them and their steps: the
 //! same on every PC. `sown_rl_heard`: how often a told event named one, the same too; above 0 this was needed and stands. Each PC's
-//! own: `sown_rl_own`, those the others may lack. Goal 0: `sown_rl_late`, those X4 still had one step after we let go of them,
-//! for something else held them longer than `HELD`: scripts may find such a one on that PC alone; `sown_rl_full`: there was no room for
+//! own: `sown_rl_own`, those the others may lack. Goal 0: `sown_rl_full`: there was no room for
 //! one all PCs have, the same on every PC; `sown_rl_own_full`: for one of the others; and `sown_rl_lost`: those that were not found
 //! any more when we wanted to let go, so somebody took them out of the register. `sown_rl_most`: so many were held at one time, each
 //! PC's own; above 512 this room was needed.
+//! A LOOK, NO FAULT BY ITSELF: `sown_rl_late`, each PC's own, those X4 still had one step after we let go of them, for something
+//! else held them longer than `HELD`. MEASURED (78 games of the kits up to 0595u2, all logs, each up to its parting): above 0 in
+//! 37, 1 to 19 of 179 to 7,043 that were held; unlike on the PCs in 19 of these, and 12 of the 19 stayed in step to their end. What
+//! holds them no log says (INFERENCE: the longer explosion of something large, beside a player). A script that asks for such a one
+//! later than `HELD` finds it on that PC alone, and so does our own code then. Where PCs part over a dead one, look here first.
 //! A wreck X4 leaves is not late: it is not dead to X4 and lies there on every PC (`wrecks`). MEASURED (near54f-shots-dead, 0554f,
 //! both PCs): as long as they were counted, `sown_rl_late` was `sown_wr_done` of 600 steps before, to within two, in every row read.
 //! Not covered: a death told for a later time (`leave::dies_later`), and the ships that go down aboard another one

@@ -8,7 +8,8 @@
  * goes that belongs to no scene the ship hangs in, by X4's own function: all of them outside of a scene, all
  * but the first one in it. Of anything else in front nothing is changed; it is counted, and told by its kind.
  * What X4 draws at random with that is this PC's own, as in steers_of.h.
- * Not covered: a ship that has one at its owner is told without its way, and gets nothing here.
+ * A ship that has one at its owner is told without its way, and gets nothing here. So every PC takes them off in one
+ * step as well, where a sector gets an owner, where a ship crosses, and where a sector opens (perf/sector_owner/fronts.rs).
  * Included by own_snap.h, before steers_of.h. */
 
 /* MEASURED (names415-0586): ship 95ad3 was told from one highway into another at the turn of 6,419. It was not
@@ -65,6 +66,12 @@ static uint32_t own_snap_fronts_go(const unsigned char *object) {
     }
     return gone;
 }
+
+/* perf/sector_owner/fronts.rs Doors: what it does stands there */
+typedef struct {
+    uint32_t (*go)(const unsigned char *object);
+} own_snap_fronts_doors;
+extern void x4sown_fronts_by(const own_snap_fronts_doors *doors);
 
 /* Before the state `t` goes in, and before anything looks behind a scene's controller. `crosses`: of a ship that
  * crosses, or is told once more where it is; 0: of a sector. */

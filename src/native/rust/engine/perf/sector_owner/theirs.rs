@@ -79,6 +79,14 @@
 //! ended by itself before the signal came, and X4 does nothing then; PC 2's was still on, so the script ended it there.
 //! `sown_ev_drives_told` counts those: each PC's own, above 0 somewhere says that this stands. `X4MP_DRIVE_TOLD=0`: as before,
 //! for a counter-proof, the same on every PC.
+//! WHAT X4'S SCAN FOR LEAKS AND LOCKS TELLS THE PLAYER (`LEAKS`: an unlock begins, fails, is done, is impossible) is one of them, too.
+//! Where a player's place has an owner that PC alone scans for them (`scans`), and X4 posts these words on the player past its queue.
+//! What our code hands to the scripts that listen at player 1 for players 2 to 8 has its source (`late::at_once`); X4's own post, to
+//! the scripts that are that player's own, and for player 1 to all, has none, and was everybody's. MEASURED (a round on 0.29.9.3,
+//! both logs): player 2, in the suit, opened a leak of their story in 41,565; their PC alone heard the word 5e6 then (`sown_hx_by`),
+//! the story's step went on there alone and took a shared number, and the two parted in 41,566. Now the owner of the player's
+//! place, who did the scan, tells it, and all hear it in one step. `sown_ev_leaks` counts them in a place with an owner, once for
+//! every script that listened: each PC's own. `X4MP_LEAK_TOLD=0`, the same on every PC: as before, for the test that shows the fault.
 //! WHAT IS MADE FOR THE PLAYER'S COMPANY (`WORKS`: a building begins, a part or all of it is ready, a ship or a station stands, a
 //! ship is fitted, a module begins and ends what it makes, a bomb sticks, a wreck is taken in, a crew is hired) has no place
 //! either. X4 posts it on the thing, which says where it is, and once more on X4's player, whose first value it leaves empty,
@@ -153,6 +161,8 @@ const DEALS: [u32; 3] = [0x4f1, 0x4f2, 0x4f3];
 const DRIVES: [u32; 9] = [0x4fa, 0x58a, 0x58b, 0x58c, 0x58d, 0x5e0, 0x5e1, 0x5e2, 0x5e3];
 /// event_autopilot_deactivated, and event_autopilot_target_set, whose first value is the goal (0xcb8bd0, 0xcb8b20).
 const PILOTS: [u32; 2] = [0x59b, 0x59c];
+/// event_player_signal_unlock_started, _failed, _finished, _impossible: nothing, and the leak (0xcbadb0, 0xcbae60, 0xcbaf10, 0xcbb010).
+const LEAKS: RangeInclusive<u32> = 0x5e4..=0x5e7;
 /// What X4 signals to the ship's computer when the autopilot is off (0x72bb10).
 pub(super) const IS_OFF: &[u8] = b"autopilot_disengaged";
 /// What X4 signals to a player when an activity of theirs ends (0x9fd330).
@@ -193,6 +203,11 @@ static ASKS_IN_RECORDS: AtomicBool = AtomicBool::new(true);
 /// The same for `SHIP_HIT`.
 const HIT_SWITCH: &CStr = c"X4MP_SHIP_HIT_TOLD";
 static ASKS_AT_HITS: AtomicBool = AtomicBool::new(true);
+/// Those of `LEAKS` in a place with an owner, each once for every script that listened: this PC's own number.
+static LEAKS_OWNED: AtomicU64 = AtomicU64::new(0);
+/// The switch of `LEAKS`; on, unless it says 0.
+const LEAK_SWITCH: &CStr = c"X4MP_LEAK_TOLD";
+static ASKS_AT_LEAKS: AtomicBool = AtomicBool::new(true);
 
 /// Players whose start of a travel was put where their ship's stands,
 static STARTS: AtomicU64 = AtomicU64::new(0);
@@ -226,6 +241,11 @@ pub(super) fn is_deal(keyword: u32) -> bool {
 /// X4 tells a player of a drive, a mode or the autopilot of their own with this keyword.
 pub(super) fn is_drive(keyword: u32) -> bool {
     DRIVES.contains(&keyword) || PILOTS.contains(&keyword)
+}
+
+/// X4's scan for leaks and locks tells its player with this keyword.
+pub(super) fn is_leaks(keyword: u32) -> bool {
+    LEAKS.contains(&keyword)
 }
 
 /// The event `handler` hears is X4's signal to a ship's computer that the autopilot is off: its second value is that word.
@@ -264,7 +284,7 @@ fn of_a_landing(handler: Address) -> Option<(Decides, u64)> {
     Some(known)
 }
 
-/// The event tells of a drive, a mode or the autopilot of X4's player, whose place has an owner: who that is, and the sector.
+/// The event tells of a drive, a mode, the autopilot or a leak's scan of X4's player, whose place has an owner: who that is, and the sector.
 /// None: it is another event, or the place is everybody's.
 pub(super) fn of_a_drive(handler: Address) -> Option<(Decides, u64)> {
     if let Some(known) = of_a_landing(handler) {
@@ -272,7 +292,8 @@ pub(super) fn of_a_drive(handler: Address) -> Option<(Decides, u64)> {
     }
     let keyword = handler.offset(script_event_handler::EVENT_ID).read::<u32>()?;
     let is_said = says_off(handler);
-    if !is_said && !is_drive(keyword) {
+    let is_leaks = is_leaks(keyword) && ASKS_AT_LEAKS.load(Relaxed);
+    if !is_said && !is_leaks && !is_drive(keyword) {
         return None;
     }
     let player = scans::x4s_player();
@@ -282,6 +303,10 @@ pub(super) fn of_a_drive(handler: Address) -> Option<(Decides, u64)> {
     }
     if is_said {
         count(&OFF_SAID);
+        return Some(known);
+    }
+    if is_leaks {
+        count(&LEAKS_OWNED);
         return Some(known);
     }
     count(&DRIVES_OWNED);
@@ -388,7 +413,9 @@ pub(super) fn told(keyword: u32) {
 
 /// Another session begins.
 pub(super) fn forget() {
-    for (switch, is_on) in [(SWITCH, &ASKS_IN_RECORDS), (HIT_SWITCH, &ASKS_AT_HITS)] {
+    for (switch, is_on) in
+        [(SWITCH, &ASKS_IN_RECORDS), (HIT_SWITCH, &ASKS_AT_HITS), (LEAK_SWITCH, &ASKS_AT_LEAKS)]
+    {
         let mut text = [0; 4];
         let length = net::environment_variable(switch, &mut text);
         is_on.store(!(length == 1 && text[0] == b'0'), Relaxed);
@@ -409,6 +436,7 @@ pub(super) fn forget() {
         &IN_RECORDS,
         &STARTS,
         &STARTS_ELSE,
+        &LEAKS_OWNED,
     ]
     .iter()
     .for_each(|counter| counter.store(0, Relaxed));
@@ -451,6 +479,7 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
 /// The part of the `PERF_NOW` row.
 pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_ev_at_rocks", AT_ROCKS.load(Relaxed));
+    row.u64("sown_ev_leaks", LEAKS_OWNED.load(Relaxed));
 }
 
 /// For session/own_snap/drives_of.h.

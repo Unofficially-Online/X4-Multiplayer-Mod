@@ -30,11 +30,11 @@ const COUNT_OF: usize = 0x20;
 const CONNECTIONS: usize = 0xc0;
 /// A zone's boxes that never move: the list X4 made once, and the longer one some zones have, which X4 takes unless it
 /// is asked for the shorter one.
-const STILL: [usize; 2] = [0x3a0, 0x3a8];
+pub(super) const STILL: [usize; 2] = [0x3a0, 0x3a8];
 /// How many places are kept for somebody in a zone.
 const KEPT: usize = 0x3d8;
 /// The table's place for "is of this class or one below".
-const IS_A: usize = 0x11e0;
+pub(super) const IS_A: usize = 0x11e0;
 /// The table's place for "is of this very class".
 const IS_EXACTLY: usize = 0x11e8;
 /// The class of the zones whose own things X4 leaves out.
@@ -138,12 +138,12 @@ fn length(vector: usize) -> usize {
 }
 
 /// A word of a component.
-fn word(component: usize, at: usize) -> usize {
+pub(super) fn word(component: usize, at: usize) -> usize {
     Address::new(component).offset(at).load_plain()
 }
 
 /// X4's answer at `place` of the component's table for `class`.
-fn is(component: usize, place: usize, class: u32) -> bool {
+pub(super) fn is(component: usize, place: usize, class: u32) -> bool {
     let answers = Address::new(word(component, 0)).offset(place).load_plain::<Address>();
     answers.as_c_fn::<extern "C" fn(usize, u32) -> u8>().is_some_and(|ask| ask(component, class) != 0)
 }
@@ -170,16 +170,16 @@ fn key_of(question: &Question) -> Key {
     }
 }
 
-/// The things X4 puts first, in its order, into `WALKED`.
-fn walk(x4: &X4, zone: usize) -> usize {
-    let [begin, _, room] = WALKED.get();
-    WALKED.set([begin, begin, room]);
-    let inside = |space: usize| {
-        let block = word(space, CHILDREN);
-        if !is(space, IS_EXACTLY, LEFT_OUT) && block != 0 {
-            (x4.children)(block, WALKED.as_ptr() as usize, x4.filters[0], x4.filters[1], 0);
-        }
-    };
+/// X4's list of what stands still in the zone: the longer one where there is one, unless the `shorter` is asked for; 0: none.
+pub(super) fn still(zone: usize, shorter: bool) -> usize {
+    match (shorter, word(zone, STILL[1])) {
+        (false, longer) if longer != 0 => longer,
+        _ => word(zone, STILL[0]),
+    }
+}
+
+/// Every neighbour of the zone, in X4's order.
+pub(super) fn neighbours(x4: &X4, zone: usize, mut each: impl FnMut(usize)) {
     let connections = word(zone, CONNECTIONS);
     if connections != 0 {
         let walk = WALK.as_ptr() as usize;
@@ -188,11 +188,29 @@ fn walk(x4: &X4, zone: usize) -> usize {
             let connection = word(WALK.at(1), 0x20);
             let neighbour = if connection == 0 { 0 } else { word(connection, 0x18) };
             if neighbour != 0 {
-                inside(neighbour);
+                each(neighbour);
             }
             (x4.next)(walk);
         }
     }
+}
+
+/// Thing `i` of the last `walk`.
+pub(super) fn walked(i: usize) -> usize {
+    Address::new(WALKED.at(0)).offset(i * size_of::<usize>()).load_plain()
+}
+
+/// The things X4 puts first, in its order, into `WALKED`; how many.
+pub(super) fn walk(x4: &X4, zone: usize) -> usize {
+    let [begin, _, room] = WALKED.get();
+    WALKED.set([begin, begin, room]);
+    let inside = |space: usize| {
+        let block = word(space, CHILDREN);
+        if !is(space, IS_EXACTLY, LEFT_OUT) && block != 0 {
+            (x4.children)(block, WALKED.as_ptr() as usize, x4.filters[0], x4.filters[1], 0);
+        }
+    };
+    neighbours(x4, zone, inside);
     inside(zone);
     let [begin, end, _] = WALKED.get();
     (end - begin) / size_of::<usize>()
@@ -233,10 +251,7 @@ fn make(x4: &X4, question: &Question, key: Key) -> List {
     nobody.more[asked::DIRECTION] = UP.as_ptr() as u64;
     nobody.put(x4.search);
     list.vector = HANDED.at(0);
-    let still = match (key.flags[2], word(question.zone, STILL[1])) {
-        (0, longer) if longer != 0 => longer,
-        _ => word(question.zone, STILL[0]),
-    };
+    let still = still(question.zone, key.flags[2] != 0);
     let boxes = list.boxes();
     add(&MADE[LISTS_MADE], 1);
     add(&MADE[THINGS], own as u64);
@@ -274,6 +289,15 @@ pub(super) fn of(x4: &X4, question: &Question) -> Option<(List, bool)> {
     (!list.left).then_some((list, true))
 }
 
+/// The ship at whose dock the ship `asker` stands; 0: none, or it is no ship.
+pub(super) fn dock_of(x4: &X4, asker: usize) -> usize {
+    if is(asker, IS_A, SHIP) {
+        Address::new((x4.docked)(asker, DOCK.as_ptr() as usize)).load_plain::<usize>()
+    } else {
+        0
+    }
+}
+
 /// Where the asker's own box stands in `list`, and that of the ship at whose dock it is, as X4 looks for them.
 pub(super) fn outsiders(x4: &X4, list: &List, asker: usize) -> [Option<usize>; 2] {
     if asker == 0 {
@@ -283,11 +307,7 @@ pub(super) fn outsiders(x4: &X4, list: &List, asker: usize) -> [Option<usize>; 2
         let number = word(thing, NUMBER) as u64;
         (0..list.own).find(|&i| NUMBER_OF.at(list.first + i) == number)
     };
-    let dock = if is(asker, IS_A, SHIP) {
-        Address::new((x4.docked)(asker, DOCK.as_ptr() as usize)).load_plain::<usize>()
-    } else {
-        0
-    };
+    let dock = dock_of(x4, asker);
     let own = place(asker);
     [own, if dock == 0 { None } else { place(dock).filter(|&i| Some(i) != own) }]
 }

@@ -190,6 +190,22 @@ pub fn draws_of(f: &Frame, exit: u64) -> u32 {
     if dice::are_laid() { 0 } else { steps(f.seed.get(), exit) }
 }
 
+/// What the desync ring's row of the scope `f` says of its draws, `draws` of which were counted; None: it gets none. Where the
+/// word is laid anew behind every action it has the scripts every PC runs, and their handlers without a draw, too (`dice`).
+pub fn ring_draws(f: &Frame, draws: u32) -> Option<u32> {
+    let (source, state, kind) = (f.source.get(), f.state.get(), f.id.kind.get());
+    if !dice::are_laid() {
+        return draw_entry(draws, source, state, kind).then_some(draws);
+    }
+    let drew = dice::drawn_in(f.depth.get())?;
+    let counts = if source == SOURCE_RANGE { drew.max(1) } else { drew };
+    if !draw_entry(counts, source, state, kind) {
+        return None;
+    }
+    dice::note_row(f.id.owner.get(), f.id.detail.get());
+    Some(drew)
+}
+
 /// Tally a keyed scope that owned its stream: its kind, its draws and its key; a row when rows are on.
 pub fn count_keyed(f: &Frame, exit: u64) {
     let draws = draws_of(f, exit);
@@ -218,13 +234,12 @@ pub fn count_keyed(f: &Frame, exit: u64) {
     STATE.now.drawset.set(
         STATE.now.drawset.get().wrapping_add(mix(key ^ u64::from(draws).wrapping_mul(0x9e37_79b9_7f4a_7c15))),
     );
-    if STATE.rows.get() != 0
-        || (STATE.draw_ring.get() != 0 && draw_entry(draws, source, state, f.id.kind.get()))
-    {
+    let kept = if STATE.draw_ring.get() != 0 { ring_draws(f, draws) } else { None };
+    if STATE.rows.get() != 0 || kept.is_some() {
         if f.id.kind.get() == KIND_AI && f.id.name.at(0) == 0 {
             fill_ai_name(&f.id);
         }
-        count_row(f, exit, draws);
+        count_row(f, exit, kept.unwrap_or(draws));
     }
 }
 

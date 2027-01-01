@@ -594,6 +594,26 @@ static void test_own_snap_fronts(unsigned char *ship, unsigned char *scene, unsi
     /* it hangs in the zone, and the scene's is still in front: that goes, once */
     memcpy(ship + OWN_SNAP_PARENT_OFFSET, &road, 8);
     assert(!join_nav_agent(ship));
+    /* THE FAULT (row 614): who tells it finds what steers it no more than anyone else, so nothing is told of its way, and no
+     * record that goes in takes it off */
+    join_id_rec ids[1] = {{0x601, 0x31, WORLD_KEY_SAVED, 0}};
+    join_tables tells;
+    memset(&tells, 0, sizeof(tells));
+    tells.ids = ids;
+    tells.nids = 1;
+    own_snap_behind_ids(&tells);
+    assert(!join_nav_agent(ship));
+    own_snap_behind_end();
+    own_snap_fronts_off(&tells, 0);
+    assert(!test_oss_offs && test_oss_is(ship, road, front));
+    /* taken off by itself it is told as any other; and nothing is left to take */
+    assert(own_snap_fronts_go(ship) == 1 && test_oss_is(ship, road, own));
+    own_snap_behind_ids(&tells);
+    assert(join_nav_agent(ship) == agent);
+    own_snap_behind_end();
+    assert(!own_snap_fronts_go(ship) && test_oss_offs == 1);
+    test_oss_offs = 0;
+    memcpy(ship + JOIN_CONTROLLER, &front, 8);
     own_snap_fronts_off(&t, 0);
     assert(test_oss_offs == 1 && test_oss_is(ship, road, own) && join_nav_agent(ship) == agent);
     own_snap_fronts_off(&t, 1);
@@ -1217,17 +1237,17 @@ static void test_own_snap_boxes(void) {
     memcpy(station[1] + 0xca4u, &more, 4);
     assert(own_snap_boxes_of(5, station[0], boxes) && own_snap_boxes_of(5, station[1], again));
     assert(!own_snap_box_apart(&boxes[1], &again[1]) && own_snap_box_apart(&boxes[0], &again[0]) / 100u == 234u);
-    assert(!own_snap_box_put(station[1], &boxes[1], &apart) && !apart && own_snap_box_put(station[1], &boxes[0], &apart) == 1 &&
+    assert(!own_snap_box_put(station[1], &boxes[1], &apart, 1) && !apart && own_snap_box_put(station[1], &boxes[0], &apart, 1) == 1 &&
            apart / 100u == 234u && !memcmp(station[0], station[1], sizeof(station[0])));
     memcpy(station[1] + 0xc9cu, &rest, 4); /* the middle's fourth number, */
     memcpy(station[1] + 0xd5cu, &rest, 4); /* and the fourth length: that is a number */
     assert(own_snap_boxes_of(5, station[1], again) && !own_snap_box_apart(&boxes[0], &again[0]) &&
            own_snap_box_apart(&boxes[5], &again[5]) == UINT64_MAX);
-    assert(!own_snap_box_put(station[1], &boxes[0], &apart) && own_snap_box_put(station[1], &boxes[5], &apart) == 1 &&
+    assert(!own_snap_box_put(station[1], &boxes[0], &apart, 1) && own_snap_box_put(station[1], &boxes[5], &apart, 1) == 1 &&
            !memcmp(station[0], station[1], sizeof(station[0])));
-    assert(own_snap_box_put(other, &boxes[0], &apart) == -1);
+    assert(own_snap_box_put(other, &boxes[0], &apart, 1) == -1);
     boxes[1].which = OWN_SNAP_BOXES;
-    assert(own_snap_box_put(station[1], &boxes[1], &apart) == -1);
+    assert(own_snap_box_put(station[1], &boxes[1], &apart, 1) == -1);
     boxes[1].which = 1;
     /* they wait for the last part of the turn, and nothing else does */
     own_snap_boxes_list list = {NULL, 0, 0};
@@ -1242,13 +1262,50 @@ static void test_own_snap_boxes(void) {
     assert(!list.n);
     free(list.records);
 }
+/* A nav context and a module have four boxes each, told and put as a station's; a thing of another kind gets none of them. */
+static void test_own_snap_hung_boxes(void) {
+    static _Alignas(16) unsigned char things[2][2][1088];
+    static uintptr_t tables[2][OWN_SNAP_BOX_GETTER / 8u + 1u];
+    const uint32_t first[2] = {X4_OFF_NAV_CONTEXT_BOXES, X4_OFF_WALKABLE_MODULE_BOXES};
+    tables[0][OWN_SNAP_BOX_GETTER / 8u] = (uintptr_t)X4P(X4_RVA_NAV_CONTEXT_GET_BOUNDS);
+    tables[1][OWN_SNAP_BOX_GETTER / 8u] = (uintptr_t)X4P(X4_RVA_WALKABLE_MODULE_GET_BOUNDS);
+    for (unsigned kind = 0; kind < 2u; kind++) {
+        own_snap_box_rec boxes[OWN_SNAP_BOXES], again[OWN_SNAP_BOXES];
+        const uintptr_t table = (uintptr_t)tables[kind], of_other = (uintptr_t)tables[1u - kind];
+        unsigned char *const here = things[kind][0], *const there = things[kind][1];
+        uint64_t apart = 0;
+        for (unsigned at = first[kind]; at < first[kind] + 4u * 48u; at += 4u) {
+            const float number = (float)at;
+            memcpy(here + at, &number, 4);
+        }
+        memcpy(here, &table, 8);
+        memcpy(there, &table, 8);
+        assert(own_snap_boxes_of(5, here, boxes) == 4u && !own_snap_boxes_of(0, here, boxes));
+        assert(own_snap_boxes_of(5, here, boxes) == 4u && own_snap_boxes_of(5, there, again) == 4u);
+        for (uint32_t i = 0; i < 4u; i++) {
+            const unsigned at = first[kind] + i * 48u;
+            assert(boxes[i].which == (kind + 1u) * 16u + i && !memcmp(boxes[i].words, here + at, 36));
+            /* counted alone, then put, then alike */
+            assert(own_snap_box_put(there, &boxes[i], &apart, 0) == 1);
+            assert(!memcmp(again[i].words, there + at, 36));
+            assert(own_snap_box_put(there, &boxes[i], &apart, 1) == 1);
+            assert(own_snap_box_put(there, &boxes[i], &apart, 1) == 0);
+        }
+        assert(own_snap_boxes_of(5, there, again) == 4u && !memcmp(boxes, again, 4u * sizeof(boxes[0])));
+        boxes[0].which += 4u;
+        assert(own_snap_box_put(there, &boxes[0], &apart, 1) == -1); /* there is no fifth */
+        memcpy(there, &of_other, 8);
+        assert(own_snap_box_put(there, &boxes[1], &apart, 1) == -1);
+    }
+}
 /* What is left in a shield group when its last generator is shot down goes, and a group no part of its ship points to is full; no
- * other is touched. The ship 0x601, whose list has all of them, a part of it that was told, 0x701, and a generator without a
- * name, 0x602. */
-enum { TEST_DRY, TEST_DRY_HELD, TEST_HELD, TEST_LOOSE, TEST_NAMELESS, TEST_NO_RATE, TEST_GROUPS };
+ * other is touched. The ship 0x601, whose list has all of them, a part of it that was told, 0x701, a generator without a
+ * name, 0x602, and a part no record was told of, which only hangs on the ship. */
+enum { TEST_DRY, TEST_DRY_HELD, TEST_HELD, TEST_LOOSE, TEST_NAMELESS, TEST_NO_RATE, TEST_UNTOLD, TEST_GROUPS };
 static _Alignas(16) unsigned char test_drained_group[TEST_GROUPS][0x100];
 static const unsigned char *test_drained_list[TEST_GROUPS];
-static unsigned char test_drained_things[3][0x700];
+static unsigned char test_drained_things[4][0x700];
+static _Alignas(16) unsigned char test_drained_mods[0x30];
 static const double test_drained_left = 250.0, test_drained_hit = 4000.0, test_drained_room = 500.0;
 static void *test_drained_find(void *map, uint64_t runtime, unsigned mode) {
     (void)map;
@@ -1287,6 +1344,15 @@ static void test_drained_make(void) {
         memcpy(test_drained_things[i] + JOIN_SHIELD_GROUP, &test_drained_list[holds[i]], 8);
     }
     memcpy(test_drained_things[0] + JOIN_SHGR_LIST, list, 16);
+    /* X4's table of what hangs on a thing: blocks of lists */
+    static uintptr_t child[1], block[4], table[5];
+    child[0] = (uintptr_t)test_drained_things[3];
+    block[0] = (uintptr_t)child;
+    block[1] = block[2] = (uintptr_t)(child + 1);
+    table[1] = (uintptr_t)block;
+    table[2] = table[3] = (uintptr_t)(block + 4);
+    memcpy(test_drained_things[0] + X4_OFF_COMPONENT_CHILDREN, &(uintptr_t *){table}, 8);
+    memcpy(test_drained_things[3] + JOIN_SHIELD_GROUP, &test_drained_list[TEST_UNTOLD], 8);
 }
 /* The group `which` has `value`, since `changed`. */
 static int test_drained_has(unsigned which, double value, double changed) {
@@ -1332,26 +1398,38 @@ static void test_own_snap_drained(void) {
     assert(!t.nids);
     own_snap_drained_rest(&t);
     assert(test_drained_has(TEST_DRY, 0.0, 0.0) && test_drained_has(TEST_DRY_HELD, 0.0, 0.0));
-    /* and one with a generator that works, to which nothing points: full, or empty where nothing comes back */
-    assert(test_drained_has(TEST_LOOSE, test_drained_room, 0.0) && test_drained_has(TEST_NO_RATE, 0.0, 0.0));
-    /* what a part that was told, or its own generator, points to stays */
+    /* and one with a generator that works, to which nothing points, is full */
+    assert(test_drained_has(TEST_LOOSE, test_drained_room, 0.0) && test_drained_has(TEST_NO_RATE, test_drained_room, 0.0));
+    /* what a part that was told, or its own generator, points to stays; that of a part without a record is full on every PC */
     assert(test_drained_stays(TEST_HELD) && test_drained_stays(TEST_NAMELESS));
+    assert(test_drained_has(TEST_UNTOLD, test_drained_room, 0.0));
+    /* THE FAULT: where nothing comes back it was empty on the PC that had it worn, and full on the one that had it full */
+    test_drained_make();
+    memcpy(test_drained_group[TEST_NO_RATE] + JOIN_SHIELD_VALUE, &test_drained_room, 8);
+    own_snap_drained_rest(&t);
+    assert(test_drained_has(TEST_NO_RATE, test_drained_room, 0.0));
+    /* more room by what was built in, as X4 has it */
+    test_drained_make();
+    memcpy(test_drained_group[TEST_NO_RATE] + JOIN_SHIELD_MODS, &(const unsigned char *){test_drained_mods}, 8);
+    memcpy(test_drained_mods + 0x18, &(const float[3]){2.0f, 1.0f, 1.0f}, 12);
+    own_snap_drained_rest(&t);
+    assert(test_drained_has(TEST_NO_RATE, 2.0 * test_drained_room, 0.0));
     /* they are counted apart, and once */
     test_drained_make();
-    own_snap_drains(first, end, &held, 0, put);
-    assert(put[0] == 2 && put[1] == 2);
-    own_snap_drains(first, end, &held, 0, put);
-    assert(put[0] == 2 && put[1] == 2);
+    own_snap_drains(test_drained_things[0], first, end, &held, 0, put);
+    assert(put[0] == 2 && put[1] == 3);
+    own_snap_drains(test_drained_things[0], first, end, &held, 0, put);
+    assert(put[0] == 2 && put[1] == 3);
     /* a player's ship keeps what a part still has, though its generators are shot down, but not what nobody can hit */
     test_drained_make();
     memset(put, 0, sizeof(put));
-    own_snap_drains(first, end, &held, 1, put);
-    assert(put[0] == 1 && put[1] == 2 && test_drained_stays(TEST_DRY_HELD) && test_drained_has(TEST_DRY, 0.0, 0.0));
+    own_snap_drains(test_drained_things[0], first, end, &held, 1, put);
+    assert(put[0] == 1 && put[1] == 3 && test_drained_stays(TEST_DRY_HELD) && test_drained_has(TEST_DRY, 0.0, 0.0));
     /* X4MP_LOOSE_SHIELDS=0, the counter-proof: those without a generator alone */
     own_snap_loose_want = 0;
     test_drained_make();
     memset(put, 0, sizeof(put));
-    own_snap_drains(first, end, &held, 0, put);
+    own_snap_drains(test_drained_things[0], first, end, &held, 0, put);
     assert(put[0] == 2 && !put[1] && test_drained_stays(TEST_LOOSE) && test_drained_stays(TEST_NO_RATE));
     assert(own_snap_is_drained(most));
     memcpy(&most, &test_drained_room, 8);
@@ -2846,6 +2924,10 @@ static void test_osr_settle(uint64_t step) {
 static void test_osr_settle_nothing(uint64_t step) {
     assert(step == 1679);
 }
+static uint32_t test_osr_may_steer;
+static uint32_t test_osr_wheel_for(uintptr_t object) {
+    return object == (uintptr_t)test_osw[5].o ? test_osr_may_steer : 0u;
+}
 static int test_osr_steer(unsigned char *object) {
     const uintptr_t steers = (uintptr_t)X4P(JOIN_NAV_VTABLE);
     unsigned char *const own = test_osr_wheel, *const agent = test_osr_agent;
@@ -2871,6 +2953,12 @@ static int test_osr_numbers[2];
 static int32_t test_osr_chosen(uintptr_t object, uint64_t key, int32_t told) {
     assert(object == (uintptr_t)test_osw[5].o && key == 0x31 && (told == 0 || told == 5));
     return test_osr_choice;
+}
+/* Nobody is at the helm of a ship a player is in. */
+static int test_osr_crew;
+static int32_t test_osr_nobody(uintptr_t object) {
+    (void)object;
+    return test_osr_crew;
 }
 static int test_osr_give(unsigned char *agent, int model) {
     const uintptr_t table = (uintptr_t)X4P(model == 5 ? JOIN_SPLINE_VTABLE : JOIN_STEER_VTABLE);
@@ -2902,6 +2990,8 @@ static void test_own_snap_steers(void) {
     memcpy(slides, &vtable, 8);
     memcpy(ship + JOIN_CONTROLLER, &own, 8);
     own_snap_steer_make = test_osr_steer;
+    own_snap_wheel_for = test_osr_wheel_for;
+    test_osr_may_steer = 1;
     own_snap_model_make = test_osr_make;
     own_snap_zones_on = 1;
     way.portable = flight.portable = 0x31;
@@ -2993,6 +3083,11 @@ static void test_own_snap_steers(void) {
     memcpy(zone, &highway, 8);
     assert(!own_snap_ship_steers(0x31) && test_osr_steers == 2);
     memcpy(zone, &is_zone, 8);
+    /* THE FAULT of the public server, 45,751: a story moved its station into another sector, and X4 was to give it a wheel.
+     * Its body stands for good, and X4 ended */
+    test_osr_may_steer = 0;
+    assert(!own_snap_ship_steers(0x31) && test_osr_steers == 2);
+    test_osr_may_steer = 1;
     assert(own_snap_ship_steers(0x31) && test_osr_steers == 3 && own_snap_steers_made == 3);
     assert(!own_snap_ship_steers(0x31) && !own_snap_ship_steers(0x7fff) && test_osr_steers == 3 && test_osr_models == 3);
     memcpy(test_osr_agent + JOIN_AGENT_MODEL, &nothing, 8);
@@ -3007,6 +3102,10 @@ static void test_own_snap_steers(void) {
     memcpy(zone, &highway, 8);
     own_snap_steers_make(&t, 0);
     assert(test_osr_steers == 3);
+    test_osr_may_steer = 0; /* nor by what its owner told of it */
+    own_snap_steers_make(&t, 1679);
+    assert(test_osr_steers == 3);
+    test_osr_may_steer = 1;
     own_snap_steers_make(&t, 1679);
     assert(test_osr_steers == 4 && own_snap_steers_made == 4 && join_nav_agent(ship) == test_osr_agent);
     /* THE FAULT of docks19-start1, 2,072: the ship of a player was told as flown by hand, and X4 has chosen steering since */
@@ -3015,6 +3114,8 @@ static void test_own_snap_steers(void) {
     hands.portable = 0x31;
     hands.kind = JOIN_FLIGHT_NOMODEL;
     own_snap_hands_model = test_osr_chosen;
+    own_snap_hands_none = test_osr_nobody;
+    test_osr_crew = 0;
     own_snap_model_make = test_osr_give;
     test_osr_choice = 6;
     test_osr_models = 0;
@@ -3039,6 +3140,14 @@ static void test_own_snap_steers(void) {
     assert(!own_snap_hands_put(ship, test_osr_agent, &hands));
     hands.kind = JOIN_SPLINE_VTABLE;
     assert(own_snap_hands_put(ship, test_osr_agent, &hands) == -1 && test_osr_models == 6);
+    /* THE FAULT of r60on-server4-0595w28-1, 18,518 to 18,658: X4's pilot flies it with the player aboard, and it kept its own. It gets
+     * the one that is told, once; where none was told, or X4 is asked, it is as before */
+    test_osr_crew = 1;
+    assert(own_snap_hands_put(ship, test_osr_agent, &hands) == 1 && test_osr_models == 7 && test_osr_numbers[1] == 5);
+    assert(!own_snap_hands_put(ship, test_osr_agent, &hands) && test_osr_models == 7);
+    hands.kind = JOIN_FLIGHT_NOMODEL;
+    assert(!own_snap_hands_put(ship, test_osr_agent, &hands) && test_osr_models == 7);
+    own_snap_hands_none = x4sown_hands_none;
     own_snap_hands_model = x4sown_hands_model;
     own_snap_steers_settle = join_pord_drain;
     memcpy(zone, &what, 8);
@@ -3047,6 +3156,7 @@ static void test_own_snap_steers(void) {
     memcpy(ship + JOIN_CONTROLLER, was, 8);
     own_snap_steers_made = own_snap_models_made = 0;
     own_snap_steer_make = own_snap_steer_x4;
+    own_snap_wheel_for = x4sown_wheel_for;
     own_snap_model_make = own_snap_model_x4;
     own_snap_zones_on = zones_on;
 }
@@ -3397,10 +3507,10 @@ static void test_own_snap_awake(void) {
 /* A ship that nobody steers (own_snap/glides_of.h): the ship 0x31 of the walk's world was thrown out of a tube at its owner, and
  * here it has the dock's controller still. */
 static __attribute__((aligned(16))) unsigned char test_osg_alone[0xc0];
-static unsigned test_osg_makes, test_osg_did[OWN_SNAP_GLIDE_OUT_NOT + 1];
+static unsigned test_osg_makes, test_osg_did[OWN_SNAP_REST_INSIDE + 1];
 static int test_osg_refuses;
 static void test_osg_count(int32_t what) {
-    assert(what >= 0 && what <= OWN_SNAP_GLIDE_OUT_NOT);
+    assert(what >= 0 && what <= OWN_SNAP_REST_INSIDE);
     test_osg_did[what]++;
 }
 /* The last ship that did not get the controller of its way out: what moves it here, and why. */
@@ -3855,6 +3965,57 @@ static void test_own_snap_rests(void) {
     test_osr_is_ship = 0;
     own_snap_rest_put(NULL, &pose, NULL);
     assert(test_osr_did(2, 1, 2, 2) && test_osg_did_all(0, 0, 0));
+    /* THE FAULT (try13-crew-02993a, 13,555): the turn was read while the cube hung still in the ship that had pressed it, and
+     * goes in when it was thrown out: it has no zone for it, and where it holds still is told in the frame of the ship. So it
+     * drifts on, and so does one that was told in another zone. One that was told in this zone holds still. */
+    const own_snap_zone_rec there[2] = {{0x41, 0x30}, {0x31, 0x40}}, here = {0x31, 0x30};
+    memcpy(moves, &slows, 8);
+    memcpy(thing + JOIN_CONTROLLER, &by, 8);
+    own_snap_rest_turn(22, (const unsigned char *)there, 0, 1);
+    own_snap_glides_make(&t);
+    assert(test_osg_did[OWN_SNAP_REST_INSIDE] == 1 && test_osr_did(2, 1, 2, 2));
+    own_snap_rest_turn(22, (const unsigned char *)there, 2, 1);
+    own_snap_glides_make(&t);
+    assert(test_osg_did[OWN_SNAP_REST_INSIDE] == 2 && test_osr_did(2, 1, 2, 2) &&
+           own_snap_moved_by(thing) == X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE);
+    own_snap_rest_turn(22, (const unsigned char *)&here, 1, 1);
+    own_snap_glides_make(&t);
+    assert(test_osr_did(2, 1, 3, 2) && own_snap_moved_by(thing) == X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE);
+    memcpy(thing + JOIN_CONTROLLER, &by, 8);
+    own_snap_rest_turn(22, NULL, 0, 1);
+    own_snap_rest_inside_want = 0; /* the switch: as before */
+    own_snap_glides_make(&t);
+    assert(test_osg_did[OWN_SNAP_REST_INSIDE] == 2 && test_osr_did(2, 1, 4, 2));
+    own_snap_rest_inside_want = 1;
+    /* in a turn in parts the first one has the zones of all: a later one asks those, also when a whole piece came between, with
+     * its own, or a turn of another PC; behind the last part nothing is left of them, and a part whose first one is not known,
+     * or is another sector's, lets the thing hold still */
+    static const struct {
+        uint32_t slot;
+        uint64_t sector;
+        int begins, more, is_part, zones, is_inside;
+    } parts[] = {{2, 22, 1, 1, 1, 1, 0}, {2, 22, 0, 1, 1, 0, 0}, {2, 23, 0, 0, 0, 0, 1}, {3, 24, 1, 1, 1, 0, 1},
+                 {2, 22, 0, 1, 1, 0, 0}, {3, 24, 0, 1, 1, 0, 1}, {3, 25, 0, 1, 1, 0, 0}, {3, 24, 0, 0, 1, 0, 1},
+                 {3, 24, 0, 0, 1, 0, 0}, {2, 22, 0, 0, 1, 0, 0}, {2, 22, 1, 0, 1, 0, 1}, {2, 22, 0, 0, 1, 0, 0}};
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        const unsigned inside = test_osg_did[OWN_SNAP_REST_INSIDE], still = test_osg_did[OWN_SNAP_REST_STILL];
+        memcpy(thing + JOIN_CONTROLLER, &by, 8);
+        if (parts[i].is_part) {
+            own_snap_rest_part(parts[i].slot, parts[i].begins, parts[i].more);
+        }
+        own_snap_rest_turn(parts[i].sector, parts[i].zones ? (const unsigned char *)&here : NULL, (uint32_t)parts[i].zones,
+                           parts[i].begins);
+        own_snap_glides_make(&t);
+        own_snap_rest_turn_end();
+        if (parts[i].is_part) {
+            own_snap_rest_part_end(parts[i].more);
+        }
+        assert(test_osg_did[OWN_SNAP_REST_INSIDE] == inside + (unsigned)parts[i].is_inside);
+        assert(test_osg_did[OWN_SNAP_REST_STILL] == still + (unsigned)!parts[i].is_inside);
+    }
+    own_snap_rest_forget();
+    assert(!own_snap_rest_kept[2].records && !own_snap_rest_now && !own_snap_rest_told.on);
+    own_snap_rest_inside_want = -1;
     world_class_count = classes;
     memcpy(zone, zone_was, 8);
     memcpy(thing, was, sizeof(was));
@@ -3873,6 +4034,10 @@ static unsigned test_osb_emptied;
 static int test_osb_empty(unsigned char *model) {
     assert(model == test_osb_model);
     return ++test_osb_emptied != 4; /* the fourth: these are not X4's functions */
+}
+static int32_t test_osb_pilots_on;
+static int32_t test_osb_pilots(void) {
+    return test_osb_pilots_on;
 }
 static void test_osb_told(join_tables *told, join_splm_rec *way, join_splme_rec *piece, join_spline_rec *bend) {
     static const uint64_t whose[4] = {1, 0x31, 0x31, 0x7fff}; /* the first and the last are not here */
@@ -3926,7 +4091,7 @@ static void test_own_snap_bends(void) {
     memset(&t, 0, sizeof(t));
     /* THE FAULT: its owner's model had a way of two pieces, and here was another one, or none. Only what is here is left */
     test_osb_told(&told, way, piece, bend);
-    own_snap_bends_take(&told, &t, &had);
+    own_snap_bends_take(&told, &t, &had, 1);
     assert(test_osb_emptied == 1 && had.other == 1 && had.asked == 1 && !had.refused && had.sum);
     assert(t.nsplm == 1 && t.splm[0].portable == 0x31 && t.nsplme == 2 && t.splme[0].entry[0x10] == 2 &&
            t.splme[1].entry[0x10] == 3 && t.nsplmseg == 1 && t.splmseg[0].portable == 0x31);
@@ -3940,28 +4105,38 @@ static void test_own_snap_bends(void) {
     const uint64_t sum = had.sum;
     memcpy(test_osb_model, &linear, 8);
     test_osb_told(&told, way, piece, bend);
-    own_snap_bends_take(&told, &t, &had);
+    own_snap_bends_take(&told, &t, &had, 1);
     assert(test_osb_emptied == 1 && had.sum == sum && !had.other && !had.refused && !t.nsplm && !t.nsplme && !t.nsplmseg);
     memcpy(test_osb_model, &spline, 8);
-    /* a way the join cannot hold stays as it is on every PC, and so does a player's */
+    /* a way the join cannot hold stays as it is on every PC, and so does a player's in a sector's turn, or with the switch off */
     test_osb_told(&told, way, piece, bend);
     way[1].flags = JOIN_SPLM_UNCARRIED;
-    own_snap_bends_take(&told, &t, &had);
+    own_snap_bends_take(&told, &t, &had, 1);
     assert(test_osb_emptied == 1 && !had.refused && !t.nsplm);
     view_points[0] = x4_component_from_pointer(ship);
+    own_snap_bends_pilots = test_osb_pilots;
+    for (test_osb_pilots_on = 0; test_osb_pilots_on < 2; test_osb_pilots_on++) {
+        test_osb_told(&told, way, piece, bend);
+        own_snap_bends_take(&told, &t, &had, !test_osb_pilots_on);
+        assert(test_osb_emptied == 1 && !had.refused && !t.nsplm);
+    }
+    /* THE FAULT of the public server, 15,763: player 3 flew by autopilot, their ship was put twice, and its way stayed another
+     * one on each PC */
+    test_osb_pilots_on = 1;
     test_osb_told(&told, way, piece, bend);
-    own_snap_bends_take(&told, &t, &had);
-    assert(test_osb_emptied == 1 && !had.refused && !t.nsplm);
+    own_snap_bends_take(&told, &t, &had, 1);
+    assert(test_osb_emptied == 2 && had.other == 1 && !had.refused && t.nsplm == 1 && t.splm[0].portable == 0x31);
+    test_osb_emptied = 1;
     view_points[0] = view;
     /* one after the other; and where they could not be emptied nothing is written over what is there */
     for (unsigned i = 2; i < 5; i++) {
         test_osb_told(&told, way, piece, bend);
-        own_snap_bends_take(&told, &t, &had);
+        own_snap_bends_take(&told, &t, &had, 1);
         assert(test_osb_emptied == i && had.refused == (i == 4) && t.nsplm == (i != 4) && had.other == (i != 4));
     }
     own_snap_zones_on = 0;
     test_osb_told(&told, way, piece, bend);
-    own_snap_bends_take(&told, &t, &had);
+    own_snap_bends_take(&told, &t, &had, 1);
     assert(test_osb_emptied == 4 && !t.nsplm && !had.sum);
     own_snap_zones_on = zones_on;
     own_snap_bends_empty = own_snap_bends_x4;
@@ -3989,9 +4164,12 @@ static void test_own_snap_bends(void) {
     assert(own_snap_bends_look(&t) && own_snap_bends_look(&t) != look);
     memset(test_osb_model + 0xd4, 0, 4);
     assert(own_snap_bends_look(&t) == look);
-    /* a player's has none, nor one that flies no spline */
+    /* a player's has the same one, with the switch off none; nor has one that flies no spline */
     view_points[0] = x4_component_from_pointer(ship);
+    assert(own_snap_bends_look(&t) == look);
+    test_osb_pilots_on = 0;
     assert(!own_snap_bends_look(&t));
+    own_snap_bends_pilots = x4sown_bends_pilots;
     view_points[0] = view;
     memcpy(test_osb_model, &linear, 8);
     assert(!own_snap_bends_look(&t));
@@ -5323,6 +5501,25 @@ static void test_own_snap_drives(void) {
     assert(own_snap_hits_taken == hits_taken + 1 && !memcmp(engine + JOIN_ATTK_TIMES, attacked, 24) &&
            !memcmp(engine + JOIN_ATTK_ATTACKER, &nobody, 8) && !memcmp(engine + JOIN_ATTK_METHOD, &method, 4) &&
            own_snap_hits_sum(&t, &foes) == attacks && foes == named);
+    /* a ship that was hit behind the writing of a crossing, and never before: no record says so, and it goes back; what has a record,
+     * and what is no ship, does not */
+    unsigned char ship_was[8], hit_was[0x30];
+    const uintptr_t is_ship = (uintptr_t)X4P(join_attk_vt[0]);
+    memcpy(ship_was, ship, 8);
+    memcpy(hit_was, ship + JOIN_ATTK_ATTACKER, sizeof(hit_was));
+    memcpy(ship, &is_ship, 8);
+    memcpy(ship + JOIN_ATTK_TIMES, attacked, 24);
+    own_snap_drive_rec crosses[2] = {{.key = 0x31}, {.key = 0x41}};
+    own_snap_hit_rec said = {.key = 0x31, .mark = OWN_SNAP_HIT_MARK};
+    memcpy(engine + JOIN_ATTK_TIMES, attacked, 24);
+    memcpy(&crosses[1], &said, sizeof(said));
+    own_snap_hits_unsaid(crosses, 2);
+    assert(!memcmp(ship + JOIN_ATTK_TIMES, attacked, 24));
+    crosses[1] = (own_snap_drive_rec){.key = 0x41};
+    own_snap_hits_unsaid(crosses, 2);
+    assert(!memcmp(ship + JOIN_ATTK_TIMES, not_yet, 24) && !memcmp(engine + JOIN_ATTK_TIMES, attacked, 24));
+    memcpy(ship + JOIN_ATTK_ATTACKER, hit_was, sizeof(hit_was));
+    memcpy(ship, ship_was, 8);
     /* a turn leaves what is in another sector alone */
     memcpy(engine + JOIN_ATTK_TIMES, not_yet, 24);
     own_snap_drives_put(hits, 1, test_osw[2].o);
@@ -5408,10 +5605,28 @@ static void test_own_snap_bodies(void) {
         }
         /* and the thing's mark says whose, but for the scene */
         assert(!memcmp(there.marks, here.marks, sizeof(here.marks)) == (piece == OWN_SNAP_BODY_SCENE));
+        assert(!memcmp(there.speeds, here.speeds, sizeof(here.speeds)) == (piece != OWN_SNAP_BODY_SPEED));
         if (words[piece]) {
             *words[piece] ^= 1u;
         }
     }
+}
+/* One that came nowhere and is pushed all the same has its name; one that came somewhere has none, nor has one at
+ * rest, nor one whose zeros have a sign. */
+static void test_own_snap_body_rests(void) {
+    own_snap_body_sums there;
+    memset(&there, 0, sizeof(there));
+    join_body_rec rest = {.portable = 0x51, .which = 1};
+    own_snap_body_add(&rest, 5, &there);
+    rest.motion[1] = rest.motion[17] = 0x80000000u;
+    own_snap_body_add(&rest, 5, &there);
+    assert(!there.rests);
+    rest.motion[17] = 0x3f800000u;
+    own_snap_body_add(&rest, 5, &there);
+    rest.delta[2] = 0x3f800000u;
+    own_snap_body_add(&rest, 5, &there);
+    assert(there.rests == 1 && there.rest[0].key == 0x51 && there.rest[0].which == 1);
+    assert(!there.rest[0].speed && there.rest[0].push);
 }
 
 /* What a ship tows and when a wreck goes (own_snap/tows_of.h): the ship 0x31 of the walk's world and the thing 0x41 of the
@@ -5420,7 +5635,7 @@ static struct {
     uint64_t all[2], lists[OWN_SNAP_TOW_KIND][3], end[2], node[5], other[4];
     unsigned char controller[0xd0];
     unsigned begun, ended, stopped, claimed, emptied, unposted[2], posted[2];
-    unsigned is_rock, held, took, taken;
+    unsigned is_rock, is_crate, held, took, taken;
     uint64_t *waits; /* the count of what waits for the thing: X4 sets its end anew when a tow ends */
     uint64_t *ends;  /* and the moment of it */
     double due[2];
@@ -5431,6 +5646,7 @@ static unsigned char test_tow_gun[8];
 static int test_tow_class(const unsigned char *object, unsigned klass) {
     return klass == OWN_SNAP_TOW_GUN_CLASS ? object == test_tow_gun
            : klass == OWN_SNAP_HOLD_CLASS  ? test_tow.is_rock && object == test_osw[8].o
+           : klass == OWN_SNAP_HOLD_CRATE  ? test_tow.is_crate && object == test_osw[8].o
                                            : test_osd_class(object, klass);
 }
 static void test_hold_does(unsigned char *ship, unsigned char *rock, uint64_t key) {
@@ -5707,6 +5923,30 @@ static void test_own_snap_tows(void) {
     assert(test_tow.held == 1 && own_snap_holds_none == 2 && !own_snap_holder_of(thing));
     memcpy(thing + OWN_SNAP_PARENT_OFFSET, zone, 8);
     test_tow.is_rock = 0;
+    /* THE FAULT (row 572, crates572-0595w20): the same with a crate; without the switch nobody is told, and nobody hangs it */
+    test_tow.is_crate = 1;
+    for (int is_on = 0; is_on <= 1; is_on++) {
+        own_snap_crates_want = is_on;
+        own_snap_holds_taken = own_snap_holds_none = own_snap_holds_left = 0;
+        test_tow.held = test_tow.took = test_tow.taken = 0;
+        memcpy(thing + OWN_SNAP_PARENT_OFFSET, zone, 8);
+        assert(!own_snap_tow_rec_of(0x41, thing, &r)); /* it lies there: nothing to tell */
+        const uint64_t lies = own_snap_tows_sum(&t);
+        memcpy(thing + OWN_SNAP_PARENT_OFFSET, &below, 8);
+        assert((own_snap_holder_of(thing) == ship) == is_on);
+        assert(own_snap_tow_rec_of(0x41, thing, &r) == is_on && (own_snap_tows_sum(&t) != lies) == is_on);
+        if (is_on) {
+            assert(r.goes && r.thing == 0x31 && r.ends < 0.0 && r.looks < 0.0);
+            memcpy(thing + OWN_SNAP_PARENT_OFFSET, zone, 8);
+            own_snap_tows_put(&r, 1, NULL);
+            own_snap_tows_put(&r, 1, NULL);
+            assert(test_tow.held == 1 && test_tow.took == 1 && test_tow.taken == 1 && own_snap_holder_of(thing) == ship &&
+                   own_snap_holds_taken == 1 && !own_snap_holds_none);
+        }
+    }
+    memcpy(thing + OWN_SNAP_PARENT_OFFSET, zone, 8);
+    own_snap_crates_want = -1;
+    test_tow.is_crate = 0;
     own_snap_hold_does = own_snap_hold_does_native;
     own_snap_holds_taken = own_snap_holds_none = own_snap_holds_left = 0;
     /* THE FAULT (join70-friend): when a tow ended here X4 set when the wreck goes, and its owner has no such end */
@@ -6299,6 +6539,14 @@ static void test_own_snap_sums(void) {
     assert(!own_snap_ships_sum(gone + 1, 1, 7, &marks) && !marks);
     marks = 9;
     assert(!own_snap_ships_sum(gone, 2, 7, &marks) && !marks);
+    /* and a test's line has nothing of them */
+    uint64_t left[OWN_SNAP_SUM_PARTS];
+    memset(left, 9, sizeof(left));
+    assert(own_snap_ships_parts(left) == OWN_SNAP_SUM_PARTS);
+    for (unsigned i = 0; i < OWN_SNAP_SUM_PARTS; i++) {
+        assert(!left[i]);
+    }
+    assert(!own_snap_shields_left(OWN_SNAP_SHIELDS_LAST, left));
     own_snap_back_by();
     assert(!own_snap_back.ids && own_snap_turn.ids.nids == 3);
     own_snap_turn_end();
@@ -6367,7 +6615,9 @@ static void test_own_snap_walk(void) {
     test_own_snap_drained();
     test_own_snap_shield_names();
     test_own_snap_boxes();
+    test_own_snap_hung_boxes();
     test_own_snap_bodies();
+    test_own_snap_body_rests();
     test_own_snap_aboard();
     test_own_snap_gone();
     test_own_snap_brings();

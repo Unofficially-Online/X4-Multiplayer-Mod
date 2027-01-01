@@ -129,3 +129,17 @@ component, the part's own place where it does not. So a part that moves would hu
 other. Found by reading every caller of 0x74ccb0 (nine: three draw, one is a screen position, one a sound, the path
 mesh and the nav octree have their own cure, 0x74c545 is site 23); no game has shown it. It is site 29, `wave_part`,
 by the rule of site 23: the simulation gets the part at rest, the picture keeps X4's answer.
+
+## 2027-01-01: the ships to give way to, each worked out once in a pass (X4MP_PLACES_KEPT)
+A round of players: one of them had 500 and more small ships standing together beside another player. From then on the
+pass took 25 to 45 ms a step instead of 0.8, 196 ms of work on eight threads (MEASURED, all counters of all rows before and
+after). Some 340 to 550 ships bring their list of what to give way to up to date in every step: 99,600 entries a step, and
+they are the same 500 ships. For each entry X4's loop (0xeaf920 to 0xeafbf5) asks 0xeadc70 for the other ship's place, which
+takes and gives back the pathing manager's lock, and has some five references on the one space they all stand in taken and
+given back; then site 16 (`avoid_fast`), two walks up the parents with two more calls each. Eight threads, two words of
+memory (READING).
+Now each worker keeps the places it has worked out while it takes groups of a pass (`places_kept.rs`). The loop's first call
+is ours: it writes the entry, with X4's sums in X4's order, and says "no such ship", so X4's loop does nothing more for it.
+The read bank and the spaces stand still for the pass, so the entry is the same to the bit, and one PC may do it alone. Mode
+1 lets X4 work and compares each entry with ours: `kp_unlike` must be 0. Calls from inside another call's walk leave no
+update mark any more: whether they are made hangs on what this worker has kept. Not played yet.

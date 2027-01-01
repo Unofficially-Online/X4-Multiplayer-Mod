@@ -1118,6 +1118,20 @@ class MilestoneProbeTests(unittest.TestCase):
                 self.assertEqual(len(list(self.lua.globals().wakes.values())), 1, asked)
                 self.assertEqual(len(list(self.lua.globals().last.values())), last, asked)
 
+    def test_every_save_but_the_splits_own_ends_the_way_back_of_a_split(self):
+        """31 Dec: a split told as out of sync may be told as in sync again (native_gate_syncview.lua), but not over a save:
+        what the PCs were then goes on from there. The one a split makes by itself on every PC would end each of them."""
+        for asked, ends in (('desync|desync-split', []), ('quicksave|mine', ['save']), ('desync|desync-apart', ['save'])):
+            with self.subTest(asked=asked):
+                self.setUp()
+                self.player_session()
+                self.owners(whole='1')
+                self.to(100)
+                self.lua.execute("ended = {}; X4LAN_SPLIT_ENDS = function(why) ended[#ended + 1] = why end")
+                self.lua.execute(f"events['X4LAN_Saves.Request'](nil,'1|{asked}');events['X4LAN_Saves.RequestTime'](nil,10)")
+                self.to(500)
+                self.assertEqual(list(self.lua.globals().ended.values()), ends)
+
     def test_a_save_x4_makes_already_is_made_before_the_one_of_those_whose_host_left(self):
         self.player_session()
         self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|save|mine');events['X4LAN_Saves.RequestTime'](nil,10)")
@@ -1847,6 +1861,22 @@ class MilestoneProbeTests(unittest.TestCase):
                 self.assertEqual(len(rows), 1 if want else 0, rows)
                 if want:
                     self.assertIn(want, rows[0])
+
+    def test_a_saves_rows_name_the_stations_a_company_remembers(self):
+        """Own companies, row 544: X4 gives player 1 alone this list back behind a load. Rows of 100; none remembered is said, too."""
+        for count, want in ((250, [('2', f'{i}/3', '250') for i in (1, 2, 3)]), (0, [('2', '1/1', '0')])):
+            with self.subTest(count):
+                self.setUp()
+                self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300;"
+                                 "X4LAN_CONFIG.native_gate_player_identity_plan=X4LAN_CONFIG.native_gate_player_identity_plan or {};"
+                                 "X4LAN_CONFIG.native_gate_player_identity_plan.mode='factions';"
+                                 "stand_in.company_prices=function(k,part) local t={};for i=(part-1)*100+1,math.min(part*100,%d) do "
+                                 "t[#t+1]=string.format('%%x:40e8fac78f4aef16',i) end;return table.concat(t,' '),%d end" % (count, count))
+                self.start()
+                self.to(270)
+                rows = self.rows('SAVE_SLOT_PRICES name=periodic-t300 tick=300')
+                self.assertEqual([re.search(r' slot=(\d) part=(\S+) of=(\d+) ', r).groups() for r in rows], want)
+                self.assertIn(' prices=1:40e8fac78f4aef16,2:40e8fac78f4aef16,' if count else ' prices=none at=', rows[0])
 
     def test_bad_config_is_refused_at_load(self):
         for value in ("{save=true}", "{save=1,watch={{'a',1,2}}}", "{save=true,watch={{'a b',1,2}}}", "{save=true,watch={{'a',1,9}}}"):

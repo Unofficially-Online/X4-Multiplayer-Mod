@@ -6,7 +6,7 @@ use std::vec::Vec;
 use x4::data::random::proposed::{PCG_INCREMENT, PCG_MULTIPLIER, STEP_ROTATE_BITS};
 use x4::{Address, Cell};
 
-use super::dice::{behind, lay, put_back, word_of_steer};
+use super::dice::{behind, drawn_in, lay, put_back, scope_begins, word_of_steer};
 
 /// One throw of X4's from the word in `word`.
 fn throw(word: &Cell<u64>) -> u64 {
@@ -39,6 +39,15 @@ fn what_one_pc_throws_more_reaches_no_other_ship() {
     once.sort_unstable();
     once.dedup();
     assert_eq!(once.len(), ships.len(), "ships picked with the same dice");
+}
+
+/// Where the word is not laid anew X4's own steps count the draws, and no scope has a number here, however deep it is.
+#[test]
+fn a_scope_is_noted_only_where_the_word_is_laid() {
+    for depth in [0, 3, 63, 64, 9999] {
+        scope_begins(depth);
+        assert_eq!(drawn_in(depth), None, "{depth}");
+    }
 }
 
 /// The word is laid also where nobody drew, and is none X4 comes to by itself soon.

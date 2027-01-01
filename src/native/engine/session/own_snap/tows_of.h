@@ -34,8 +34,16 @@
  * INFERENCE. So a rock that hangs below a ship has a record, with the ship in the place of what is towed, and X4's own
  * function hangs it there (own_snap_hold_does). `sown_eq_*` hears of it, for it is in own_snap_tows_sum. What is on its way
  * to the ship only is rests_of.h's.
- * Not covered: the ropes between other things; what else a ship may take hold of, a crate or a wreck; a rock that hangs
- * below a ship here and not at its owner (own_snap_holds_left counts those that have an end at their owner, goal 0).
+ * A CRATE A CARGO DRONE HAS TAKEN IN hangs below it by that same function of X4's, and nothing told it. MEASURED (row 572,
+ * crates572-0595w20, both logs and both saves): three drones of a sector had a crate each at their owner, and on the other PC
+ * the crates lay in space. Nineteen looks from 4,167 to 5,016 found the three crates on one PC alone, and the three drones
+ * otherwise, however often they were put, for each had five objects at its owner and four there. The sector opened so in
+ * 5,046, one of the drones lay 8.4 m aside on the two PCs, and the game parted in that step. So a crate goes as a rock does:
+ * with a record of its own, and X4's function hangs it there. `sown_xd_held` counts them (perf/sector_owner/with_a_drone.rs).
+ * X4MP_CRATE_HOLDS=0, the same on every PC: as before, for the red game.
+ * Not covered: the ropes between other things; what else a ship may take hold of, a wreck or what was laid out; a rock or a
+ * crate that hangs below a ship here and not at its owner (own_snap_holds_left counts those that have an end at their owner,
+ * goal 0).
  * Included by drives_of.h. */
 
 /* In the place of an engine's record (own_snap_drive_rec). */
@@ -79,12 +87,14 @@ _Static_assert(sizeof(own_snap_tow_rec) == sizeof(own_snap_drive_rec) &&
 /* And for the gun that towed: a ship that hears that such a gun has no ammunition lets go of what it tows. X4 takes it out
  * when a tow ends, so the ship would hear it behind the tow that begins here at once. */
 #define OWN_SNAP_TOW_GUN_EMPTY 0x221
-/* X4's class of rocks (region_things.rs), and what a ship that takes hold of one raises, for itself and for the rock. */
+/* X4's class of rocks (region_things.rs) and that of crates of every kind (lone.rs), and what a ship that takes hold of one
+ * raises, for itself and for the thing. */
 #define OWN_SNAP_HOLD_CLASS 4u
+#define OWN_SNAP_HOLD_CRATE 0x29u
 #define OWN_SNAP_HOLD_TOOK 0x14a
 #define OWN_SNAP_HOLD_TAKEN 0x12f
 #define OWN_SNAP_HOLD_DOES 9u /* own_snap_dock_word: which call (8: hulls_of.h) */
-/* Since the start: rocks hung below their ship here as at their owner, those that could not be, and those left there. */
+/* Since the start: rocks and crates hung below their ship here as at their owner, those that could not be, and those left there. */
 static uint64_t own_snap_holds_taken, own_snap_holds_none, own_snap_holds_left;
 /* Since the start: tows begun or ended here as at their owner, and those that could not be. */
 static uint64_t own_snap_tows_taken, own_snap_tows_none;
@@ -205,10 +215,17 @@ static unsigned char *own_snap_tow_of(const unsigned char *ship) {
     return NULL;
 }
 
-/* The ship that has taken hold of `thing`, a rock: it hangs right below it. NULL: no ship has. */
+static int own_snap_crates_want = -1; /* X4MP_CRATE_HOLDS */
+/* `thing` is a crate, and where it hangs is told. */
+static int own_snap_is_crate(const unsigned char *thing) {
+    return own_snap_env_flag("X4MP_CRATE_HOLDS", &own_snap_crates_want, 1) && own_snap_drive_class(thing, OWN_SNAP_HOLD_CRATE);
+}
+
+/* The ship that has taken hold of `thing`, a rock or a crate: it hangs right below it. NULL: no ship has. */
 static unsigned char *own_snap_holder_of(const unsigned char *thing) {
     unsigned char *up = NULL;
-    return own_snap_drive_class(thing, OWN_SNAP_HOLD_CLASS) && join_read(thing + OWN_SNAP_PARENT_OFFSET, &up, 8) && up &&
+    return (own_snap_drive_class(thing, OWN_SNAP_HOLD_CLASS) || own_snap_is_crate(thing)) &&
+                           join_read(thing + OWN_SNAP_PARENT_OFFSET, &up, 8) && up &&
                            own_snap_drive_class(up, OWN_SNAP_SHIP_CLASS)
                    ? up
                    : NULL;
@@ -282,7 +299,8 @@ static uint32_t own_snap_tows_tell(const join_tables *t, const uint64_t *w, uint
 
 /* `object` goes when `r` says, and X4 looks at it when it does there. What was due since it was told its owner has had: it
  * comes with what is gone. And when nothing waited there, an end that waits here stays: its record came since then, on every
- * PC (sector_owner/leave.rs). X4 itself forgets one only when a tow begins, and that is told by itself. */
+ * PC (sector_owner/leave.rs). X4 itself forgets one when a tow begins, and that is told by itself; and when a
+ * ship takes a piece of a rock in: the owner's last word says that (sector_owner/broken_ore.rs). */
 static void own_snap_goes_put(unsigned char *object, const own_snap_tow_rec *r) {
     const double now = own_snap_drive_now();
     own_snap_tow_rec mine;
@@ -339,7 +357,7 @@ static void own_snap_tow_ends(unsigned char *ship, unsigned char *thing, uint64_
     }
 }
 
-/* The rock at `rock` hangs below the ship `ship` (NULL: this PC lacks it), as at its owner. Nobody hears of it here. */
+/* The rock or crate at `rock` hangs below the ship `ship` (NULL: this PC lacks it), as at its owner. Nobody hears of it here. */
 static void own_snap_hold_put(unsigned char *rock, unsigned char *ship, uint64_t key) {
     if (ship && own_snap_holder_of(rock) == ship) {
         return;
@@ -353,6 +371,9 @@ static void own_snap_hold_put(unsigned char *rock, unsigned char *ship, uint64_t
     const int is_held = ship && own_snap_holder_of(rock) == ship;
     own_snap_holds_taken += (uint64_t)is_held;
     own_snap_holds_none += (uint64_t)!is_held;
+    if (own_snap_is_crate(rock)) {
+        x4sown_crate_held(is_held);
+    }
 }
 
 /* The tows among the `n` records at `bytes` (at any address) are as told; `sector` as own_snap_drives_put has it. Those that
@@ -363,7 +384,7 @@ static void own_snap_tows_put(const void *bytes, uint32_t n, const unsigned char
         for (uint32_t i = 0; i < n; i++) {
             own_snap_tow_rec r;
             memcpy(&r, (const unsigned char *)bytes + (size_t)i * sizeof(r), sizeof(r));
-            const int is_held = r.goes && r.thing; /* only of a rock both are told */
+            const int is_held = r.goes && r.thing; /* only of a rock or a crate both are told */
             if (r.mark != OWN_SNAP_TOW_MARK || ((r.goes != 0) != (step == GO) && !(is_held && step == BEGINS))) {
                 continue;
             }

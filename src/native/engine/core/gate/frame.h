@@ -98,8 +98,9 @@ static void path_join_post(unsigned char *manager, int stamps, LARGE_INTEGER *po
     }
     QueryPerformanceCounter(&post_at[4]);
     QueryPerformanceCounter(&post_at[5]);
-    /* SPLINE_PHASE: the routes the pass's spline updates requested, while nothing else moves the world. */
-    if (stats.active && !scw_phase_drain(1)) {
+    /* SPLINE_PHASE: the routes the pass's spline updates requested, while nothing else moves the world. Point 1: with
+     * X4MP_ROUTES_BESIDE they wait for the menus; 3: not in the step whose end is saved for a joiner. */
+    if (stats.active && !scw_phase_drain(join_saves_after(stats.issued) ? 3 : 1)) {
         finish(SCW_STOP_REASON);
     }
     QueryPerformanceCounter(&post_at[TRAVEL_POST_PARTS]);

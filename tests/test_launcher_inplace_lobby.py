@@ -1116,7 +1116,7 @@ class Guard(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.game = KeptGame(self.tmp.name)
         self.lines = []
-        self.o = mock.Mock(request='JOINCODE|10.0.0.1:47311', auto='', page_first=False, lobby_timeout=0)
+        self.o = mock.Mock(request='JOINCODE|10.0.0.1:47311', auto='', page_first=False, lobby_timeout=0, server=None)   # a player's PC
 
     def wait(self, flow, pump=None, **guard):
         done = {}

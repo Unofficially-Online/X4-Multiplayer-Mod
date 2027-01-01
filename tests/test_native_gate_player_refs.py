@@ -5,6 +5,7 @@ import gzip
 import io
 import json
 import os
+import re
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
@@ -340,6 +341,90 @@ class RefsTests(unittest.TestCase):
             self.assertEqual([(f.cue, f.var) for f in findings], [(f.cue, f.var) for f in before])
             self.assertEqual(now['ours'], counts['ours'] + 1)
             self.assertNotIn('$X4LAN_Listening', refs.plan(s, findings, refs.objects_of(SLOTS), P[1]).vars)
+
+    def test_the_objects_the_save_does_not_hold_are_gone_as_well(self):
+        """THE FAULT (row 608): on a dedicated server the other players' bodies hang in nothing, so X4 writes none of them, and what
+        scripts keep of them passed for healthy: no finding, no repoint, and every step that watched its player was blind."""
+        whole = save_text()
+        others = '|'.join('%x' % P[k] for k in (2, 3, 8))   # (their lines as another thing's: the save holds no such player)
+        text = re.sub(r'<component class="player"([^>]*) id="\[0x(?:%s)\]"' % others, r'<component class="npc"\1 id="[0x7ffff]"', whole)
+        self.assertEqual((whole.count('<component class="player"'), text.count('<component class="player"')), (4, 1))
+        _, _, before, _ = self.judged(whole)
+        save, s, blind, counts = self.judged(text)
+        self.assertEqual((s.players, [f for f in blind if f.why == 'removed']), ([P[1]], []))   # as it was: nothing is seen
+        objects = refs.objects_of(SLOTS)
+        self.assertEqual(milestone.taken_out(s, objects, P[1]), {P[2], P[3], P[8]})
+        now, _ = refs.judge(s, objects, milestone.taken_out(s, objects, P[1]), SCRIPTS, P[1])
+        self.assertEqual([(f.why, f.fix, f.cue, f.var, f.target) for f in now], [(f.why, f.fix, f.cue, f.var, f.target) for f in before])
+        self.assertIn(('90', 3), [(e[0], e[1]) for e in refs.plan(s, now, objects, P[1]).entries])   # the step that watches
+        said, first = [], {'slots': {str(k): {'start': 'x4ep1_gamestart_discover'} for k in (1, 2, 3, 8)}, 'players': 8}
+        got = milestone.player_refs(save, {'slots': SLOTS}, first, f'{P[1]:016x}', self.root, said.append)   # the launcher's own way
+        self.assertEqual((got['block'] or {}).get('slots'), [2, 3, 8])
+        self.assertIn("3 of the other players' objects are not in the save", '\n'.join(said))
+
+    LIBRARY = ['<script id="8" name="LIB_Generic">', '<library id="300" name="ApproachObject_Handler" version="6">',
+               '<cue id="301" name="ApproachObject_Failed"/>', '<cue id="303" name="ApproachObject_Success_V4"/>', '</library>', '</script>']
+
+    def prepared(self, text, first=None, script=None):
+        """The launcher's own way with a save: (the block of the session, the log, the rows of player-refs.txt)."""
+        save, said = write(self.root / 'h.xml.gz', text), []
+        first = first or {'slots': {str(k): {'start': 'x4ep1_gamestart_discover'} for k in (1, 2, 3, 8)}, 'players': 8}
+        with unittest.mock.patch.object(milestone, 'step_definitions', lambda *a, **k: lambda name: ET.fromstring(script) if script else None):
+            got = milestone.player_refs(save, {'slots': SLOTS}, first, f'{P[1]:016x}', self.root, said.append)
+        return got['block'] or {}, '\n'.join(said), (self.root / 'player-refs.txt').read_text(encoding='utf-8')
+
+    def lost_step(self, state='waiting', owned=True):
+        """A save whose story step watches nobody, as the next save has it behind a load that lost its player (slot 3 owns it)."""
+        step = ['<script id="12" name="Story_Hyperion">', '<cue id="%s" name="Start" state="complete">' % ('71' if owned else '400'),
+                '<cue id="401" name="Scan_Gate_Ref" ref="300" state="complete">', '<vars>',
+                '<value name="$ApproachObject" type="component" value="[0x0]"/>', f'<value name="$ApproachTarget" type="component" value="[0x{SHIP[2]:x}]"/>',
+                '</vars>', f'<cue id="402" ref="301" state="{state}"/>', f'<cue id="403" ref="303" state="{state}"/>', '</cue>', '</cue>', '</script>']
+        text = save_text()
+        if owned:   # (the owner table has cue 71 for slot 3: the mission of the small save gives its number to this story)
+            text = text.replace('<cue id="71" state="complete">', '<cue id="711" state="complete">')
+        return text.replace('<script id="4" name="Story_Terran_Prelude">', '\n'.join(self.LIBRARY + step) + '\n<script id="4" name="Story_Terran_Prelude">')
+
+    STORY = ('<mdscript name="Story_Hyperion"><cues><cue name="Start"><cues><cue name="Scan_Gate_Ref" ref="md.LIB_Generic.ApproachObject_Handler">'
+             '<param name="ApproachTarget" value="$gate"/>%s</cue></cues></cue></cues></mdscript>')
+
+    def test_a_step_that_lost_its_player_gets_its_owners_figure(self):
+        """THE HEAL (row 608): the step watches nobody and waits on; its story is slot 3's, and X4's script names nobody else."""
+        _, _, before = self.prepared(save_text())
+        block, _, rows = self.prepared(self.lost_step(), script=self.STORY % '')
+        self.assertIn('PLAYER_REF why=lost fix=md where=md owner=3/table', rows)
+        self.assertEqual(rows.count('why=lost'), 1)
+        self.assertIn('ApproachObject_Failed:event_object_destroyed', block['lost'])   # and its listeners are made anew
+        self.assertEqual(block['resets'], 1)
+        self.assertNotIn('why=lost', before)
+        self.assertNotIn('nobody', rows)
+
+    def test_nobody_else_is_made_into_the_player(self):
+        other = '<param name="ApproachObject" value="$Convoy"/>'
+        for text, script, why in ((self.lost_step(), self.STORY % other, 'the step watches a ship of the story'), (self.lost_step(), None, 'the script is not known'),
+                                  (self.lost_step(owned=False), self.STORY % '', 'nobody owns the story')):
+            with self.subTest(why):
+                block, _, rows = self.prepared(text, script=script)
+                self.assertIn('why=lost fix=none', rows)
+                self.assertNotIn('why=lost fix=md', rows)
+        for text, why in ((self.lost_step(state='complete'), 'the step is over'), (self.lost_step().replace('Story_Hyperion', 'Story_Hyperion_P3'), 'a copy has its own watch')):
+            with self.subTest(why):
+                self.assertNotIn('why=lost', self.prepared(text, script=self.STORY % '')[2])
+        self.assertIn('why=lost fix=md', self.prepared(self.lost_step(), script=self.STORY % other.replace('$Convoy', 'player.entity'))[2])
+
+    def test_more_names_than_the_list_has_room_for_cost_the_least_useful_ones_alone(self):
+        """THE FAULT: above 64 names nothing at all was repaired, not even a ship."""
+        at = '<cue id="91" name="Start" state="complete">\n<vars>\n'
+        text = save_text().replace(at, at + ''.join(f'<value name="$N{i}" type="component" value="[0x{P[3]:x}]"/>\n' for i in range(70)))
+        block, said, rows = self.prepared(text)
+        self.assertEqual(len(block['vars']), refs.MAX_VARS)
+        self.assertTrue({'$ApproachObject', '$CurrentPlayerShip', '$X4LAN_Owner'} <= set(block['vars']))
+        self.assertIn('left as they are: the list has room for 64 names', said)
+        self.assertNotIn('NOT repointed', said)
+        self.assertEqual(refs.check_block(block), block)                 # what every player's launcher takes
+
+    def test_a_save_that_holds_all_of_them_is_judged_as_before(self):
+        _, s, _, _ = self.judged()
+        self.assertEqual(milestone.taken_out(s, refs.objects_of(SLOTS), P[1]), {o for o in s.players if o != P[1]})
 
     def test_a_running_sessions_save_names_only_another_players_objects(self):
         _, _, findings, _ = self.judged(live=True)

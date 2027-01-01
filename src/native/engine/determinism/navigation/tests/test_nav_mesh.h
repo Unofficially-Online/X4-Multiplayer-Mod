@@ -1403,9 +1403,10 @@ static int test_nturn_is(const uint64_t *ids, unsigned n) {
     }
     return node == test_nturn_list[0] && *(unsigned char **)(test_nturn_list[0] + 8) == before;
 }
-/* As X4's side answers (receipt.h): what lies in a sector with an owner is left out, and so is not there for the receipt. */
+/* As X4's side answers (receipt.h): what lies in a sector with an owner is left out, and so is not there for the receipt; nor is
+ * it when that sector has opened. */
 static int test_nturn_exists(uint64_t id) {
-    return test_nmesh_exists(id) && !test_nmesh_is_owned(id);
+    return test_nmesh_exists(id) && !test_nmesh_is_owned(id) && id != test_nmesh_opened;
 }
 static void test_nturn_hold(uint64_t id, unsigned kind) {
     EnterCriticalSection(&nmesh_lock);
@@ -1459,6 +1460,8 @@ static void test_nmesh_common_turn(void) {
     nmesh_in_turn(test_nturn_cache, t + 1);
     nmesh_join_tick = t + 1;
     assert(nmesh_shut == t + 1 && nmesh_shuts == 1 && nmesh_asides == 4 && !test_nturn_n[0] && !test_nturn_n[1]);
+    /* For one in a set and a rebuild. */
+    assert(nmesh_shut_by.step == t + 1 && nmesh_shut_by.many == 2 && nmesh_shut_by.set == 1);
     assert(test_nturn_is(NULL, 0) && test_nturn_n[3] == 1 && !nmesh_common_waits_native(test_nturn_cache, 0));
     /* The other PC has none in hand. This one says that it has: nothing goes on. */
     test_nturn_agree(t + 2, test_nma_hex(t + 1, hex));
@@ -1652,6 +1655,37 @@ static void test_nmesh_put_off(void) {
     world_identity_sealed = sealed;
 }
 #endif
+/* A plan stands aside behind one of everybody's, and its sector opens. THE FAULT, with the switch off: X4 wanted it still, and nobody
+ * made it. Now it goes back into the set it was in. One that X4 wants no longer does not. */
+static void test_nturn_opens(void) {
+    const uint64_t dropped = nmesh_asides_dropped, lost = nmesh_asides_lost, back = nmesh_asides_back,
+                   opened = nmesh_asides_opened, common = 0x101, own = 0xb03;
+    const int off = nmesh_opened_off;
+    nmesh_is_there = test_nmesh_exists;
+    for (unsigned turn = 0; turn < 3; turn++) { /* nobody wants it; X4 does, with the switch off, and without */
+        const unsigned wants = turn > 0, goes = turn > 1;
+        nmesh_opened_off = !goes;
+        test_nturn_ask(test_nturn_cache, common, 1, 1);
+        test_nturn_ask(test_nturn_cache, own, 1, 2);
+        nmesh_in_turn(test_nturn_cache, 1);
+        assert(nmesh_asides == 1 && nmesh_aside[0].id == own && !test_nturn_n[2]);
+        if (!wants) {
+            test_nturn_erase(test_nturn_tree(4), &own);
+        }
+        test_nmesh_opened = own;
+        nmesh_in_turn(test_nturn_cache, 1);
+        test_nmesh_opened = 0;
+        assert(!nmesh_asides && test_nturn_n[1] == 1);
+        assert(test_nturn_n[2] == goes && (!goes || test_nturn_ids[2][0] == own));
+        assert(nmesh_asides_dropped == dropped + (goes ? 2 : turn + 1) && nmesh_asides_lost == lost + wants);
+        assert(nmesh_asides_opened == opened + goes && nmesh_asides_back == back + goes);
+        test_nturn_erase(test_nturn_tree(1), &common);
+    }
+    test_nturn_erase(test_nturn_tree(2), &own);
+    nmesh_opened_off = off;
+    nmesh_asides_back = back;
+    nmesh_is_there = NULL;
+}
 /* This PC's own plans wait until none of everybody's does, then go one by one through the last set (in_turn.h). The thread is
  * parked, nmesh_is_owned is the test's: 0xb00..0xbff are this PC's own. */
 static void test_nmesh_in_turn(void) {
@@ -1719,6 +1753,7 @@ static void test_nmesh_in_turn(void) {
     assert(!nmesh_asides && test_nturn_n[3] == 1 && test_nturn_ids[3][0] == 0xb01);
     test_nturn_erase(test_nturn_tree(3), &test_nturn_ids[3][0]);
     nmesh_is_shared = NULL;
+    test_nturn_opens();
     /* Rebuilds: this PC's own are out of the list while one of everybody's waits, but for the one in hand, and then come back all at
      * once; with none of everybody's nothing moves. */
     test_nturn_fill(mixed, 4);

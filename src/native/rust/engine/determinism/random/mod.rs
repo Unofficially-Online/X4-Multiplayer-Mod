@@ -11,6 +11,8 @@ pub mod death;
 pub mod economy_load;
 pub mod engine_rng;
 pub mod event_rng;
+pub(crate) mod flare_word;
+pub(crate) mod money_word;
 pub mod move_rng;
 pub(crate) mod noise_word;
 pub(crate) mod people_throw;

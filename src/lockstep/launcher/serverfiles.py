@@ -67,7 +67,8 @@ def note_fault(run, why):
 
 
 def faulty(run):
-    """The keeper noted a fault, or the round's relay found somebody out of step (desyncs.log)."""
+    """The keeper noted a fault (its X4 was gone, the games parted: ServerKeep.note_split), or this PC's own relay found somebody
+    out of step (desyncs.log: over the lobby server's relay it stays empty)."""
     try:
         return (Path(run) / FAULT).is_file() or (Path(run) / 'desyncs.log').stat().st_size > 0
     except OSError:

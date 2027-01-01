@@ -4,11 +4,15 @@ A friend comes into the running game by himself, and his game does not match the
 a host somebody presses Resync then. At a server nobody does, and the friend tried the same way again and again.
 
 - The first time he goes back to the waiting room by himself (netlobby.continued_look: the room of a server says that it is one)
-  and comes in the safe way: one chat line, everybody saves and loads together, at most once in five minutes (letin.Door).
+  and comes in the safe way: one chat line, everybody saves and loads together (letin.Door, which keeps that from going on
+  without end).
   Until AGAIN_S after the last such failure nobody else comes in the fast way either: this game's fast way has just failed.
 - Does he fail once more within WITHIN_S, also behind that reload, he is told why and stays out for AGAIN_S. The others play on.
 - One whose game parts later is sent back into the running game by himself, as in every game (rejoin.Watch.join_start). Only when
   that fails too it counts here; is his X4 still in the game then, it is told to leave (rejoin.Watch.join_ends).
+
+- One who was put out of a round's lobby, for everybody stood and waited for him (HostJob.nobody_waits_for), counts here as well
+  (held_up): out for AGAIN_S at once, and for OFTEN_S when that had happened within WITHIN_S before.
 
 This is a way to join, not a Resync by itself: with a host at the page nothing of it runs."""
 import time
@@ -16,8 +20,22 @@ import time
 WITHIN_S = 1800
 AGAIN_S = 600
 TRIES = 2
+OFTEN_S = 1800
 NO_NAME = 'no name'   # players without one: nobody can tell them apart, so they count as one
 ONCE_S = 10   # two words of one failure: the relay's, and the end of the way back that began by itself
+
+
+def clock_time(at):
+    """'7:13 AM': the time as a player reads it."""
+    return time.strftime('%I:%M %p', time.localtime(at)).lstrip('0')
+
+
+def held_up(failed, key, now=None):
+    """info['failed'] with one who held a whole round up (the time of his last failure may lie ahead: so long he stays out)."""
+    now, key = time.time() if now is None else now, key or NO_NAME
+    before = [at for at in (failed or {}).get(key) or () if now - at < WITHIN_S]
+    at = now + (OFTEN_S - AGAIN_S if len(before) >= TRIES else 0)
+    return {**(failed or {}), key: [*before, *[at] * TRIES]}
 
 
 class Failures:

@@ -35,6 +35,7 @@ import make_release_kit as release_kit  # noqa: E402
 import oldest_python  # noqa: E402
 
 SCRIPTS = ('install.sh', 'uninstall.sh', 'x4-online')
+PICTURE = TOOLS / 'pictures' / 'x4-online.png'   # our own drawing, for the menu entry (install.sh)
 NEEDED = ('release.json', 'native/x4lan_gate_64.dll', 'repo/src/lockstep/launcher/linuxplat.py',
           'repo/docs/LINUX-PROTON.md', *(f'repo/tools/linux/{name}' for name in SCRIPTS))
 VERSION = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-(pre\d{1,3}|experimental\d*))?$')
@@ -93,6 +94,7 @@ def build_tar(kit, version, release):
              for name in SCRIPTS}
     extra[f'{top}/README-LINUX.txt'] = ((kit / 'repo/docs/LINUX-PROTON.md').read_bytes(), 0o644)
     extra[f'{top}/VERSION'] = (f'{version}\n'.encode(), 0o644)
+    extra[f'{top}/{PICTURE.name}'] = (PICTURE.read_bytes(), 0o644)
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w', format=tarfile.PAX_FORMAT) as tar:
         folders = set()
@@ -177,6 +179,7 @@ def check_package(path, expect_release=None):
             if member.mode != 0o755:
                 problems.append(f'{name} is mode {member.mode:o}, not 755')
         read('README-LINUX.txt')
+        read(PICTURE.name)
         _, manifest = read(f'kit/{release_kit.MANIFEST}')
         want = json.loads(manifest)['files']
         have = {name[len(f'{top}/kit/'):]: hashlib.sha256(tar.extractfile(m).read()).hexdigest()

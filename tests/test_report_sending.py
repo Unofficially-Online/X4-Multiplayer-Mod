@@ -131,7 +131,7 @@ class BadLine(MasterCase):
 
 class Page(BadLine):
     def test_a_slow_line_the_page_says_how_far_it_is(self):
-        with Line(self.port, up=300_000, held=64 * 1024) as way:
+        with Line(self.port, up=100_000, held=64 * 1024) as way:   # (Windows itself takes some 600 KB of the 1.2 MB at once)
             flow = self.flow(way.port)
             seen, ahead = [], []
 

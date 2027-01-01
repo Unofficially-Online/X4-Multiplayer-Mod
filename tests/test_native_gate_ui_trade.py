@@ -837,7 +837,7 @@ class ApplyTests(unittest.TestCase):
                     for here in (1, k):
                         other, h = client()
                         other.execute(world)
-                        other.execute(f"S=trade_session({here});{after};DUE={{[50]='{k}:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
+                        other.execute(f"S=trade_session({here});{after} DUE={{[50]='{k}:{pushed[0][1]}:{pushed[0][2]}'}};S.apply(50)")
                         self.assertEqual(other.eval('SCOPE'), 'player')                  # the company's view is closed again, refused or not
                         out.append((values(h.stock_calls), values(h.results), [x for x in values(h.logs) if 'UI_REPLAY_APPLIED' in x][0]))
                     self.assertEqual(out[0], out[1])

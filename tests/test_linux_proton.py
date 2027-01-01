@@ -553,6 +553,7 @@ class Package(unittest.TestCase):
                 self.assertNotIn(b'\r', tar.extractfile(f'{top}/{name}').read())
                 self.assertTrue(tar.extractfile(f'{top}/{name}').read().startswith(b'#!/bin/sh\n'))
             self.assertEqual(tar.extractfile(f'{top}/VERSION').read(), b'0.26.6\n')
+            self.assertTrue(tar.extractfile(f'{top}/x4-online.png').read().startswith(b'\x89PNG\r\n'))
             manifest = json.loads(tar.extractfile(f'{top}/kit/kit-manifest.json').read())
             for rel, digest in manifest['files'].items():
                 self.assertEqual(hashlib.sha256(tar.extractfile(f'{top}/kit/{rel}').read()).hexdigest(), digest, rel)
@@ -665,6 +666,8 @@ class Scripts(unittest.TestCase):
         desktop = (self.home / '.local/share/applications/x4-online.desktop').read_text()
         self.assertIn(f'Exec="{data}/x4-online"', desktop)
         self.assertIn('Name=X4 Online', desktop)
+        self.assertIn(f'Icon={data}/x4-online.png\n', desktop)   # our own picture, not the system's for games
+        self.assertEqual((data / 'x4-online.png').read_bytes(), make_linux_package.PICTURE.read_bytes())
         check = self.run_script(self.home / '.local/bin/x4-online', 'check', check=0)
         self.assertIn('Proton 11.0', check.stdout)
         # an update keeps what the old version made while playing

@@ -15,3 +15,5 @@ mod relations_apply;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use boost_resolve::is_by_hand;

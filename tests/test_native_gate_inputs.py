@@ -24,7 +24,7 @@ PROBE = (DEV / 'native_gate_probe.lua').read_text(encoding='utf-8')
 ORDERS_CORE = (DEV / 'native_gate_player_orders_core.lua').read_text(encoding='utf-8')
 ORDERS_GLUE = (DEV / 'native_gate_player_orders.lua').read_text(encoding='utf-8')
 ENGINE = ROOT / 'src/native/engine'
-sys.path.insert(0, str(DEV))
+sys.path[:0] = [str(DEV), str(ROOT / 'src')]
 import native_gate_inputs as ref  # noqa: E402
 import native_gate_player_orders as orders_ref  # noqa: E402
 import native_gate_sandbox as sandbox  # noqa: E402
@@ -1061,7 +1061,8 @@ class SplitSidesTests(unittest.TestCase):
           gate={{motion_digest_status=function() return 'near=1 docked=0 out=7 bays=2' end,motion_digest_rows=ships,sha256=function(s) return X4LAN_SHA(s) end}};{extra}
           ticklog={{motion_on=true,motion_armed=true,last=130,DESYNC={{parts=600,after=120,first_whole=10}},MOTION_LOOKS={{-64,64,128}},parts_ring={{}},
             write=function(s) logs[#logs+1]=s end,emit=function() end,motion_rows=function() return {{}} end,
-            rid_ring_live=function() return false end}}
+            rid_ring_live=function() return false end,
+            update_marks=function() end,route_marks=function() end,marks_short=function() end}}   -- their own tests: test_native_gate_desync_rid_ring.py
         ''')
         import hashlib
         g.X4LAN_SHA = lambda text: hashlib.sha256(text.encode()).hexdigest()

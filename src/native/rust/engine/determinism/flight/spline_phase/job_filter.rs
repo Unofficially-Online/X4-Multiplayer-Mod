@@ -8,10 +8,10 @@ use crate::determinism::flight::dock_pause;
 use super::c_api;
 use super::job_count::count_job;
 use super::long_waits;
-use super::obstacle_order::sort_obstacles;
+use super::obstacle_order::{leave_out, sort_obstacles};
 use super::state::STATE;
 use super::types::{DELAY_MAX_MS, PHASE_HOLDS, WAIT_OBJECT_0};
-use super::ways;
+use super::{ways, ways_kept};
 use crate::perf::pipe_path::early;
 
 /// native_gate_spline_calc_delay (test only): the worker sleeps at every job's entry, before the hold, as a worker
@@ -27,6 +27,11 @@ pub fn wait_delay() {
 /// The phase is on and its event exists but is not set (the main thread is not draining).
 fn phase_closed() -> bool {
     c_api::phase_on() != 0 && STATE.phase.event.get().is_some_and(|event| event.wait(0) != WAIT_OBJECT_0)
+}
+
+/// The phase is on and open: the gate's thread waits for this one, and nobody publishes a place meanwhile.
+pub(super) fn phase_open() -> bool {
+    c_api::phase_on() != 0 && STATE.phase.event.get().is_some_and(|event| event.wait(0) == WAIT_OBJECT_0)
 }
 
 /// `held_job`, then the thread's view word for the pass this job belongs to (X4MP_PATH_EARLY).
@@ -57,7 +62,7 @@ fn held_job() {
 }
 
 /// The job's microseconds between two counter readings (0 before the install took the frequency).
-fn job_us(start: i64, end: i64) -> i64 {
+pub(super) fn job_us(start: i64, end: i64) -> i64 {
     let hz = STATE.qpc_hz.get();
     if hz != 0 { (end - start) * 1_000_000 / hz } else { 0 }
 }
@@ -72,6 +77,7 @@ pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
     wait_delay();
     hold_job();
     sort_obstacles(request);
+    let left_out = leave_out(request);
     let asks = long_waits::begins(request);
     let w = &STATE.watch;
     w.calls.fetch_add(1, Ordering::SeqCst);
@@ -80,13 +86,18 @@ pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
         w.in_frame_calls.fetch_add(1, Ordering::SeqCst);
     }
     let asked = ways::ask(request);
+    let kept = ways_kept::ask(request);
     let start = performance_counter();
     let result = run();
     let end = performance_counter();
     let us = job_us(start, end);
     ways::note(asked, request);
+    ways_kept::note(kept, request);
     count_job(0, us);
     long_waits::ends_way(asks, request, us);
+    if let Some(left_out) = left_out {
+        left_out.put_back();
+    }
     result
 }
 

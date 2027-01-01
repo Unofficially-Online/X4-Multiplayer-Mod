@@ -503,19 +503,179 @@ static uint64_t own_snap_gun_joints(unsigned char *gun) {
     const uint64_t sum = own_snap_aim_sum(&joints);
     return sum > 2u ? sum : 3u;
 }
-/* perf/sector_owner/mounts.rs: how the joints of `ship` itself stand, which carry its engines or its wings and which X4 turns as it
- * flies. 0: it has none, 1: all are at 0, else one number of their values, times and speeds. And if it `puts`, they stand from
- * now on as X4 makes them, at 0, and never turned: the byte that says that a gun's joints rest is not asked for a ship's. */
-static uint64_t own_snap_ship_mounts(unsigned char *ship, int32_t puts) {
+/* The joint at `at` is where it turns to, without a speed, and has the time of one that never turned. */
+static void own_snap_aim_joint_arrive(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    uint64_t state[3] = {0, 0, 0};
+    (void)ctx;
+    (void)group;
+    (void)joint;
+    if (join_read(at + JOIN_IKV_AT, state, JOIN_IKV_STATE)) {
+        const uint64_t to = state[2] >> 32;
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT), &to, 4);
+        state[1] = 0;
+        state[2] = to << 32;
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT + 8u), &state[1], 8);
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT + 16u), &state[2], 8);
+    }
+}
+/* How far the joint at `at` is from where it turns to, in millionths of a radian; the most of them is at
+ * `ctx`. */
+static void own_snap_aim_joint_way(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    float value = 0.0f, to = 0.0f;
+    (void)group;
+    (void)joint;
+    if (join_read(at + JOIN_IKV_AT, &value, 4) && join_read(at + JOIN_IKV_AT + 20u, &to, 4)) {
+        const float way = (to > value ? to - value : value - to) * 1e6f;
+        const uint64_t most = way < 1e8f ? (uint64_t)way : 100000000u;
+        *(uint64_t *)ctx = most > *(uint64_t *)ctx ? most : *(uint64_t *)ctx;
+    }
+}
+/* What own_snap_ship_mounts does: it only looks, the joints stand straight, they are where they turn to, or
+ * it says how far the most is from there. And for row 554 (perf/sector_owner/mounts.rs says why): they turn
+ * home from now on, for X4 says anew where to as soon as the ship turns; one that still turns home goes a
+ * part of its way, one of as many as stand above the lowest byte; they are where they turn to, on a grid;
+ * they stand straight until they are put back, which the last one does. */
+enum {
+    OWN_SNAP_MOUNTS_LOOK,
+    OWN_SNAP_MOUNTS_STRAIGHT,
+    OWN_SNAP_MOUNTS_ARRIVE,
+    OWN_SNAP_MOUNTS_WAY,
+    OWN_SNAP_MOUNTS_HOME,
+    OWN_SNAP_MOUNTS_GLIDE,
+    OWN_SNAP_MOUNTS_GRID,
+    OWN_SNAP_MOUNTS_KEEP,
+    OWN_SNAP_MOUNTS_BACK
+};
+enum { OWN_SNAP_MOUNTS_KEPT = 16 }; /* joints of a ship that can be put back, at most: one with more is let be */
+#define OWN_SNAP_TURN 6.283185307179586
+#define OWN_SNAP_TURN_PLACES 1024.0 /* of the grid, 0.35 degrees apart: far more than the last digits two PCs have unlike */
+/* The same angle, from half a turn back to half a turn on. */
+static double own_snap_turn_least(double angle) {
+    const double turns = angle / OWN_SNAP_TURN;
+    const int64_t whole = turns > -1e6 && turns < 1e6 ? (int64_t)(turns + (turns < 0.0 ? -0.5 : 0.5)) : 0;
+    return angle - (double)whole * OWN_SNAP_TURN;
+}
+/* The place of the grid next to `angle`. */
+static float own_snap_turn_on_grid(float angle) {
+    const double places = own_snap_turn_least((double)angle) * (OWN_SNAP_TURN_PLACES / OWN_SNAP_TURN);
+    int64_t at = (int64_t)(places + (places < 0.0 ? -0.5 : 0.5));
+    at = at <= -(int64_t)(OWN_SNAP_TURN_PLACES / 2.0) ? at + (int64_t)OWN_SNAP_TURN_PLACES : at;
+    return (float)((double)at * (OWN_SNAP_TURN / OWN_SNAP_TURN_PLACES));
+}
+/* A joint with the value at `at` turns home from now on, by the shorter way. */
+static void own_snap_aim_joint_home(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    const float home = 0.0f;
+    float value = 0.0f;
+    (void)ctx;
+    (void)group;
+    (void)joint;
+    if (join_read(at + JOIN_IKV_AT, &value, 4)) {
+        value = (float)own_snap_turn_least((double)value);
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT), &value, 4);
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT + 20u), &home, 4);
+    }
+}
+/* One that turns home goes one of the steps at `ctx`. */
+static void own_snap_aim_joint_glide(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    const uint32_t steps = *(const uint32_t *)ctx;
+    float value = 0.0f, to = 1.0f;
+    (void)group;
+    (void)joint;
+    if (steps && join_read(at + JOIN_IKV_AT, &value, 4) && join_read(at + JOIN_IKV_AT + 20u, &to, 4) &&
+        to == 0.0f && value != 0.0f) {
+        value = steps == 1u ? 0.0f : value - value / (float)steps;
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT), &value, 4);
+    }
+}
+/* One goes to the place of the grid that is next to where it turns to, if that is known to be a number. */
+static void own_snap_aim_joint_grid(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    float to = 0.0f;
+    if (join_read(at + JOIN_IKV_AT + 20u, &to, 4)) {
+        to = own_snap_turn_on_grid(to);
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT + 20u), &to, 4);
+        own_snap_aim_joint_arrive(ctx, group, joint, at);
+    }
+}
+/* The ship whose joints stand straight for a moment, and how they stood. */
+static struct {
+    const unsigned char *ship;
+    uint32_t n, next;
+    uint64_t states[OWN_SNAP_MOUNTS_KEPT][3];
+} own_snap_mounts_kept;
+static void own_snap_aim_joint_keep(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    (void)ctx;
+    (void)group;
+    (void)joint;
+    if (own_snap_mounts_kept.n < OWN_SNAP_MOUNTS_KEPT) {
+        (void)join_read(at + JOIN_IKV_AT, own_snap_mounts_kept.states[own_snap_mounts_kept.n], JOIN_IKV_STATE);
+    }
+    own_snap_mounts_kept.n++;
+}
+static void own_snap_aim_joint_back(void *ctx, uint16_t group, uint16_t joint, unsigned char *at) {
+    (void)ctx;
+    (void)group;
+    (void)joint;
+    if (own_snap_mounts_kept.next < own_snap_mounts_kept.n) {
+        (void)join_poke((uintptr_t)(at + JOIN_IKV_AT), own_snap_mounts_kept.states[own_snap_mounts_kept.next++],
+                        JOIN_IKV_STATE);
+    }
+}
+/* KEEP and BACK: how many joints stand straight until BACK now, 0: none, and they are as they were; and how many were put back. */
+static uint64_t own_snap_mounts_keep(unsigned char *ship, int is_back) {
+    if (is_back) {
+        const int is_it = own_snap_mounts_kept.ship == ship;
+        if (is_it) {
+            (void)join_ikv_walk(ship, own_snap_aim_joint_back, NULL);
+        }
+        own_snap_mounts_kept.ship = NULL;
+        return is_it ? own_snap_mounts_kept.next : 0;
+    }
+    own_snap_aim_turns none = {NULL, NULL};
+    own_snap_mounts_kept.ship = NULL;
+    own_snap_mounts_kept.n = own_snap_mounts_kept.next = 0;
+    if (join_ikv_walk(ship, own_snap_aim_joint_keep, NULL) <= 0 || !own_snap_mounts_kept.n ||
+        own_snap_mounts_kept.n > OWN_SNAP_MOUNTS_KEPT) {
+        return 0;
+    }
+    own_snap_mounts_kept.ship = ship;
+    (void)join_ikv_walk(ship, own_snap_aim_joint_put, &none);
+    return own_snap_mounts_kept.n;
+}
+/* perf/sector_owner/mounts.rs: how the joints of `ship` itself stand, which carry its engines or its wings
+ * and which X4 turns as it flies. 0: it has none, 1: all are at 0, else one number of their values, times
+ * and speeds. STRAIGHT: that of before, and they stand from now on as X4 makes them, at 0, and never
+ * turned: the byte that says that a gun's joints rest is not asked for a ship's. ARRIVE, HOME, GLIDE and
+ * GRID: that of behind it. WAY, KEEP and BACK: no such number, see own_snap_aim_joint_way and
+ * own_snap_mounts_keep. */
+static uint64_t own_snap_ship_mounts(unsigned char *ship, int32_t what) {
+    const int32_t puts = what & 0xff;
+    uint32_t steps = (uint32_t)what >> 8;
     own_snap_aim_turns none = {NULL, NULL};
     own_snap_aim joints;
+    uint64_t way = 0;
     uint32_t is_off = 0;
     joints.n = joints.left = 0;
+    if (puts == OWN_SNAP_MOUNTS_WAY) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_way, &way);
+        return way;
+    }
+    if (puts == OWN_SNAP_MOUNTS_KEEP || puts == OWN_SNAP_MOUNTS_BACK) {
+        return own_snap_mounts_keep(ship, puts == OWN_SNAP_MOUNTS_BACK);
+    }
+    if (puts == OWN_SNAP_MOUNTS_ARRIVE) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_arrive, NULL);
+    } else if (puts == OWN_SNAP_MOUNTS_HOME) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_home, NULL);
+    } else if (puts == OWN_SNAP_MOUNTS_GLIDE) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_glide, &steps);
+    } else if (puts == OWN_SNAP_MOUNTS_GRID) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_grid, NULL);
+    }
     if (join_ikv_walk(ship, own_snap_aim_joint, &joints) <= 0 || !joints.n) {
         return 0;
     }
     (void)join_ikv_walk(ship, own_snap_aim_joint_off, &is_off);
-    if (puts && is_off) {
+    if (puts == OWN_SNAP_MOUNTS_STRAIGHT && is_off) {
         (void)join_ikv_walk(ship, own_snap_aim_joint_put, &none);
     }
     const uint64_t sum = own_snap_aim_sum(&joints);

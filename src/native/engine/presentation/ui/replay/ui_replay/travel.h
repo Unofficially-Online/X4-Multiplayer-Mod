@@ -68,6 +68,13 @@ static int uirep_act_text(char *out, size_t capacity) {
     }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_menu_pressed(uint32_t on); /* perf/sector_owner/menu_word.rs: a menu right behind it knows of it */
+#else
+static void x4sown_menu_pressed(uint32_t on) {
+    (void)on;
+}
+#endif
 static void uirep_activity_capture(unsigned op, int activity, unsigned char flag) {
     uirep_act_note('c', op, activity);
     if (!uirep_activity_valid(stats.slot, activity, op == UIREP_OP_ACTIVITY_STOP)) {
@@ -76,6 +83,9 @@ static void uirep_activity_capture(unsigned op, int activity, unsigned char flag
     }
     if (op == UIREP_OP_ACTIVITY_START && activity == UIREP_ACTIVITY_SETA && seta_start_kept()) {
         return; /* sector loading on: X4 refuses the start for something in this PC's world */
+    }
+    if (activity == UIREP_ACTIVITY_TRAVEL) {
+        x4sown_menu_pressed(op == UIREP_OP_ACTIVITY_START);
     }
     unsigned char data[2] = {(unsigned char)activity, flag != 0};
     uirep_push(op, data, 2);

@@ -26,9 +26,9 @@ use super::field_finds::{self, Finds};
 use super::truths::{Nodes, Truths};
 use super::values::{self, VALUE};
 use super::{
-    Decides, afoot, alike, answers, asked, attention, bails, boarding_pods, budgets, clicks, decides, deeds,
-    dug, flow, flown, hangs, hulls, hurt, jams, leave, local, might, near_words, news, persons, picked,
-    purse, quiet_looks, struck, supplied, takers, told, top_speeds, truths, turns, zones,
+    Decides, afoot, aimed, alike, answers, asked, attention, bails, boarding_pods, budgets, clicks, decides,
+    deeds, dug, flow, flown, hangs, hulls, hurt, jams, leave, local, might, near_words, news, persons,
+    picked, purse, quiet_looks, struck, supplied, takers, told, top_speeds, truths, turns, zones,
 };
 use crate::determinism::scripts::md::script_rng::{self, Running};
 use crate::determinism::scripts::md::script_rng_md;
@@ -156,6 +156,8 @@ pub(super) struct Later {
     pub(super) name: Name,
     /// The event's values as X4 had them, each held.
     pub(super) values: [[u64; 2]; VALUES],
+    /// What was said of it beside them, of a player's hit (`aimed`).
+    pub(super) meant: aimed::Meant,
     /// The sector whose carry it waits for.
     pub(super) sector: u64,
     /// How often it has been put off before.
@@ -238,6 +240,7 @@ impl Later {
         keyword: 0,
         name: Name::of(0),
         values: [[0; 2]; VALUES],
+        meant: aimed::Meant::NONE,
         sector: 0,
         tries: 0,
         since: 0,
@@ -258,6 +261,9 @@ impl Later {
             for (i, to) in own.values.iter_mut().enumerate() {
                 *to = script.offset(FIRST + i * VALUE).load_plain::<[u64; 2]>();
             }
+        }
+        if own.keyword == aimed::HIT {
+            own.meant = aimed::told_now();
         }
         own
     }
@@ -348,7 +354,7 @@ impl Later {
                 script.offset(FIRST + i * VALUE).store_plain::<[u64; 2]>(*own);
             }
             script.offset(script_event_handler::EVENT_ID).store_plain::<u32>(self.keyword);
-            events::hand(self.name, script);
+            aimed::again(self.meant, || events::hand(self.name, script));
         }
         &DONE
     }

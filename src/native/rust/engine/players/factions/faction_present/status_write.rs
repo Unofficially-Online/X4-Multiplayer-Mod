@@ -60,5 +60,6 @@ pub fn vision_status(row: &mut Row) {
     row.i64("known_full", STATE.known_full.load(Ordering::SeqCst));
     row.int("own", STATE.own_known.raw());
     companies(row, "own_known", &OWN_KNOWN);
+    crate::perf::sector_owner::price_memory::fields(row);
     row.ctext("why", STATE.vision_why.get());
 }

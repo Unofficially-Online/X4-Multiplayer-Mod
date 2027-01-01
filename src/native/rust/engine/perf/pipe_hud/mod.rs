@@ -3,8 +3,8 @@
 //! `1` = the new order alone (the probe's step first, X4's UI move after it, both on the MoveWorker); `2` = the UI move on
 //! the helper (`ui_replay::ui_thread`'s worker and rendezvous); it is waited for before slot 10, which draws the UI.
 //! `3` = on the helper inside slot 10, beside the walk of the player's camera (`cameras.rs`); `4` = as 3 in the steps where
-//! that saves more than the picture window, which such a step keeps shut (`choice.rs`), else the base's way; and only while
-//! this PC's player sits (`seat.rs`): on foot, and for a while after, every step goes as with `1`.
+//! that saves more than the picture window, which such a step keeps shut (`choice.rs`), else the base's way; on foot too,
+//! unless `X4MP_HUD_ON_FOOT` is 0 (`seat.rs`): then every step there, and for a while after, goes as with `1`.
 //!
 //! What it adds to `X4MP_UI_THREAD=5`, which waited 2.2 ms a step for a helper that also ran our probe:
 //! - The probe's step (the lockstep work: it writes the world) runs on the MoveWorker, before the hand-over, once a step
@@ -30,6 +30,7 @@ use core::sync::atomic::{
 
 use x4::{Row, os, perf_hooks};
 
+use super::step_parts::{self, Part};
 use super::{ab, pipe_events, pipe_sound, switches};
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
@@ -135,8 +136,10 @@ pub(crate) fn probe_first(run: impl FnOnce() -> bool) -> bool {
         OLD_ORDER.fetch_add(1, Relaxed);
         return false;
     }
+    let ns = os::now_ns().saturating_sub(start);
     FIRST.fetch_add(1, Relaxed);
-    FIRST_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    FIRST_NS.fetch_add(ns, Relaxed);
+    step_parts::add(Part::OwnStep, ns);
     true
 }
 
@@ -145,6 +148,9 @@ pub(crate) fn moved(helper: bool, ns: u64) {
     let (count, time) = if helper { (&MOVED, &MOVED_NS) } else { (&STAYED, &STAYED_NS) };
     count.fetch_add(1, Relaxed);
     time.fetch_add(ns, Relaxed);
+    if !helper {
+        step_parts::add(Part::MenusHere, ns);
+    }
     choice::UI.took(ns.saturating_sub(if helper { pipe_sound::inside() } else { 0 }));
 }
 

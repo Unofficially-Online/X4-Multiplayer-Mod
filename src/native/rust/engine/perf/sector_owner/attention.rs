@@ -80,8 +80,8 @@ use super::trade::sites::{self, Site};
 use super::travel::MET;
 use super::values::Reader;
 use super::{
-    Decides, PLAN, agents, ahead, asks, built, clips, crossed, decides, greetings, just_open, leave, local,
-    news, opened, persons, pieces, records, rezoned, scans, searched, spots, told,
+    Decides, PLAN, agents, ahead, asks, built, clips, crossed, decides, greetings, handed_near, just_open,
+    leave, local, news, opened, persons, pieces, records, rezoned, scans, searched, spots, told,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::perf::step_breakdown;
@@ -501,7 +501,7 @@ pub(crate) fn worked_out(object: Component, level: i32) {
         Kind::Inner => before.max(level) >= NEARBY,
         Kind::Inherits => rezoned::is_listed(own),
     };
-    if is_wanted && decides(local::sector_key(own.value())) == Decides::Here {
+    if is_wanted && handed_near::decides(local::sector_key(own.value())) == Decides::Here {
         due(runtime_of(own));
     }
 }

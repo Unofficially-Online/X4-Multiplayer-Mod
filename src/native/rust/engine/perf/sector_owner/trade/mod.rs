@@ -17,6 +17,7 @@ mod holds_tests;
 mod lowered;
 mod pairs;
 pub(super) mod purges;
+pub(super) mod refits;
 #[cfg(test)]
 mod purges_tests;
 mod searches;
@@ -1144,6 +1145,7 @@ fn holders(kind: u8, numbers: &Numbers) -> [u64; holds::HOLDERS] {
         END => [b, 0, sides()[0], sides()[1]],
         HAND => [a, b, 0, 0],
         SUPPLY | APART => [a, 0, 0, 0],
+        STOWED if refits::is_its(numbers) => [a, 0, 0, 0],
         _ => [0; holds::HOLDERS],
     }
 }
@@ -1164,6 +1166,7 @@ pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
         LOWERED => lowered::go(numbers),
         SUPPLY => supplied::go_make(numbers),
         APART => supplied::go_apart(numbers),
+        STOWED if refits::is_its(numbers) => refits::go(numbers),
         STOWED => stowed::go(slot, numbers),
         AIR => air::record(numbers),
         _ => None,
@@ -1219,6 +1222,7 @@ pub(super) fn forget() {
     holds::forget();
     lowered::forget();
     stowed::forget();
+    refits::forget();
     freights::forget();
     purges::forget();
     air::forget();

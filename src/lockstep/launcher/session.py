@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import background, chatlog, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, relayask, profile, savetext, steam, timelines, wineplat
+from . import background, chatlog, closehang, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, relayask, profile, savetext, steam, timelines, wineplat
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -2551,6 +2551,22 @@ def hang_evidence(run_dir, clients, slot, tick, mode, log, take=None):
     return thread
 
 
+def end_when_closed(closings, k, proc, note, x4log, is_stopped, log):
+    """One look at client k's X4 `proc`, whose game has begun: closed by its player and standing still, it is ended with its
+    threads' stacks in its crash note (closehang.py). closings: {k: its closehang.Closing}, None where there is none. x4log: the
+    log X4 writes."""
+    try:
+        if k not in closings:
+            closings[k] = closehang.watch(proc.pid, note, x4log)
+        waited = closings[k].look(is_stopped) if closings[k] is not None else None
+        if waited is not None:
+            closings[k] = None
+            closehang.end(k, proc.pid, note, waited, lambda pid: kill(pid, log=log), log)
+    except Exception as error:   # noqa: BLE001 - a look that fails never ends the session, and there is no other one
+        closings[k] = None
+        log(f'client {k}: whether X4 ends when it is closed is no longer looked at: {type(error).__name__}: {error}')
+
+
 def alive_for(o, clients, stopped, ended, exited, environ=None):
     """The Alive of monitor_play's clients for o.alive_to, started, or None (none set, or X4LS_ALIVE=0: a test rig's
     client of an older launcher)."""
@@ -2638,6 +2654,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
     A client whose session ended (SESSION_ENDED: a probe error, any gate stop, the page's Leave) is paused on its ended
     page; with o.ended_waits --close-when-over leaves it open until its player chooses there (Quit X4, or Back to the
     Multiplayer page: the result's to_page)."""
+    from .rejoin import own_row
     started, tiled, reported = time.time(), False, time.time()
     tick_hz, armed_at = o.tick_hz or overlay_tick_hz(o.overlay), None
     tails = {k: LogTail(profile.profile_dir(profile_id) / f'x4ls-c{k}.log') for k, profile_id, _ in clients}
@@ -2745,7 +2762,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
         counts[kind] = counts.get(kind, 0) + 1
 
     def scan(k, line):
-        """The probe's session end and its page's choice in a client's line."""
+        """The probe's session end and its page's choice in a client's row (rejoin.own_row)."""
         end = SESSION_ENDED.search(line)
         if end and k not in ended:
             ended[k] = end.group(1)
@@ -2767,7 +2784,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
         keeper.poll(status.get('first_mismatch'))
         for k, _, _ in clients:   # rows written just before an exit (the page's choice, then X4 quits)
             for line in tails[k].lines():
-                scan(k, line)
+                scan(k, own_row(line))
                 chat.line(k, line)
         keeper.poll(status.get('first_mismatch'))   # saves those rows announced
         keeper.finish()                             # raw saves still being gzipped
@@ -2786,6 +2803,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
     alive = alive_for(o, clients, stopped, ended, exited)   # busy is not gone: this PC's X4 lives (the relay waits for it)
     asker = relayask.asker_for(o, lambda k: k not in stopped and k not in ended and k not in exited)
     hang_mode, hang_taken = hangstacks.option(), set()   # X4LS_HANG_STACKS: a BUSY client's stacks (hang_evidence)
+    closings = {}   # an X4 its player has closed ends, whatever stands still in it (closehang.py)
     with (Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs,
           local_webmap(o, clients, log) as map_line):
         try:
@@ -2869,8 +2887,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             armed_at = time.time()
                         keeper.line(k, line, save_folders[k])
                         chat.line(k, line)
-                        if alive is not None and 'LOADED_EXTENSIONS ' in line:
-                            loaded_m = LOADED_EXTENSIONS_ROW.search(line)
+                        row = own_row(line)   # what ends a session, and who takes part in it, is a row of ours alone
+                        if alive is not None and 'LOADED_EXTENSIONS ' in row:
+                            loaded_m = LOADED_EXTENSIONS_ROW.search(row)
                             if loaded_m and loaded_m.group(2).strip():
                                 alive.set_extensions(k, loaded_m.group(2).strip())
                         if o.client_hook:
@@ -2886,9 +2905,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             if (k, kind) not in seen:
                                 seen.add((k, kind))
                                 log(f'client {k}: {kind} (logged, the session runs on; every row in errors.log)')
-                        if 'NATIVE_GATE ARMED' in line:
+                        if 'NATIVE_GATE ARMED' in row:
                             armed.add(k)
-                        refused = PROBE_REFUSED.search(line)
+                        refused = PROBE_REFUSED.search(row)
                         # the runtime IDs are asked after the gate's ARMED row, right before the load (24 Dec): no game either
                         if refused and k not in stopped and (k not in armed or IDS_REFUSED in refused.group(1)):
                             stopped[k] = 'refused'
@@ -2900,19 +2919,21 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             elif alive is not None and alive.gone(k):
                                 # gate never armed so no NGLEAVE will be sent: tell the relay immediately so peers do not wait 200 s on load
                                 log(f'client {k}: told the relay it refused before arming: the other players will not wait for the load timeout')
-                        stop = STOP_ANY.search(line)
+                        stop = STOP_ANY.search(row)
                         if stop and k not in stopped:
                             stopped[k] = int(stop.group(1))
                             stopped_at[k] = time.monotonic()
                             if stopped[k] != 1:
                                 log(f'client {k}: its gate stopped (reason {stopped[k]}): the relay drops it after its stall '
                                     f'bound and the others play on')
-                        relayask.tell(asker, k, line, log)
-                        scan(k, line)
+                        relayask.tell(asker, k, row, log)
+                        scan(k, row)
                         if alive is not None and k in ended and k not in armed and not isinstance(stopped.get(k), int) and alive.gone(k):
                             # probe ended the session before arming (e.g. tick-0 pin error): no NGLEAVE will arrive
                             log(f'client {k}: told the relay its session ended before arming ({ended[k]}): '
                                 f'the other players will not wait for the load timeout')
+                    if (k in armed or armed_at) and proc.poll() is None:
+                        end_when_closed(closings, k, proc, crash_notes[k], tails[k].path, k in stopped or k in ended, log)
                     if proc.poll() is not None and k not in exited:
                         exited[k] = proc.returncode
                         exit_why[k] = exitwhy.reason(proc.returncode, exitwhy.note_text(crash_notes[k]))

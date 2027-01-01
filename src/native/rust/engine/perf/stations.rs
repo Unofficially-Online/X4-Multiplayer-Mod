@@ -9,11 +9,12 @@ use x4::net;
 
 use crate::determinism::attention::{plot_traffic, traffic_tells};
 use crate::determinism::creation::{dead_objects, own_numbers, sign_order};
-use crate::determinism::flight::place_boxes;
+use crate::determinism::flight::spline_phase::beside;
+use crate::determinism::flight::{place_boxes, rope_state};
 use crate::determinism::navigation::highway_players::tunnel_rider;
 use crate::determinism::navigation::{course_stays, left_leader, observe_speed};
 use crate::determinism::physics::{ray_ties, zone_pending};
-use crate::determinism::random::{noise_word, tunnel_word, wake_spot};
+use crate::determinism::random::{flare_word, money_word, noise_word, tunnel_word, wake_spot};
 use crate::determinism::scripts::{offer_order, person_size};
 use crate::presentation::ui::scan_long::finds;
 
@@ -36,6 +37,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_WAKE_SPOT", c"2"),
     (c"X4MP_NOISE_WORD", c"1"),
     (c"X4MP_TUNNEL_WORD", c"1"),
+    (c"X4MP_MONEY_WORD", c"1"),
     (c"X4MP_LOOK_NUMBERS", c"1"),
     (c"X4MP_JOIN_NUMBERS", c"1"),
     (c"X4MP_JOIN_VISION", c"1"),
@@ -43,6 +45,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_SECTOR_SPEEDS", c"2"),
     (c"X4MP_V4_MENU", c"2"),
     (c"X4MP_OBSERVE_SPEED", c"2"),
+    (c"X4MP_ROPE_LIVE", c"1"),
     (c"X4MP_COPY_COUNTS", c"1"),
     (c"X4MP_LEFT_LEADER", c"2"),
     (c"X4MP_COURSE_STAYS", c"2"),
@@ -143,6 +146,8 @@ pub(crate) fn unprepared() -> Option<&'static CStr> {
         Some(c"apart_ids")
     } else if !own_numbers::prepared() {
         Some(c"look_numbers")
+    } else if !rope_state::prepared() {
+        Some(c"rope_state")
     } else if sector_owner::unreadable() {
         Some(c"sector_owner")
     } else if sector_owner::requested() && !sector_owner::hold::prepared() {
@@ -157,6 +162,8 @@ pub(crate) fn unprepared() -> Option<&'static CStr> {
         Some(c"sector_owner_orders")
     } else if sector_owner::requested() && !sector_owner::built::prepared() {
         Some(c"sector_owner_built")
+    } else if sector_owner::requested() && !sector_owner::who_asks::prepared() {
+        Some(c"touch_order")
     } else {
         None
     }
@@ -227,6 +234,8 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"sector_owner_trade")
     } else if traffic_early::refused() {
         Some(c"station_traffic")
+    } else if beside::refused() {
+        Some(c"station_routes")
     } else if fight_move::refused() {
         Some(c"station_move")
     } else if fight_guns::refused() {
@@ -241,6 +250,10 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"noise_word")
     } else if tunnel_word::refused() {
         Some(c"tunnel_word")
+    } else if flare_word::refused() {
+        Some(c"flare_word")
+    } else if money_word::refused() {
+        Some(c"money_word")
     } else if offer_order::refused() {
         Some(c"offer_order")
     } else if sign_order::refused() {

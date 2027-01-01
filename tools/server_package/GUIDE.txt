@@ -23,17 +23,18 @@ EVERY DAY
 - "STOP SERVER" saves and ends: tell your friends first. "START SERVER" goes on; after more than 2 minutes with a new code.
 - "SETTINGS" asks the questions again, shows who holds which place, and lets one go. "NEW GAME" (close X4 first) begins
   another world with the companies and mods chosen there; the old one stays in its saves.
-- If your friends read "Out of sync", their games differ, and at a server nobody mends that by himself: press FRESH START.
+- If your friends read "Out of sync": after 5 minutes it reloads by itself, at once when one types /resync in the chat.
 
 GOOD TO KNOW
 - Speed on 6 processors of a rented EPYC server: 76 steps a second in a new game, 35 in a big late world; below 20 is no fun.
 - Nobody presses Resync at a server. A friend whose page asks for it, or whose line was cut, leaves and presses Join again.
 - The world goes on while nobody is there: factions fight, stations trade, missions run out. The ship you sat in cannot be
   destroyed while you are away, but only from the next common load on. Your other ships and stations are not protected.
+- While the server runs, this PC does not go to sleep by itself (closing a lid still does it; X4MP_SERVER_AWAKE=0 leaves it out).
 - It saves every 15 minutes. After a crash of X4 or a lost line it goes on by itself; after one of Windows press START SERVER.
 - A join makes everybody load together once: 2 to 5 minutes. A dead line holds all up 30 seconds, while loading 3 minutes.
-- A friend's place stays theirs, known by their name (keep it). New friends get places nobody has played, seven people in
-  all; then let one go in SETTINGS. That gives it away: its ship, or its whole company, is the next new friend's from then on.
+- A friend's place stays theirs, known by their name: under a new one they begin anew until they take the old one back.
+  New friends get places nobody has played, seven people in all; then let one go in SETTINGS. That gives it away: its ship, or its whole company, is the next new friend's from then on.
 - Mods: into X4's extensions folder there before NEW GAME; every friend needs the same files. Best are mods that add ships or
   wares; those that work for "the player" do little: nobody sits at the server.
 - DLC: a world keeps the DLCs X4 has there at NEW GAME, and every friend needs them all. A friend may pick a start while
@@ -41,10 +42,9 @@ GOOD TO KNOW
 - Saves and logs lie in app\repo\.local\runs; old ones go by themselves, never saves made by hand. Your X4 folder stays as is.
 
 HOW MUCH OF THIS IS SHOWN
-Longest test: 1 hour 51 minutes on Windows 10 with GOG's X4, graphics card unused: two friends came, fought, fell out and came
-back, with two FRESH STARTs, all in step. A program played, no person yet. Not tried: Steam's X4, a friend's graphics card,
-longer play. Please tell us in words, no file: what happened, when (your clock), how many friends, Windows, Linux or Mac, Steam
-or GOG, "@VERSION@, @LABEL@". Please do not post window.log anywhere: it holds your friends' names, maybe addresses.
+Longest test by a program: 1 hour 51 minutes on Windows 10, GOG's X4, two friends, two FRESH STARTs, all in step. People have
+played on one for some hours. Steam's X4: 14 minutes, two friends. Please tell us in words, no file: what happened, when, how
+many friends, which system, Steam or GOG, "@VERSION@, @LABEL@". Do not post window.log: it holds names, maybe addresses.
 
 LINUX (the Windows X4 through Proton; X4 from Steam, Heroic or Lutris; tried on Ubuntu with GOG's X4 and Proton 11)
 Unpack the .tar.gz, then in a terminal: ./server.sh start. The other words are stop, fresh, settings and new. It needs python3

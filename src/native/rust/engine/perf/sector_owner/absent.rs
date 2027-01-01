@@ -18,6 +18,15 @@
 //! battle: 5,943 things counted as there everywhere before anybody had said so. This list, of 1,024, was not full. Now C
 //! keeps all of a turn and this list 16,384, and a thing is found by its key (`Absent::place_of`), however many there are: it is
 //! asked for every object of every turn. `sown_nt_most`: the most there were at one time; `sown_nt_over` is to stay 0.
+//! A SHIP THAT STAYS MISSING (row 557) is told of by nobody else: no check looks into a sector with an owner while the game runs.
+//! MEASURED (r60on-dayB-0595w7, both logs): a laser tower died on the other PC in 38,514 and lived on at its owner. His turn of
+//! 38,815 was the first and the last of that sector; the other PC said that it lacked the tower, and the game counted as in step until
+//! a pilot's opinion of it came in 39,850. Most of what a word names is there by the next turn. So a ship that lies in the sector at its
+//! owner and is named again, `LONG` steps or more behind the first word, is counted at its owner, once: `sown_nt_stays`, goal 0,
+//! with the last one's key (`_key`) and the slot that lacks it (`_slot`), in `PERF_NEXT`. It takes two turns: in that hour it would
+//! have come with the next one. THE SHIPS OF THE MASS TRAFFIC AND OF A HIGHWAY'S TUNNEL ARE NONE OF THEM: X4 makes those where a player is
+//! near, so they are their owner's alone, and end when the sector changes hands (`craft`). MEASURED (share-audit): the first long games
+//! with this had 2 to 9, in step, and those of yard551-0595w12-1 that were named were small police ships of stations.
 //! Equal on every PC: `sown_nt_words`, `_all` (those that lacked nothing), `_keys`, `_sum`. This PC's own: the rest.
 //! Not covered: an object that is there and did not take all it was told (`not_taken`); one that only another PC has, which
 //! the owner can not tell to go, for it never had it: the look of a hand-over finds it (`there=`). And what an owner
@@ -31,7 +40,7 @@ use super::events::count;
 use super::plan::NAMED_MAX;
 use super::records::{self, Numbers};
 use super::values::Reader;
-use super::{PLAN, leave, local, owner_now, pieces, turns};
+use super::{PLAN, craft, leave, local, owner_now, pieces, pilot, turns};
 use crate::determinism::attention::view_points;
 
 /// The switch.
@@ -44,6 +53,8 @@ const KEYS: usize = 512;
 const ROOM: usize = 1 << 14;
 /// The chains they are found by.
 const CHAINS: usize = 1 << 12;
+/// So many steps behind the first word about it a ship that is named again stays missing: most things are there long before.
+pub(super) const LONG: u64 = 600;
 /// The random word's domain of `SUM`, "X4LABSEN".
 const DOMAIN: u64 = 0x5834_4c41_4253_454e;
 
@@ -60,6 +71,12 @@ pub(super) struct Missing {
     pub(super) since: u64,
     /// The step in which somebody named it; 0: nobody did.
     pub(super) named: u64,
+    /// Of `slots` those that have named it and not said since that it is there,
+    pub(super) by: u32,
+    /// the step since which there is one,
+    pub(super) from: u64,
+    /// and that it was counted as one that stays missing.
+    pub(super) stays: bool,
 }
 
 /// All of them, in no order.
@@ -82,7 +99,8 @@ fn chain(key: u64) -> usize {
 impl<const N: usize> Absent<N> {
     /// None.
     pub(super) const fn new() -> Self {
-        const NONE: Missing = Missing { key: 0, sector: 0, slots: 0, since: 0, named: 0 };
+        const NONE: Missing =
+            Missing { key: 0, sector: 0, slots: 0, since: 0, named: 0, by: 0, from: 0, stays: false };
         Self {
             all: [const { Cell::new(NONE) }; N],
             count: AtomicUsize::new(0),
@@ -169,7 +187,7 @@ impl<const N: usize> Absent<N> {
         lies: impl Fn(u64) -> bool,
     ) -> u64 {
         self.keep(|own| own.sector != sector || lies(own.key));
-        let new = |key| Missing { key, sector, slots: others, since: turn, named: 0 };
+        let new = |key| Missing { key, sector, slots: others, since: turn, ..Missing::default() };
         fresh.map(|key| u64::from(self.of(key, sector).is_none() && !self.put(new(key)))).sum()
     }
 
@@ -192,6 +210,7 @@ impl<const N: usize> Absent<N> {
             let is_told = !only_names && own.sector == sector && own.slots & bit != 0 && own.since <= turn;
             if is_told && keys.binary_search(&own.key).is_err() {
                 own.slots &= !bit;
+                own.by &= !bit;
                 if own.slots == 0 && own.named != 0 {
                     longest = longest.max(tick.saturating_sub(own.named));
                 }
@@ -200,11 +219,24 @@ impl<const N: usize> Absent<N> {
         });
         let mut over = 0;
         for &mut key in keys {
-            let (slots, named) = self.of(key, sector).map_or((0, 0), |own| (own.slots, own.named));
-            let named = if named == 0 { tick.max(1) } else { named };
-            over += u64::from(!self.put(Missing { key, sector, slots: slots | bit, since, named }));
+            let old = self.of(key, sector).unwrap_or_default();
+            let named = if old.named == 0 { tick.max(1) } else { old.named };
+            let from = if old.by == 0 { tick } else { old.from };
+            let new = Missing { slots: old.slots | bit, by: old.by | bit, since, named, from, ..old };
+            over += u64::from(!self.put(Missing { key, sector, ..new }));
         }
         [over, longest]
+    }
+
+    /// `key` of `sector` was named just now, in step `tick`, and somebody lacks it for `LONG` steps: once for each.
+    pub(super) fn stays(&self, key: u64, sector: u64, tick: u64) -> bool {
+        let Some(at) = self.place_of(key) else { return false };
+        let own = self.all[at].get();
+        let is_long = own.sector == sector && own.by != 0 && tick.saturating_sub(own.from) >= LONG;
+        if is_long && !own.stays {
+            self.all[at].set(Missing { stays: true, ..own });
+        }
+        is_long && !own.stays
     }
 
     /// How many are missing somewhere, and how many of them somebody named.
@@ -280,8 +312,12 @@ static AGAIN: AtomicU64 = AtomicU64::new(0);
 /// Steps from the first word that named a thing to the last PC that has it, at most.
 static LONGEST: AtomicU64 = AtomicU64::new(0);
 
+/// Ships that stayed missing somewhere, and of the last one its key and the slot that lacks it.
+static STAYS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
 /// Another session begins.
 pub(super) fn forget() {
+    STAYS.iter().for_each(|own| own.store(0, Relaxed));
     let mut text = [0u8; 8];
     let length = net::environment_variable(SWITCH, &mut text) as usize;
     IS_ON.store(text.get(..length) == Some(b"1"), Relaxed);
@@ -451,6 +487,21 @@ pub(super) fn heard(slot: u32, numbers: &Numbers) {
     let [over, longest] = MISSING.heard(turn, (slot, gate::tick(), late || length == KEYS), here);
     OVER.fetch_add(over, Relaxed);
     LONGEST.fetch_max(longest, Relaxed);
+    let is_for_all = |own| pilot::is_ship(own) && !craft::is_traffics(own) && !craft::is_tunnels(own);
+    let lives = |key: u64| leave::here(key).is_some_and(is_for_all) && !leave::is_dying(key);
+    for &key in keys.iter().filter(|&&key| lies_in(key, sector) && lives(key)) {
+        if MISSING.stays(key, sector, gate::tick()) {
+            count(&STAYS[0]);
+            STAYS[1].store(key, Relaxed);
+            STAYS[2].store(slot.into(), Relaxed);
+        }
+    }
+}
+
+/// The ships that stay missing somewhere: the part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    let [all, key, slot] = STAYS.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_nt_stays", all).hex64("sown_nt_stays_key", key).u64("sown_nt_stays_slot", slot);
 }
 
 /// Add this file's counters to their row.

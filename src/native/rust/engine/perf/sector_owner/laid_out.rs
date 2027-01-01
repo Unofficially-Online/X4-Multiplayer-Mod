@@ -78,8 +78,8 @@ use super::safe::{self, SafeFn};
 use super::told::{self, Flight};
 use super::values::Fresh;
 use super::{
-    Decides, berths, books, built, decides, doings, flown, leave, local, lone, moves, pilot, share, stores,
-    supplied,
+    Decides, berths, books, built, decides, dies_docked, doings, flown, leave, local, lone, moves, pilot,
+    share, stores, supplied,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
 
@@ -241,8 +241,13 @@ pub(super) fn is_nowhere(ship: Address) -> bool {
 
 /// `ship` hangs in a highway, or in the scene X4 shows its tunnel with.
 pub(super) fn is_in_highway(ship: Address) -> bool {
+    highway_of(ship).is_some()
+}
+
+/// The highway `ship` hangs in, or in the scene of which it does.
+pub(super) fn highway_of(ship: Address) -> Option<Address> {
     let space = space_from(parent_of(ship).load_plain::<Address>());
-    !space.is_null() && is_highway(space)
+    (!space.is_null() && is_highway(space)).then_some(space)
 }
 
 /// `at` is a zone, but no highway, or lies in one.
@@ -549,6 +554,7 @@ fn order(ship: Address, tower: Address) {
     if whose == Decides::Everyone {
         return give();
     }
+    dies_docked::laid(ship);
     // The order's number is one of this PC's own, as every order's of a ship in its sectors.
     local::by_some(give);
 }

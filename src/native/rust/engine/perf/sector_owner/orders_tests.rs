@@ -17,7 +17,8 @@ use super::points;
 use super::trade::Course;
 use super::values::{Maker, Reader, VALUE, Writer, letters};
 
-/// Bytes from a ship to its queue, the index of the order at work, the end of the loop, the default and the planned one.
+/// Bytes from a ship to its queue, the index of the order at work, that of the first one done again and again, the default and
+/// the planned one.
 pub(super) const QUEUE: usize = 0x4b0;
 /// The lines of its orders that failed, behind the queue.
 const LINES: usize = QUEUE + 0x18;
@@ -688,13 +689,25 @@ fn what_was_called_off_since_is_not_made() {
     }
     for own in [without(), critical()] {
         assert_eq!(make(own, &words, |_, _| true), 3);
-        assert_eq!((names(own), default(own), ends(own)), (vec![], (b"Patrol".to_vec(), 74), [0, NEVER]));
+        assert_eq!((names(own), default(own), ends(own)), (vec![], (b"Patrol".to_vec(), 74), [0, 0]));
         assert!(!orders::is_about(own, DEAL), "nobody carries it out: its owner tells that");
     }
-    // Only the trades: the next one is at work, one place further in front, and the loop ends one earlier.
+    // Only the trades: the next one is at work, one place further in front, and so is the mark for what is done again and again.
     let own = without();
     assert_eq!(make(own, &words, |order, _| order.trades), 1);
     assert_eq!((names(own), ends(own)), (vec![b"Plunder".to_vec(), b"Wait".to_vec()], [0, 2]));
+    // A trader that buys and sells again and again: one of the two is done, and what is left goes round as before.
+    let round = without();
+    let words = sent({
+        let deal = numbered("TradePerform", 5, 71);
+        deal.offset(TRADE).store_plain::<u64>(DEAL);
+        let owner = ship(&[deal, numbered("Wait", 4, 73)], None);
+        owner.offset(LOOP).store_plain::<u64>(0);
+        owner
+    });
+    assert_eq!(make(round, &words, |order, _| order.trades), 1);
+    assert_eq!((names(round), ends(round)), (vec![b"Wait".to_vec()], [0, 0]));
+    let words = list(5);
     // Nothing was called off: as ever.
     let own = critical();
     assert_eq!(make(own, &words, |_, _| false), 0);
@@ -728,6 +741,52 @@ fn a_critical_order_is_told_as_one() {
     let [ready, critical] = [5, 6].map(|state| written(state, false));
     let unlike: Vec<_> = ready.iter().zip(&critical).filter(|(one, other)| one != other).collect();
     assert_eq!(unlike, [(&0, &(1 << 16))]);
+}
+
+/// THE FAULT: a target that had ended on both PCs stood in the owner's order by its number and as nothing in the one that was made by
+/// his word, so the two were unlike for good. What one PC still has stays unlike, and so does all that is no order's.
+#[test]
+fn what_has_ended_counts_as_nothing_where_orders_are_compared() {
+    const GONE: u64 = 0x8001_0000_0000_0007;
+    const THERE_STILL: u64 = 0x8001_0000_0000_0008;
+    let object = u64::from(x4::data::value::TYPE_COMPONENT);
+    let words = |name: &str, targets: [[u64; 2]; 2], leaves_out: bool| {
+        let room = [const { Cell::new(0) }; 512];
+        let to = Writer::new(&room, Some, |_| ()).for_comparing();
+        let mut to = if leaves_out { to.without(|_, key| key == GONE) } else { to };
+        orders::write(ship(&[order(name, 5, &targets)], None), &mut to, course).expect("orders");
+        room[..to.end().expect("room")].iter().map(Cell::get).collect::<Vec<_>>()
+    };
+    for name in ["Attack", "SalvageCrush"] {
+        let of = |first: [u64; 2], leaves_out| words(name, [first, [1, 4]], leaves_out);
+        let [gone, there, none] = [[object, GONE], [object, THERE_STILL], [0, 0]];
+        assert_ne!(of(gone, false), of(none, false), "{name}");
+        assert_eq!(of(gone, true), of(none, true), "{name}");
+        assert_ne!(of(there, true), of(none, true), "{name}");
+        assert_eq!(of(there, true), of(there, false), "{name}");
+    }
+    let room = [const { Cell::new(0) }; 8];
+    let mut notes = Writer::new(&room, Some, |_| ()).without(|_, key| key == GONE);
+    assert_eq!(notes.namer()(GONE), None);
+    notes.with_all();
+    assert_eq!(notes.namer()(GONE), Some(GONE));
+}
+
+/// A name of this session's ends with its object, but for a rock's, which goes by its place; a number of the save's stays.
+#[test]
+fn only_a_name_of_this_session_ends() {
+    use crate::determinism::creation::world_created::by_place;
+    assert!(orders::ends_with_it(0x8001_9bff_5051_8302));
+    assert!(!orders::ends_with_it(by_place(0x58ea_4caa)) && !orders::ends_with_it(0xffff_ff58_ea4c_aacf));
+    assert!(!orders::ends_with_it(0x1_d6ce));
+}
+
+/// The kind of an order stands in a row as one word, whatever a mod has called it.
+#[test]
+fn a_kind_is_one_word() {
+    assert!(orders::kind_shown(b"Attack").starts_with(b"Attack\0"));
+    assert!(orders::kind_shown(b"my mod=1:2").starts_with(b"my_mod_1_2\0"));
+    assert!(orders::kind_shown(&[b'a'; 200]).iter().all(|&letter| letter == b'a'));
 }
 
 /// A ship takes a wreck apart that X4 made on its PC alone: the order is not sent, the next one has its turn. One whose

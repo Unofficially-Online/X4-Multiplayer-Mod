@@ -34,6 +34,12 @@
 //! PC asks its own radars that, and in an owned sector they do not see the same: a ship was known to the player on one PC
 //! and not on the owner's, whose radar found the wreck later as something new. So there that is the owner's to say as well
 //! (`forgets`), in a record like any other, and X4's setter does it on every PC in the record's step.
+//! A ROCK IS NO MISS. Each PC makes the rocks of a field for its own player's view, so the finder's PC may have one that another
+//! lacks, and there the record finds nothing. MEASURED (ore-0595u2-a, both logs to 41,240, in step): a rock in 19,663 on one PC and
+//! one in 32,919 on the other, and as the sum is a chain it was unlike from the first one on and said nothing any more. The record
+//! brings the class, the same on every PC: of a rock the sum says only that it was told (`said_of`), and `sown_kn_rocks`, each PC's
+//! own, counts those that were not here. So `sown_kn_missing` above 0 and a `sown_kn_sum` unlike are faults again. The one script
+//! that hears of every discovery does nothing with a rock (READING, share-audit).
 //! Not covered: that a wreck is known to all no longer (slot 756), which only a script had let everybody know.
 use core::sync::atomic::{
     AtomicBool, AtomicU64, AtomicUsize,
@@ -43,7 +49,7 @@ use core::sync::atomic::{
 use x4::data::component::slot::{IS_KNOWN_TO, SET_KNOWN};
 use x4::data::script_ask::proposed::function::{COMPONENT, FLAG};
 use x4::data::set_known_action::proposed as action;
-use x4::data::{component, faction, faction_tree_node};
+use x4::data::{asteroid, component, faction, faction_tree_node};
 use x4::facts::{CFn, Slot};
 use x4::{Address, Cell, Row, gate, guard, image, lockstep, os, registry, require};
 
@@ -150,13 +156,18 @@ impl<const N: usize> Opens<N> {
     }
 
     /// The one at `place`; None: there are not so many.
-    fn at(&self, place: usize) -> Option<[u64; 2]> {
+    pub(super) fn at(&self, place: usize) -> Option<[u64; 2]> {
         self.all[..self.count.load(Relaxed)].get(place).map(Cell::get)
     }
 
     /// None.
-    fn clear(&self) {
+    pub(super) fn clear(&self) {
         self.count.store(0, Relaxed);
+    }
+
+    /// How many there are.
+    pub(super) fn many(&self) -> u64 {
+        self.count.load(Relaxed) as u64
     }
 }
 
@@ -446,6 +457,8 @@ static MISSING: AtomicU64 = AtomicU64::new(0);
 /// The first of these: its key, its class (`class_of`), the step. A zone that X4's pathing pass made on one PC alone is
 /// taken away again and may stand here; anything else is a fault.
 static MISSED: Cell<[u64; 3]> = Cell::new([0; 3]);
+/// Rocks that are not here, which are not among `MISSING`: each PC's own.
+static ROCKS: AtomicU64 = AtomicU64::new(0);
 /// What this PC told to be forgotten,
 static LOSES_TOLD: AtomicU64 = AtomicU64::new(0);
 /// what it left to the owner of the sector,
@@ -1012,14 +1025,25 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
         ON_ITS_WAY.remove([key, whom]);
     }
     let was = reserved::as_others(key, || learns(key, whom, knew, is_own));
-    count_done(was);
+    let is_rock = class == u64::from(asteroid::global::VTABLE.rva);
+    if is_rock && was.is_none() {
+        count(&ROCKS);
+    } else {
+        count_done(was);
+    }
     if was == Some(true) {
         name_early(key, whom);
-    } else if was.is_none() && MISSED.get()[0] == 0 {
+    } else if was.is_none() && !is_rock && MISSED.get()[0] == 0 {
         MISSED.set([key, class, gate::tick()]);
     }
-    let word = was.map_or(2, u64::from);
+    let word = said_of(was, is_rock);
     SUM.store(lockstep::seed(SUM.load(Relaxed) ^ DOMAIN, gate::tick(), key, whom, word, 0), Relaxed);
+}
+
+/// What the sum says of a discovery: whether the thing was known here already, 2: it is not here. Of a rock the same on every
+/// PC, for not every one has it.
+pub(super) fn said_of(was: Option<bool>, is_rock: bool) -> u64 {
+    if is_rock { 3 } else { was.map_or(2, u64::from) }
 }
 
 /// `whom` learn of the thing `key` by a record, whoever knows it here already (`learn`). `knew`: whoever told it did.
@@ -1167,6 +1191,7 @@ pub(super) fn more_fields(row: &mut Row<'_>) {
         ("sown_kn_loses_gone", &LOSES_GONE),
         ("sown_kn_sooner", &SOONER),
         ("sown_kn_late_work", &LATE_WORK),
+        ("sown_kn_rocks", &ROCKS),
     ] {
         row.u64(name, value.load(Relaxed));
     }

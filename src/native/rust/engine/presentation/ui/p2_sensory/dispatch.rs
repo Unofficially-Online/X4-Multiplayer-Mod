@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::data::{component, sound, sound_manager, universe_id, universe_id_map};
 use x4::{Address, gate, image, tls};
 
-use super::{scan_far, sites};
+use super::{gate_sound, scan_far, sites};
 use crate::players::camera::pilot_walk_camera::own_shake;
 use crate::presentation::ui::local_audio::c_api as laud_api;
 
@@ -120,7 +120,7 @@ const fn fnv1a_64(bytes: &[u8]) -> u64 {
 }
 
 /// Read the calling thread's current game time from X4's TLS block (`+0x10` ready, `+0x300` f64).
-fn read_tls_game_time() -> Option<f64> {
+pub(super) fn read_tls_game_time() -> Option<f64> {
     let block = tls::x4_block();
     if block.is_null() || block.offset(OFF_TLS_READY).read::<u8>()? == 0 {
         return None;
@@ -129,7 +129,7 @@ fn read_tls_game_time() -> Option<f64> {
 }
 
 /// Return the local client's own player object (`p1` on client 1, `pslots[k].player` on clients 2..N).
-fn own_player() -> Address {
+pub(super) fn own_player() -> Address {
     let slot = laud_api::own_slot();
     if slot == 1 {
         laud_api::first_player()
@@ -176,7 +176,7 @@ fn sector_of(object: Address) -> usize {
 }
 
 /// Whether `ancestor` appears on `child`'s `+0x70` parent chain (inclusive).
-fn is_ancestor(child: Address, ancestor: usize) -> bool {
+pub(super) fn is_ancestor(child: Address, ancestor: usize) -> bool {
     let mut cur = child;
     for _ in 0..WALK_DEPTH {
         if cur.is_null() {
@@ -555,6 +555,34 @@ pub(super) extern "C" fn random_noise_hook(
             I23_NOISE_DROPPED.fetch_add(1, Relaxed);
             return 0;
         }
+    }
+    let Some(h) = sites::helpers() else {
+        return 0;
+    };
+    let _rng = RngHold::enter();
+    (h.start_sound_2)(manager, id, emitter, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14)
+}
+
+/// Hook on the gate pass's `call StartSound2` (`0x5cf2f2`): the gate's sound at the passing ship, once a passage.
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn gate_pass_sound_hook(
+    manager: *mut c_void,
+    id: *mut c_void,
+    emitter: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: u64,
+    a9: u64,
+    a10: u64,
+    a11: u64,
+    a12: u64,
+    a13: u64,
+    a14: u64,
+) -> u64 {
+    if !gate_sound::is_heard(emitter as usize) {
+        return 0;
     }
     let Some(h) = sites::helpers() else {
         return 0;

@@ -46,6 +46,16 @@ impl Words {
         }
     }
 
+    /// The step they are about.
+    pub(super) fn about(&self) -> u64 {
+        self.since.load(Relaxed)
+    }
+
+    /// They are about `since`, and about something.
+    pub(super) fn is_about(&self, since: u64) -> bool {
+        since != 0 && self.about() == since
+    }
+
     /// The word of `slot` about `since` is done.
     pub(super) fn hear(&self, slot: u32, since: u64) {
         let done = (slot as usize).checked_sub(1).and_then(|at| self.done.get(at));

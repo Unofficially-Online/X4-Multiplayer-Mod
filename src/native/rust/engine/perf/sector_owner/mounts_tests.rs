@@ -1,7 +1,9 @@
 //! Tests of which ships' mounts are put straight, and how they are counted. The joints themselves are C's (test_aims_of.h), and no
 //! test has X4's objects.
+use x4::Cell;
+
 use super::far_parts::NEAR;
-use super::mounts::{Does, does};
+use super::mounts::{Does, Near, does, leads, near, waits};
 
 /// A ship without joints, with all of them straight, and with one turned.
 const NONE: u64 = 0;
@@ -29,7 +31,41 @@ fn the_order_of_its_bodies_does_not_count() {
     assert_eq!(bodies.map(|own| own.counts), [Some(true), None]);
 }
 
-/// Nothing jumps where somebody sees it: a ship that is near is only counted, whatever the switch says.
+/// yardwork522-0595w2-site: the fighter was near on both PCs as its sector opened. Its joints go where they turn to there, and only
+/// there: a far one is put straight, what flies under one PC's word is let be, and a ship without joints has nothing to go.
+#[test]
+fn a_near_ship_is_led_where_its_place_is_everybodys() {
+    for (level, had, is_open, is_on, want) in [
+        (NEAR, TURNED, true, true, true),
+        (11, STRAIGHT, true, true, true),
+        (NEAR - 1, TURNED, true, true, false),
+        (NEAR, TURNED, false, true, false),
+        (NEAR, NONE, true, true, false),
+        (NEAR, TURNED, true, false, false),
+    ] {
+        assert_eq!(leads(level, had, is_open, is_on), want, "{level} {had} {is_open} {is_on}");
+    }
+}
+
+/// yard551-0595w11-2: three near ships behind one opening. In the first posing all turn home, whatever this PC had their joints at, and
+/// in the last one they stand where they turn to; with the switch off both are as they were.
+#[test]
+fn a_near_ship_turns_home_first_and_stands_last() {
+    assert_eq!([true, false].map(|again| near(again, true)), [Near::TurnsHome, Near::Stands]);
+    assert_eq!([true, false].map(|again| near(again, false)), [Near::Arrives; 2]);
+}
+
+/// Both bodies of a ship are posed, and one with a player's chair in every step between: it waits once, for the first step that was
+/// said. Without room one more is not taken.
+#[test]
+fn a_ship_waits_once_and_no_more_than_there_is_room() {
+    let all = [const { Cell::new((0, 0)) }; 2];
+    assert!(waits(&all, (7, 30)) && waits(&all, (7, 31)) && waits(&all, (8, 31)));
+    assert_eq!(all.each_ref().map(Cell::get), [(7, 30), (8, 31)]);
+    assert!(!waits(&all, (9, 31)) && waits(&all, (8, 40)));
+}
+
+/// A ship that is near is never put straight, whatever the switch says: that could be seen.
 #[test]
 fn a_near_ship_is_let_be() {
     for (level, is_on) in [(NEAR, true), (NEAR, false), (11, true)] {

@@ -25,11 +25,11 @@ use x4::{Address, Cell, Row, gate, image, lockstep, registry};
 use super::ahead::now;
 use super::attention::{chain, here, kind_of, level_of, look_next, runtime_of};
 use super::events::{self, count};
-use super::{Decides, decides, just_open, leave, local, pilot, rooms_anew, travel};
+use super::{Decides, decides, handed_near, just_open, leave, local, pilot, rooms_anew, travel};
 
 /// X4's words for how near a player is, and that a thing's rooms go. That a bay lets go of a ship comes of other causes, too,
 /// and those are the same on every PC here.
-const SILENT: [u32; 2] = [0x4ed, 0x5d2];
+pub(super) const SILENT: [u32; 2] = [0x4ed, 0x5d2];
 /// X4's number of the event for those who listen (its GetType, 0x6b60f0).
 const CHANGED: i32 = 0x46;
 /// Where a listener is told of it, in its table of functions.
@@ -195,7 +195,8 @@ fn level_known(runtime: u64) -> Option<i32> {
 /// The event in the script `handler` is X4's own about a thing that crosses, or was in a sector that opens (`just_open`), and
 /// nobody hears it.
 pub(super) fn is_silent(handler: Address) -> bool {
-    let (is_crossing, is_opening) = (SHIPS_USED.load(Relaxed) != 0, just_open::is_any());
+    let is_opening = just_open::is_any() || handed_near::is_any();
+    let is_crossing = SHIPS_USED.load(Relaxed) != 0;
     if !is_crossing && !is_opening {
         return false;
     }
@@ -283,7 +284,7 @@ pub(super) fn mark(tick: u64, key: u64, before: i32, level: i32) -> u64 {
 }
 
 /// Those who listen to `own` for the event of the kind `event`: their list in X4.
-fn listeners(own: Address, event: i32) -> impl Iterator<Item = Address> {
+pub(super) fn listeners(own: Address, event: i32) -> impl Iterator<Item = Address> {
     let entry = event_source::function::GET_LISTENERS_FOR_TYPE.as_c_fn::<EntryFn>()(own, event, 0);
     let ends = if entry.is_null() { [0; 2] } else { entry.offset(LISTENERS).load_plain::<[usize; 2]>() };
     let many = ends[1].saturating_sub(ends[0]) / size_of::<usize>();

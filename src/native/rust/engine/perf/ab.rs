@@ -144,6 +144,14 @@ pub(crate) enum Change {
     V3Carry = 1 << 55,
     /// `X4MP_REGIONS_DUE`: regions of space only when something is due for them (`perf::regions_due`).
     RegionsDue = 1 << 56,
+    /// `X4MP_ROUTES_BESIDE`: routes worked out beside the menus or waited for there (`spline_phase::beside`).
+    RoutesBeside = 1 << 57,
+    /// `X4MP_SECTOR_WAIT`: a still sector read while the frame waits (`perf::sector_owner::in_wait`).
+    SectorWait = 1 << 58,
+    /// `X4MP_QUICK_PLACE`: a safe place nothing reaches is found without X4's list (`perf::safe_place::quick`).
+    QuickPlace = 1 << 59,
+    /// `X4MP_PLACES_KEPT`: a place worked out once in a pass is given again (`path_transforms::places_kept`).
+    PlacesKept = 1 << 60,
 }
 
 impl Change {
@@ -191,6 +199,8 @@ impl Change {
         (b"path_early", Change::PathEarly),
         (b"part_lists", Change::PartLists),
         (b"traffic_early", Change::TrafficEarly),
+        (b"routes_beside", Change::RoutesBeside),
+        (b"sector_wait", Change::SectorWait),
         (b"battle_avoid", Change::BattleAvoid),
         (b"particles_early", Change::ParticlesEarly),
         (b"shape_due", Change::ShapeDue),
@@ -206,6 +216,8 @@ impl Change {
         (b"guns_empty", Change::GunsEmpty),
         (b"v3_carry", Change::V3Carry),
         (b"regions_due", Change::RegionsDue),
+        (b"quick_place", Change::QuickPlace),
+        (b"places_kept", Change::PlacesKept),
     ];
 }
 

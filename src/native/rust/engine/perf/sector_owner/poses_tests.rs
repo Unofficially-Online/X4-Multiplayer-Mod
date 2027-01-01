@@ -193,6 +193,44 @@ fn what_turns_by_itself_is_told_apart() {
     assert_eq!(posed[0], posed[1]);
 }
 
+/// What the `whole` is that gives `product` when it is multiplied by `own`, as far as the bits of `own` say.
+fn divides(product: u64, own: u64) -> u64 {
+    let zeros = own.trailing_zeros();
+    let odd = own >> zeros;
+    // Each round doubles how many of the lowest bits are right, and 3 are to begin with.
+    let inverse = (0..5).fold(odd, |own, _| own.wrapping_mul(2_u64.wrapping_sub(odd.wrapping_mul(own))));
+    (product >> zeros).wrapping_mul(inverse) << zeros >> zeros
+}
+
+/// One of three things has other parts on one PC, each time anew, and then parts in another order: both sums together name it.
+#[test]
+fn whose_parts_are_unlike_is_told() {
+    const KEYS: [u64; 3] = [0x9_2dab, 0x8004_7e36_bdd0_113d, 0xffff_ff41_47b1_c0de];
+    let sums = |odd: Option<usize>| {
+        let mut posed = Posed::default();
+        for time in 0..4_u64 {
+            for (at, &key) in KEYS.iter().enumerate() {
+                let is_it = odd == Some(at);
+                let any = key ^ time ^ u64::from(is_it && time < 2) << 9;
+                let order = key ^ time ^ u64::from(is_it) << 11;
+                posed.adds(key, [[any, order, 0]; 2], true, false);
+            }
+            posed.adds(5, [[time, time, 0]; 2], true, true);
+            posed.adds(NAMELESS, [[time, time, 0]; 2], true, false);
+        }
+        [posed.all, posed.whose]
+    };
+    let own = sums(None);
+    assert_eq!(own, sums(None));
+    for (at, key) in KEYS.into_iter().enumerate() {
+        let [all, whose] = sums(Some(at));
+        let apart = all.wrapping_sub(own[0]);
+        assert!(apart.trailing_zeros() < 20);
+        let found = divides(whose.wrapping_sub(own[1]), apart);
+        assert_eq!(found, key << apart.trailing_zeros() >> apart.trailing_zeros());
+    }
+}
+
 /// A test's line tells parts in another order from parts in another place, and how many there are.
 #[test]
 fn a_test_says_what_is_otherwise_in_a_shape() {

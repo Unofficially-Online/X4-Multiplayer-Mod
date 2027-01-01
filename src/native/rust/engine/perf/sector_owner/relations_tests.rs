@@ -1,6 +1,6 @@
 //! Whose change of what two factions think of each other is told, and what its record says.
-use super::Decides::{Elsewhere, Everyone, Here};
-use super::relations::{change_of, is_told, numbers, scope_of};
+use super::Decides::{self, Elsewhere, Everyone, Here};
+use super::relations::{change_of, is_told, numbers, of_event, scope_of};
 
 /// Only the work of an owned sector is told, by its owner; a mission's script (None) and a sector without an owner work
 /// on every PC, so X4 does it there at once.
@@ -19,5 +19,24 @@ fn a_record_says_how_much_and_why() {
         let (own, why) = change_of(&told);
         assert_eq!((own.to_bits(), why), (more.to_bits(), reason));
         assert_eq!((scope_of(&told), scope_of(&numbers([1, 2], more, reason, 0, 7))), (2, 0));
+    }
+}
+
+/// THE FAULT (READING): every PC kills in the step of the record, and X4's event of the victim was `Here` on each of them, so each told
+/// what the kill costs. Its sector's owner tells it, and nobody else. What a script does, and what is no event, goes as before.
+#[test]
+fn what_a_kill_costs_is_told_once() {
+    let on_each = [Here, Elsewhere, Elsewhere];
+    let told = |source: fn(Decides) -> Option<Decides>| {
+        on_each
+            .iter()
+            .filter(|&&own| is_told(of_event(Some(Here), false, || source(own))) == Some(true))
+            .count()
+    };
+    assert_eq!(told(|_| None), 3);
+    assert_eq!(told(Some), 1);
+    assert_eq!(of_event(Some(Here), true, || unreachable!()), Some(Here));
+    for work in [None, Some(Everyone), Some(Elsewhere)] {
+        assert_eq!(of_event(work, false, || unreachable!()), work);
     }
 }

@@ -849,6 +849,18 @@ class JoinTests(unittest.TestCase):
         lua.execute("given={};I.library_restore('');S.frame(43)")
         self.assertEqual(values(g.given), [])
 
+    def test_the_stations_a_company_remembers_ride_the_join_beside_the_library(self):
+        lua, g = client()
+        lua.execute(self.LIBRARY + """
+          gate.company_prices=function(slot,part,by) assert(by==1);if slot~=2 then return '',0 end
+            return part==1 and 'd6024:40e8fac78f4aef16 b3825:40e8fac78f4aef16' or '7:bff0000000000000',101 end
+          gate.company_remembers=function(slot,list) given[#given+1]='prices:'..slot..':'..list;return 3 end
+          library_session(1);T=I.library_state(3)""")
+        self.assertEqual(g.T, '2:module_b,module_a|research_x|d6024:40e8fac78f4aef16 b3825:40e8fac78f4aef16 7:bff0000000000000')
+        lua.execute("given={};library_session(3);I.library_restore(T);S.frame(41)")
+        self.assertEqual(values(g.given), ['0:2:join:module_b+module_a:research_x',
+                                           'prices:2:d6024:40e8fac78f4aef16 b3825:40e8fac78f4aef16 7:bff0000000000000', 'known:2:join:research_x'])
+
     def test_a_library_waits_for_the_entity_and_for_the_scope(self):
         lua, g = client()
         lua.execute(self.LIBRARY + "library_session(3);NO_PLAYER=true;I.library_restore('2:module_a|')")

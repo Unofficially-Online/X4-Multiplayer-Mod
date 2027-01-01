@@ -30,7 +30,26 @@
 //! each of his hand-overs fly, for a test by the rule `far`, and 2 its last turns as well; unset and 0: none does. By the rule
 //! `near` one with a player in it, from its last turns on; and one a player waits to come into (`awaited`), from the hand-over
 //! on, for nobody is in there before that. Whoever waits comes in that step (`lets_in`).
-//! Not here yet: `equal` opens a sector with a player in it at once, and gives up behind 32 ships that are otherwise.
+//! WHAT THAT RECORD WENT BY COUNTS UNTIL IT IS HEARD (`travel::said_to_fly`). Whether the owner's Move goes on was asked anew
+//! in every step, by who is in the sector. MEASURED (row 565, r60on-dayA-0595w12-1): a sector stood, all its 5,553 objects were
+//! proved alike in 55,536, and its record said that it stands. Before that was heard, in 55,554, player 1 came in, and for three
+//! Moves the sector flew on that player's PC alone (`sown_fy_last_moves` 423 to 426, on the other PC 427 as before). Nobody made
+//! those steps up and nobody looked again, for nobody had said that it flies: seven ships that were on their way stood 0.066 s
+//! of it further there, and the game parted in the step the sector opened. Now it stands for those few steps on every PC, as it
+//! was proved; one that flew as its record was written flies on, also when the player has left. And a sector that flew on since
+//! its last turn was read, for a player who came in and left again before the record, says that it flies, so that all look at it
+//! (`travel::flies_on`; READING, no game has shown it). `sown_fy_as_said`: steps in
+//! which the two were unlike, on the owner's PC alone: above 0 this was needed. `X4MP_FLIES_AS_SAID=0`: as before, for the red
+//! game. The same on every PC.
+//! AND IT FLIES FROM THE HAND-OVER ON, whatever that record said, when a player is inside by then (`for_all`). Before, such a sector
+//! opened at once, without a look, by the proof of its last turn alone (`sown_eq_inside` 0 to 1 in the same step, the first of 87
+//! openings). That is not enough: in the same hour every proof was good (`sown_tu_unproved` 0), and the looks behind the hand-overs
+//! healed 13 sectors all the same (MEASURED). Who is inside is the same on every PC in that step, so all take the record as
+//! `flies` and look while it goes on. So the owner tells how many ships there are in any case. `sown_fy_taken`, in `PERF_NEXT`,
+//! the same on every PC: records taken so; above 0 the case came, and `sown_eq_inside` stays 0 by the rule `near`.
+//! `X4MP_INSIDE_FLIES=0`: as before, for the red game of this half. The same on every PC.
+//! Not here yet: `equal` opens a sector with a player in it at once by the rule `far`, and gives up behind 32 ships that are
+//! otherwise.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -39,10 +58,12 @@ use x4::{Row, gate, lockstep, net};
 use super::events::count;
 use super::near::Rule;
 use super::plan::{self, NAMED_MAX};
-use super::{PLAN, again, equal, missed, travel, turns};
+use super::{PLAN, again, equal, forts, missed, travel, turns};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SECTOR_FLIES";
+/// See the head: what the record went by counts.
+const AS_SAID: &CStr = c"X4MP_FLIES_AS_SAID";
 /// In the last number of a hand-over's record, above the count of its objects.
 const SAYS_SO: u64 = 1 << 32;
 /// Above its objects it has its ships, each in so many bits: a sector has `pieces::OBJECTS` at most.
@@ -68,6 +89,18 @@ static SUM: AtomicU64 = AtomicU64::new(0);
 static LAST_MOVES: AtomicU64 = AtomicU64::new(0);
 /// and zones that X4 wanted for the ships of such sectors and did not get: each PC's own numbers.
 static ZONES: AtomicU64 = AtomicU64::new(0);
+/// See `AS_SAID`.
+static GOES_AS_SAID: AtomicBool = AtomicBool::new(true);
+/// See the head: with a player inside it flies.
+const INSIDE: &CStr = c"X4MP_INSIDE_FLIES";
+/// See `INSIDE`.
+static INSIDE_FLIES: AtomicBool = AtomicBool::new(true);
+/// See the head: `sown_fy_taken`.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+/// See the head: `sown_fy_as_said`,
+static UNLIKE: AtomicU64 = AtomicU64::new(0);
+/// and the last of these steps.
+static UNLIKE_IN: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
@@ -75,13 +108,20 @@ pub(super) fn forget() {
     let length = net::environment_variable(SWITCH, &mut text) as usize;
     let own = text.get(..length).and_then(plan::number).and_then(|own| u32::try_from(own).ok());
     ALWAYS.store(own.unwrap_or(0), Relaxed);
+    let length = net::environment_variable(AS_SAID, &mut text) as usize;
+    GOES_AS_SAID.store(text.get(..length) != Some(b"0"), Relaxed);
+    let length = net::environment_variable(INSIDE, &mut text) as usize;
+    INSIDE_FLIES.store(text.get(..length) != Some(b"0"), Relaxed);
     FLIES.iter().for_each(|own| own.store(false, Relaxed));
-    [&FLEW, &MOVES, &SUM, &LAST_MOVES, &ZONES].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&FLEW, &MOVES, &SUM, &LAST_MOVES, &ZONES, &UNLIKE, &UNLIKE_IN, &TAKEN]
+        .into_iter()
+        .for_each(|own| own.store(0, Relaxed));
 }
 
-/// The owner: the last number of the record that hands the sector `key` over, of which so many objects are in so many ships.
-pub(super) fn say(key: u64, counts: [u64; 2]) -> u64 {
-    said(counts, is_to_fly(key))
+/// The owner: the last number of the record that hands the sector `key` over, of which so many objects are in so many ships. One
+/// that `has_moved` since it was read flies, too, though nobody is in there any longer: so all look at it again.
+pub(super) fn say(key: u64, counts: [u64; 2], has_moved: bool) -> u64 {
+    said(counts, has_moved && GOES_AS_SAID.load(Relaxed) || is_to_fly(key))
 }
 
 /// The owner: the sector `key` flies from its hand-over on.
@@ -100,9 +140,22 @@ pub(super) fn goes_flying(
     switch != 0 || is_played || rule == Some(Rule::Near) && is_awaited()
 }
 
-/// See `say`. A sector that stands is told as ever: its ships are not read one by one.
+/// See `say`. How many ships there are is told of one that stands, too: it may fly all the same (`for_all`).
 pub(super) fn said([objects, ships]: [u64; 2], flies: bool) -> u64 {
-    objects.min(COUNT_BITS) | if flies { SAYS_SO | ships.min(COUNT_BITS) << SHIPS_AT } else { 0 }
+    objects.min(COUNT_BITS) | ships.min(COUNT_BITS) << SHIPS_AT | if flies { SAYS_SO } else { 0 }
+}
+
+/// Every PC, in the step the sector `key` is handed over: its owner's `number`, as all take it. See the head.
+pub(super) fn for_all(key: u64, number: u64) -> u64 {
+    let is_on = PLAN.rule() == Some(Rule::Near) && INSIDE_FLIES.load(Relaxed);
+    let taken = taken(number, is_on && equal::is_inside(key));
+    TAKEN.fetch_add((taken != number).into(), Relaxed);
+    taken
+}
+
+/// The `number` of a sector with a player in it, or with none: with one it says that it flies.
+pub(super) const fn taken(number: u64, is_inside: bool) -> u64 {
+    if is_inside { number | SAYS_SO } else { number }
 }
 
 /// The objects in ships and the ships that `say` told.
@@ -130,15 +183,17 @@ pub(super) fn has_flown(place: usize) -> bool {
 /// Every PC, in the step the sector at `place` opens.
 pub(super) fn ends(place: usize) {
     FLIES[place].store(false, Relaxed);
+    if let Some((sector, _)) = PLAN.named(place) {
+        forts::opens(sector);
+    }
     again::opens(place);
     missed::ends(place);
 }
 
 /// The sectors that fly and that no PC has steps to make up for (`missed`): the same on every PC, in the same order.
 pub(super) fn all() -> impl Iterator<Item = u64> {
-    let is_one = |&place: &usize| {
-        FLIES[place].load(Relaxed) && equal::is_standing(place) && !missed::is_behind(place)
-    };
+    let is_one =
+        |&place: &usize| FLIES[place].load(Relaxed) && equal::is_standing(place) && !missed::is_behind(place);
     (0..PLAN.count()).filter(is_one).filter_map(|place| Some(PLAN.named(place)?.0))
 }
 
@@ -164,7 +219,25 @@ pub(super) fn lets_in(key: u64) -> bool {
 
 /// This PC's own sector `key` has its last turns, and goes on flying: nothing of its people does.
 pub(crate) fn closes(key: u64) -> bool {
-    has_last_turns_in_flight(ALWAYS.load(Relaxed), || turns::is_played(key)) && turns::has_last_turns(key)
+    let now = has_last_turns_in_flight(ALWAYS.load(Relaxed), || turns::is_played(key));
+    let said = travel::said_to_fly(key);
+    if said.is_none() {
+        let is_one = now && turns::has_last_turns(key);
+        if is_one {
+            travel::flies_on(key);
+        }
+        return is_one;
+    }
+    let is_one = turns::has_last_turns(key);
+    if is_one && said != Some(now) && UNLIKE_IN.swap(gate::tick(), Relaxed) != gate::tick() {
+        count(&UNLIKE);
+    }
+    is_one && as_said(now, said, GOES_AS_SAID.load(Relaxed))
+}
+
+/// Whether it flies on that would do so `now`, when its record `said` something else, and that counts when the switch `is_on`.
+pub(super) fn as_said(now: bool, said: Option<bool>, is_on: bool) -> bool {
+    said.filter(|_| is_on).unwrap_or(now)
 }
 
 /// The ships of the sector `key`, which is shut for its hand-over, have their turns in X4's pass all the same: not
@@ -220,4 +293,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.hex64("sown_fy_sum", SUM.load(Relaxed));
     row.u64("sown_fy_last_moves", LAST_MOVES.load(Relaxed));
     row.u64("sown_fy_zones", ZONES.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_fy_as_said", UNLIKE.load(Relaxed)).u64("sown_fy_taken", TAKEN.load(Relaxed));
 }

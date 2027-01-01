@@ -28,14 +28,19 @@
  * which is told now (stores_of.h). So at a crossing every PC asks X4 for its choice, behind the orders that waited. If that is what
  * was told, the ship gets such a model where it has another one, and the told state goes into it. If it is not, the player has
  * done something since: the ship gets a new one on every PC, also where it has one of that kind, for that one has flown on this
- * PC alone. MEASURED (docks19-start1, 2,072): told without a model, X4's steering on one PC, a spline on the other. Nobody at the
- * helm, or another kind of model: it keeps its own as before (sown_up_players). A sector's turn leaves a player's ship alone.
+ * PC alone. MEASURED (docks19-start1, 2,072): told without a model, X4's steering on one PC, a spline on the other. Another
+ * kind of model: it keeps its own as before (sown_up_players). A sector's turn leaves a player's ship alone.
+ * NOBODY AT THE HELM: X4's pilot flies it with the player aboard, and it gets the model that is told, as any other ship. It used to
+ * keep its own. MEASURED (r60on-server4-0595w28-1, all three logs): player 3 was aboard their scout 800005c4699d2a7b in bdb48, whose
+ * owner's PC flew it with steering, and the other two had a spline for it. Behind six looks running the ship was put, each time flight,
+ * steering and solver were not taken for that, and the sector opened as unlike in the row of 18,680.
  * The other way round, a ship that steers here and drifts, or is held still, at its owner, stays as it is, and its next turn
  * tells it again. Only the last turn has none behind it: MEASURED in m68q-host, in 5 of 139 sectors that were handed over it
  * found one such ship, just let out of a dock (kinds 2a34b38, 2c3f7c0, 2c3f5f0). One is enough to part a game. So before
  * that turn every ship there that has a pilot gets its wheel on every PC (own_snap_ship_steers), as its pilot would have got
  * it with the next order, and begins anew then anyway. With it goes the model X4 gives a ship that flies to a point: of a
  * ship that steers without a model the join tells no way, no waypoint and no parameter (capture/flight_models.h).
+ * ONLY A SHIP GETS ONE (row 601, wheeled.rs). A story moves a whole station into another sector, and that is a crossing.
  * Not covered: a ship without a pilot that drifts; one that lies in a dock here still (ways_of.h). Both are counted as
  * apart, as before. And one that gets its wheel with a sector's last turn: X4's two orders for it run in the next step, over
  * the state of that turn, on this PC alone (wheels= in the turn's row says how many there were).
@@ -91,6 +96,9 @@ static uint32_t own_snap_model_here(const unsigned char *agent) {
     return join_read(agent + JOIN_AGENT_MODEL, &model, 8) && model && join_read(model, &vtable, 8) ? (uint32_t)X4R(vtable) : 0;
 }
 
+/* `object` is a thing that may steer; a test has its own. */
+static uint32_t (*own_snap_wheel_for)(uintptr_t) = x4sown_wheel_for;
+
 /* `object` hangs free, and what moves it does not steer: not in a player's ship, whose controller is another one. When it
  * `crosses` into a zone nothing may move it here at all, which a sector's turn sees to elsewhere (flies_of.h). MEASURED,
  * s80-long: a ship came into a highway without a controller on one PC, so nothing of its way and flight was taken in there;
@@ -99,7 +107,8 @@ static int own_snap_steers_not(const unsigned char *object, int crosses) {
     const unsigned char *controller = NULL, *up = NULL;
     return !join_nav_agent(object) && join_read(object + JOIN_CONTROLLER, &controller, 8) &&
            join_read(object + OWN_SNAP_PARENT_OFFSET, &up, 8) && up && !own_snap_is_docked(object, up) &&
-           (controller || (crosses && own_snap_zone_class(up, X4_ZONE_CLASS_ZONE))) && !own_snap_is_players(object);
+           (controller || (crosses && own_snap_zone_class(up, X4_ZONE_CLASS_ZONE))) && !own_snap_is_players(object) &&
+           own_snap_wheel_for((uintptr_t)object);
 }
 
 /* X4's orders to the autopilots are carried out now; a test has its own. */
@@ -122,6 +131,7 @@ static void own_snap_jump_put(unsigned char *agent, const join_agent_rec *r) {
 
 /* As a test replaces it. */
 static int32_t (*own_snap_hands_model)(uintptr_t, uint64_t, int32_t) = x4sown_hands_model;
+static int32_t (*own_snap_hands_none)(uintptr_t) = x4sown_hands_none;
 /* The `object` of the flight record `r`, with a player in it, crosses in this step: it has the model X4 chooses for it, in the
  * state that is told or, if another one was told, in none. 1: that was made here; -1: X4's choice is not known, and it has
  * another one than was told. */
@@ -129,6 +139,9 @@ static int own_snap_hands_put(unsigned char *object, unsigned char *agent, const
     const int none = r->kind == JOIN_FLIGHT_NOMODEL, told = own_snap_model_of(r->kind);
     const int32_t chosen = told || none ? own_snap_hands_model((uintptr_t)object, r->portable, told) : -1;
     const uint32_t here = own_snap_model_here(agent);
+    if (chosen < 0 && told && here != r->kind && own_snap_hands_none((uintptr_t)object)) {
+        return own_snap_model_make(agent, told) ? 1 : -1;
+    }
     if (chosen < 0) {
         return !none && here != r->kind ? -1 : 0;
     }
@@ -221,7 +234,8 @@ static int32_t own_snap_ship_steers(uint64_t key) {
         own_snap_is_unfinished(object) || own_snap_is_players(object)) {
         return 0;
     }
-    const int wheel = !join_nav_agent(object) && own_snap_steer_make(object);
+    const int lacks = !join_nav_agent(object) && own_snap_wheel_for((uintptr_t)object),
+              wheel = lacks && own_snap_steer_make(object);
     unsigned char *const agent = join_nav_agent(object), *model = NULL;
     const int flies = agent && join_read(agent + JOIN_AGENT_MODEL, &model, 8) && !model &&
                       own_snap_model_make(agent, OWN_SNAP_LINEAR);

@@ -407,6 +407,8 @@ pub(super) static NAMES: &[&CStr] = &[
     c"undock_screen_status",
     c"company_accounts",
     c"company_accounts_status",
+    c"company_prices",
+    c"company_remembers",
     c"price_owner",
     c"price_owner_status",
     c"faction_present",

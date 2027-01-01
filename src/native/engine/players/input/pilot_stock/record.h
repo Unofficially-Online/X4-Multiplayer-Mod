@@ -176,7 +176,8 @@ static int pstk_decode(const unsigned char *in, unsigned length, pstk_record *r)
             (x->id != PSTK_ACTION_SETA || v > PSTK_SETA_REASONS)) {
             return 0;
         }
-        if ((x->kind == PSTK_STATE || x->kind == PSTK_SPACE) && v > 1) {
+        if ((x->kind == PSTK_STATE || x->kind == PSTK_SPACE) &&
+            v > (x->kind == PSTK_SPACE && x->id == 8 ? 1u | PSTK_SPACE_HELD : 1u)) {
             return 0;
         }
         if (x->kind == PSTK_SPACE && x->id != 8 && !(pfoot_armed && x->id == PFOOT_CONTEXT)) {

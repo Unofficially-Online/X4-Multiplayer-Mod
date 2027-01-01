@@ -107,6 +107,8 @@ field file  0x28  status=proposed  -- the node's file object
 
 class collision_group_filter
 field may_meet  0x10  status=proposed  -- XPhys::XCollisionGroupFilter: a bit for each group its bodies may touch (0xb71d0 asks)
+site can_touch  0xb71d0  status=proposed  -- XCollisionGroupFilter::CanCollide(filter, the asked body's group word, the other's): the filter's bit for the other's group, then the list of pairs
+site can_touch_slot  0x2a2aad0  status=proposed  -- the entry of its virtual table (0x2a2aab8, slot 3) that does so, swapped by a data compare-and-swap
 
 class collision_shape
 slot test  1  status=proposed  -- shape vtable slot 1: its containment test (capsule 0x971440, sphere 0x970bd0, box 0x970170)
@@ -571,6 +573,8 @@ slot get_bounds  24  status=verified  -- slot 3: bounds (shape, &box)
 class shape_holder
 field body  0x10  status=proposed  -- the holder's body (its shape at +8)
 field due_time  0x28  status=proposed  -- the next refresh time, double
+field box  0xb0  status=proposed  -- half the size of its shape (three floats), its middle (three, 0x10 on) and half its diagonal (a float, 0x20 on); what stands between and behind them is never written
+function box_anew  0xc2f90  pin=0  status=proposed  -- (shape holder): works that box out of the shape's own bounds; X4 calls it as the shape is made and as a part is added or taken out, never as its parts turn
 
 class turret
 function post_stance_event  0x80ca10  pin=0  status=proposed  -- U::Turret::vfunc683, posts the stance event (comment only)

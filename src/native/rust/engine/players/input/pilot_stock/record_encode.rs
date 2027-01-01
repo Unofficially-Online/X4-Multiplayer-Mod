@@ -4,7 +4,7 @@ use super::c_api::{FOOT_CONTEXT, FOOT_GET_UP, FOOT_SEAT_CLICK, foot_armed, pilot
 use super::types::{
     BYTES_MAX, EVENT, EVENTS_MAX, Event, FLAG_AIM, FLAG_CURSOR, FLAG_FIRE, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN,
     FLY_KNOWN, FLY_SHIFT, HEAD, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LEDGER_BIT, PICK,
-    PICK_EVENTS_MAX, REPLAY, Record, SETA_REASONS, STEER_ASSIST, STEER_MANUAL, VERSION,
+    PICK_EVENTS_MAX, REPLAY, Record, SETA_REASONS, SPACE_HELD, STEER_ASSIST, STEER_MANUAL, VERSION,
 };
 use super::verdict_decide::{ACTION_SETA, verdict};
 
@@ -157,7 +157,8 @@ fn event_check(x: &Event) -> bool {
     if x.kind == KIND_ACTION && v != 0 && !click && !told {
         return false;
     }
-    if (x.kind == KIND_STATE || x.kind == KIND_SPACE) && v > 1 {
+    let most = if x.kind == KIND_SPACE && x.id == 8 { 1 | SPACE_HELD } else { 1 };
+    if (x.kind == KIND_STATE || x.kind == KIND_SPACE) && v > most {
         return false;
     }
     if x.kind == KIND_SPACE && x.id != 8 && !(foot_armed() && u32::from(x.id) == FOOT_CONTEXT) {

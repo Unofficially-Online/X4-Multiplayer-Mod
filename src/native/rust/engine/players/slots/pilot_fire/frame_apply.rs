@@ -10,6 +10,7 @@ use super::state::STATE;
 use super::trigger_compute::{both, triggers};
 use super::triggers_write::{end, hold};
 use super::types::PRIMARY;
+use crate::perf::sector_owner;
 
 /// Fails the step at `stage`: false.
 fn fail(stage: &'static core::ffi::CStr) -> bool {
@@ -79,7 +80,14 @@ fn slot_step(i: usize, tick: u64) -> bool {
     if (STATE.stock_mask.get() >> i) & 1 != 0 {
         return true; // test: a stock reference, X4's own controllers
     }
-    let held = if tick > c_api::pilot_stop() { 0 } else { triggers(s, slot, tick) };
+    let held = if tick > c_api::pilot_stop() {
+        0
+    } else {
+        // What was pressed while X4 did nothing with the ship's sector has its step behind that.
+        let shoots = !c_api::slot_silent(slot, tick) && !c_api::slot_travel(s);
+        let ship = c_api::slot_object(s).value();
+        sector_owner::triggers::written(slot, tick, ship, triggers(s, slot, tick), shoots)
+    };
     if both() {
         missiles_apply::launchers_tick(s, slot, held);
     } else if c_api::replay_missiles() {

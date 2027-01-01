@@ -112,3 +112,20 @@ the ask as one number (the same ask gives the same one), points before and after
 their nodes, those that ran into the limit, and the questions for an octree that is there and not shown yet: in that
 game `hides` of NAV_OCTREE rose with the waits. The times and the last number are a PC's own, all others are the same
 on every client.
+
+## Beside the menus (1 Jan 2027)
+
+A round of four players fell from 50 to 15 steps a second while one player gathered some 570 ships in a sector with other
+players in it. 84 in 100 of all routes were asked for there, 0.3 to 1.9 a step, 1.25 ms each on a fast PC, and every step
+stood for them: 49 s in 42,300 steps, 3 to 5 ms a step in the worst stretches. X4 alone never stands for a route, its thread
+works beside the frame.
+
+`X4MP_ROUTES_BESIDE` (`spline_phase/beside`, off) lets that thread run while the frame thread makes X4's menus and the
+picture: from behind the probe's step until right before the job engine, where nothing of the world moves. The next step's
+pass takes the routes up as before. 1 waits for them at the new place, 2 does not; both are one simulation and another than
+0, so a game's PCs all have the same value. Not in the step whose end is saved for a joiner: that save has no open request.
+Row: `rb_steps`, `rb_wait_ns`, `rb_late`, `rb_head` (0), `rb_one_set`. Not played yet.
+
+No ship gets a route later than before (reading): the flight models take a finished one up in their own updates alone, the
+Steering step `0xec7200` and the spline step `0xeb7230`, and both run in the path pass. `rb_longest` (1) and `rb_later` (0) say it
+in every log, `rb_ways` how many routes went that way.

@@ -65,3 +65,10 @@ one is wanted. As X4: when the cockpit's part at `+0x58` is not in the picture (
 Nothing of the step is written, no simulation draw is taken, the effect's numbers are this client's own. X4's code not
 as read, or one of the two places not X4's: the field's part stays out (`field=0/...`), the gate's goes on. A fault ends
 the field's part on this client. Row: `field=in/hits/shown/outside/held/none/gone/faults` behind `transit=`.
+
+## 31 Dec 2026: one flash a passage
+
+With sectors shared out between the PCs a ship can wait at a gate, and X4 makes the gate's pass anew in every step of the
+wait (31 at one jump): the flash began as often. Every pass is still counted as a note; only the first is taken up by the
+next UI frame (`p2_sensory/gate_sound.rs`, local_audio.md of the same day). So `transit=`'s notes may now be above its
+passes. Where the gate's sound is not ours (`sense=` without 512) every pass flashes, as before.

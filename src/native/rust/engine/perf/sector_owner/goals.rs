@@ -12,6 +12,8 @@
 //! X4 looks at it (it compares that point with what the pilot was sent after), so he still flies after the ship and not to
 //! where it was.
 //! A PART OF A SHIP is where the ship was told to be, and so is a ship in a dock.
+//! SO IT IS WITH THE WRECK OF A SHIP, told or not (`on_ropes`, row 564): its owner can have it on a tug's rope since, and where nothing was
+//! told of it every PC but that one has it at the same place.
 //!
 //! WHAT IS OTHERWISE THAN IN X4: when the ship is on a highway the way leads next to it, not onto the highway (`_road`).
 //! Not covered: the two questions of scripts that search a way and do not fly it (get_global_path 0xc0811b, estimate_travel_time
@@ -30,7 +32,7 @@ use x4::{Address, Cell, Row, gate, image, registry};
 
 use super::events::count;
 use super::told::Flight;
-use super::{climbs, exits, hangs, laid_out, leave, local, moves, share, told};
+use super::{climbs, exits, hangs, laid_out, leave, local, moves, on_ropes, share, told};
 use crate::determinism::navigation::tempzone_local;
 
 /// X4's search: all sectors, the points it finds, where from, where to, and what the way may use.
@@ -117,7 +119,7 @@ fn for_all(goal: &Point) -> Option<Point> {
         return None;
     }
     let target = registry::find(goal[ON]).map(Address::of).filter(|_| goal[BY] == 0)?;
-    let ship = hangs::told_over(target)?;
+    let ship = hangs::told_over(target).or_else(|| Some(target).filter(|&own| on_ropes::is_wreck(own)))?;
     let key = local::sector_key(target.value());
     if super::owner_now(key) == 0 {
         return None;

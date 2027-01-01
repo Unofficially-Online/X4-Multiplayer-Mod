@@ -24,7 +24,7 @@ use x4::{Cell, Row, lockstep, os};
 use super::events::count;
 use super::pieces::us_since;
 use super::plan::NAMED_MAX;
-use super::{Decides, asks, decides, leave, people_list};
+use super::{Decides, asks, decides, leave, people_list, warmth};
 use crate::perf::pipe_path;
 
 /// The steps from the opening to each look.
@@ -152,6 +152,7 @@ pub(super) fn go(tick: u64) {
         NOW.set((0, 0));
         let is_read = (doors.read)(at.value()) != 0;
         let (ships, sum) = NOW.get();
+        warmth::look(at, sector, since);
         count(&LOOKS);
         SHIPS.fetch_add(ships, Relaxed);
         SUM.fetch_add(lockstep::mix(sum ^ lockstep::mix(sector ^ since)), Relaxed);

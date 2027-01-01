@@ -62,7 +62,8 @@ class FormTests(unittest.TestCase):
                     self.assertFalse((e.get('name') or '').startswith(('global.', 'md.')), ET.tostring(e))
                 self.assertNotIn(e.tag, BLOCKING, 'a save made in the middle of a take-off counts these')
             read |= set(re.findall(r'global\.\$X4LAN_\w+', patch.read_text(encoding='utf-8')))
-        self.assertEqual(read, LISTS | {'global.$X4LAN_Companies', 'global.$X4LAN_Players', 'global.$X4LAN_PlayerSlots'})
+        self.assertEqual(read, LISTS | {'global.$X4LAN_Companies', 'global.$X4LAN_Players', 'global.$X4LAN_PlayerSlots',
+                                       'global.$X4LAN_WaitsStay'})   # the session's word, the same on every PC (X4LAN_PlayerGroupsWaitsEnd)
         body = tree(WAITING)
         self.assertEqual({o[0] for o in orders(body)}, {"'DockAndWait'", "'WaitForSignal'"})
         for order in orders(body):
@@ -106,15 +107,35 @@ class FormTests(unittest.TestCase):
             cue = cues[name]
             self.assertEqual((cue.get('instantiate'), cue.get('namespace')), ('true', 'this'))
             self.assertEqual([e.tag for e in cue.find('conditions')], [event])
-            first, then = cue.find('actions')
+            first, *row, then = cue.find('actions')
             self.assertEqual((first.tag, first.get('ref')), ('include_actions', 'X4LAN_PlayerSlot'))
             self.assertTrue(then.get('value').startswith('$X4LAN_K gt 1'))
+            self.assertEqual([e.get('value').split(' and ')[0] for e in row], ['$X4LAN_K'] * (name == 'X4LAN_SeatTaken'))
         taken = cues['X4LAN_SeatTaken']
         self.assertEqual([e.get('param') for e in taken.iter('signal_objects')], ["'npc__return_to_post'", "'playerownedship_proceed'"])
-        self.assertEqual([e.get('order') for e in taken.iter('cancel_order')], ['event.param.order'])
+        self.assertEqual([e.get('order') for e in taken.iter('cancel_order')], ['$Order', 'event.param.order'])
         for e in cues['X4LAN_SeatLeft'].iter('set_value'):
             if e.get('name').startswith('global.'):
                 self.assertTrue(e.get('name').endswith('.{$X4LAN_K}'), e.attrib)
+
+    def test_a_wait_ends_wherever_it_stands_and_no_order_a_player_gave(self):
+        """From the end of the list, for an order that ends leaves it; only what has X4's release signal, and of those not the
+        captain's take-off nor the wait beside a lockbox, which the player asked for."""
+        cues = {e.get('name'): e for e in tree(GROUPS)[0]}
+        every, = [e for e in cues['X4LAN_SeatTaken'].iter('do_all')]
+        self.assertEqual((every.get('exact'), every.get('reverse')), ('$Orders', 'true'))
+        signal, = every.findall('do_if')
+        self.assertEqual(signal.get('value'), '@$Order.$releasesignal == ' + PROCEED)
+        wait, = signal.findall('do_if')
+        self.assertEqual(wait.get('value'), "$Order.id == 'DockAndWait' or ($Order.id == 'WaitForSignal' and not @$Order.$alignwithecliptic)")
+        ends, = wait.findall('do_if')
+        self.assertEqual((ends.get('value'), ends[0].get('order')), ('not @global.$X4LAN_WaitsStay', '$Order'))
+        word = cues['X4LAN_PlayerGroupsWaitsEnd']
+        self.assertEqual(word.find('conditions/event_ui_triggered').get('control'), "'WaitsEnd'")
+        self.assertEqual(word.find('actions/set_value').get('exact'), "event.param3 == 'off'")
+        self.assertIn("'WaitsEnd',g.waits_end and 'on' or 'off'", (DEV / 'native_gate_ui_replay_core.lua').read_text(encoding='utf-8'))
+        # our own waits do not align, as X4's own for its player
+        self.assertEqual({o[3].get('alignwithecliptic') for o in orders(tree(WAITING)) if o[0] == "'WaitForSignal'"}, {'false'})
 
     def test_a_lists_length_is_the_most_players_there_are(self):
         for e in tree(GROUPS)[0].iter('set_value'):
@@ -122,10 +143,25 @@ class FormTests(unittest.TestCase):
                 self.assertEqual(e.get('exact').count(',') + 1, 8, e.attrib)
 
     def test_a_pilot_at_its_post_leaves_the_last_ships_alone(self):
-        op, = tree(PILOTS)
+        op = tree(PILOTS)[0]
         self.assertEqual(op.tag, 'replace')
         self.assertTrue(op.get('sel').endswith('/@value'))
         self.assertEqual(op.text.count('global.$X4LAN_LastShips.indexof.{$NPC.controlled}'), 2)
+
+
+    def test_a_captain_keeps_out_of_the_chair_of_any_player_who_steers(self):
+        """Row 524: X4's questions mean player 1. Each of the captain's counts the ships the players 2 to 8 steer now, read from
+        the players themselves: a list written at a naming would keep him away when his player has got up."""
+        steered = '[' + ', '.join(f'@global.$X4LAN_Players.{{{k}}}.controlled' for k in range(2, 9)) + '].indexof.{'
+        ops = tree(PILOTS)[1:]
+        cues = [re.search(r"cue\[@name='(\w+)'\]", op.get('sel'))[1] for op in ops]
+        self.assertEqual(cues, ['ENTER_ai_pilot'] * 2 + ['ENTER_ai_pilot_move_to_post'] * 2 + ['ENTER_ai_pilot_move_to_post_finished'] * 3)
+        for op in ops:
+            asked = op.text if op.get('sel').split('/')[-1].startswith('@') else op.find('do_if').get('value')
+            self.assertEqual(asked.count(steered), 1, op.get('sel'))
+            self.assertNotIn('X4LAN_Pilots', asked)
+        assigned, = [e.text for e in tree(ASKWAY) if (e.get('sel') or '').endswith('/set_entity_traits/@busy')]
+        self.assertIn('$selectedobject.pilot == player.entity or ' + steered + '$selectedobject}', assigned)
 
 
 @unittest.skipUnless(etree is not None and GAMEDATA, 'needs lxml and X4LAN_GAMEDATA: the unpacked game data')
@@ -160,6 +196,10 @@ class StockTests(unittest.TestCase):
                     for r in (stock, root)]
         self.assertGreater(len(blocking[0]), 4)
         self.assertEqual(*blocking)
+        # broken off in a dock with its player in it X4's script lets the ship go; not while it only stood waiting
+        goes = [r.find("on_abort/do_if[@value='$thisship.dock']/do_if") for r in (stock, root)]
+        self.assertEqual([[e.tag for e in g] for g in goes], [['undock']] * 2)
+        self.assertEqual(goes[1].get('value'), goes[0].get('value') + ' and (not $x4lan_stands? or @global.$X4LAN_WaitsStay)')
         actions = [r.find('attention/actions') for r in (stock, root)]
         tops = [a.findall('do_if') for a in actions]
         self.assertEqual(len(tops[1]), len(tops[0]) + 1)

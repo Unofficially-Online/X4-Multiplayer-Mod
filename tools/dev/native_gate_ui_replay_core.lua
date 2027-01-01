@@ -1108,6 +1108,16 @@ function K.order_drag(p)
  return D
 end
 
+-- Whether a full-screen scene is on this client's screen (the probe's p.own_scene). X4's own answer (active) is every
+-- client's: a scene runs in every client's world. Of those the gate knows (presentation/ui/menus/md_fullscreen.h, its row's
+-- live=ALL/OWNED/ANOTHER'S) another player's are not shown here; the own ones, everybody's and one it does not know are.
+function K.own_scene(active,gate)
+ if not active then return false end
+ local row=gate.md_fullscreen_status and tostring(gate.md_fullscreen_status()) or ''
+ local live,others=row:match(' live=(%d+)/%d+/(%d+)')
+ return live==nil or live=='0' or live~=others
+end
+
 -- Ship Interactions (DockedMenu) on a client of slot 2..N: the probe arms it (pilot_view.arm_ui_replay).
 -- X4 opens DockedMenu by itself from three places (menu_docked.lua's first game plan change and its checkActivation after
 -- a conversation or a cinematic camera, the menu helper's closeMenu after another menu closed), each asking first "is
@@ -2696,9 +2706,10 @@ function K.session(p)
     end
     S.capture_event[name]=function(...)
      local args=K.args_text(name,...)
-     if K.ui_only(name,...) then
+     local scene=S.scene_word and S.scene_word(name,...)
+     if scene or K.ui_only(name,...) then
       S.ui_only=S.ui_only+1
-      log('UI_REPLAY_LOCAL what='..name..' args='..args..' why=ui_only')
+      log('UI_REPLAY_LOCAL what='..name..' args='..args..' why='..(scene and 'scene' or 'ui_only'))
       return
      end
      if p.own_slot~=1 and not p.mpp then return refuse(name,'slot',args) end   -- missions per player: every slot's own
@@ -3651,7 +3662,8 @@ function K.session(p)
  -- native_gate_player_groups.xml of md.Setup): every client, at the same ticks (stateless: a joiner computes the same
  -- ticks), names the player entities of the slots that have one, in slot order; the script sets its groups again when
  -- the list changed. p.groups={first=tick,every=ticks,player=function(slot) -> Lua ID or nil[,server=function() -> the headless
- -- server's player entity, Lua ID, or nil][,guilds=true or false: native_gate_guilds_per_player]}.
+ -- server's player entity, Lua ID, or nil][,guilds=true or false: native_gate_guilds_per_player]
+ -- [,waits_end=true or false: native_gate_waits_end]}.
  -- Also one tick before any slot's generic offers (S.slot_offers_due): the signal leak manager (native_gate_leak_spaces.xml)
  -- and the NPC spaces learn the sectors of players 2..N from this naming only, and X4 posts the UI event deferred. Slot
  -- 2's offers came 60 ticks after a naming (offers at window+450+n*5400, namings at window+90+m*150), so a player 2 that
@@ -3711,6 +3723,10 @@ function K.session(p)
   -- every player's own guild offers (native_gate_guilds.xml): the session's word once, a save keeps it
   if g.guilds~=nil and (tick==g.first or joined) then
    pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Guilds',g.guilds and 'on' or 'off')
+  end
+  -- every wait for a player who got up ends as a player sits down (native_gate_player_groups.xml): the same
+  if g.waits_end~=nil and (tick==g.first or joined) then
+   pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','WaitsEnd',g.waits_end and 'on' or 'off')
   end
   local waits=scheduled and S.ship_waits()
   if waits then pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Waits',waits) end
@@ -4204,16 +4220,17 @@ function K.session(p)
    if type(menu)=='table' and menu.shown and not menu.minimized and not (docked and menu.name=='TopLevelMenu') then return tostring(menu.name) end
   end
  end
- local function seat_open()
+ local function seat_open(scene)   -- scene: the tick of a scene's end (scene_watch), nil at a seat
   local okd,docked=pcall(p.own_docked or function() return false end)
   local okp,post=pcall(p.own_post or function() return '' end)
   if not okd or docked==nil then return 'unread' end
   if not okp or (post~='' and post~='pilotcontrol') then return 'post' end
-  if seat_first and not docked then return nil end
+  if seat_first and not docked and not scene then return nil end
   if docked and type(env.Helper)=='table' and env.Helper.isPlayerUndocking then return 'undocking' end
-  local open=seat_menu(docked)
+  local open=seat_menu(docked and not scene)
   if open then return 'menu:'..open end
   local name=docked and 'DockedMenu' or 'TopLevelMenu'
+  if scene and docked then S.scene_dock={till=scene+SEAT_SETTLE} end
   local opened,why=pcall(env.OpenMenu,name,{0,0},nil)
   return opened and 'opened:'..name or 'error:'..tostring(why)
  end
@@ -4325,6 +4342,60 @@ function K.session(p)
   if did then log('UI_REPLAY_SEAT tick='..tick..' slot='..tostring(p.own_slot)..' ship='..tostring(ship)..' '..did) end
  end
  S.seat_watch=seat_watch
+ -- The same menu behind a full-screen scene of this client's own player (p.own_scene; native_gate_scene_bar), every slot's,
+ -- slot 1's too. X4's live stream call and its cinematic camera key close every open menu first (the UI event autoclose),
+ -- and that close opens nothing afterwards. In X4's click on Live Stream it comes before the map closes and the top level
+ -- menu opens; here the call runs some steps behind the click, and so, most likely, takes the menu that has just opened (a
+ -- player's game of 31 Dec: no bar from the stream's end until the player had got up and sat down again). In flight
+ -- nothing of X4 opens it again: at a scene's end by its key menu_docked.lua opens the dock menu, and no other.
+ -- SEAT_SETTLE ticks after the scene's last one (the next shot of a stream starts sooner) the seat's question is asked
+ -- once; with any menu on the screen it does nothing. This client's screen only. Row UI_REPLAY_SEAT ... at=scene.
+ -- While the own player talks it waits, until SEAT_SETTLE ticks after the talk (row ... at=scene_wait why=talk, once): X4's menu
+ -- helper takes a menu that opens during a talk for one of that talk (conversationMenu), and the map's opening closes the
+ -- top level menu, so a click on the map would end the talk on every client (CancelConversation, captured). One that was
+ -- open before the talk does not.
+ local scene_was,scene_due,scene_waits
+ -- The own player's talk, one just asked for too; else X4's own question, the one its menu helper asks at an opening (X4's
+ -- menus have declared it): yes for a talk nobody owns on the client it is player 1's, no for another player's (talk_menus.rs).
+ function S.own_talk()
+  if S.conversation_now()==(p.own_slot or 1) then return true end
+  local ok,runs=pcall(function() return C.IsConversationActive() end)
+  return ok and runs==true
+ end
+ local function scene_watch(tick)
+  if not p.own_scene then return end
+  local ok,on=pcall(p.own_scene)
+  if not ok then return end
+  if on then scene_was,scene_due=true,nil
+  elseif scene_was then scene_was,scene_due,scene_waits=nil,tick+SEAT_SETTLE,nil end
+  if scene_due and S.own_talk() then
+   scene_due=tick+SEAT_SETTLE
+   if not scene_waits then scene_waits=true;log('UI_REPLAY_SEAT tick='..tick..' slot='..tostring(p.own_slot)..' at=scene_wait why=talk') end
+  end
+  if not scene_due or tick<scene_due or seat_due then return end   -- seat_due: a seat's own question comes first
+  local scoped=(p.own_slot or 1)>=2   -- X4's own player is player 1 as it is
+  if scoped and not (p.present and p.present(true)) then return end
+  scene_due=nil
+  if p.local_mark then p.local_mark(0) end
+  local did=seat_open(tick)
+  if p.local_mark then p.local_mark(1) end
+  if scoped then p.present(false) end
+  log('UI_REPLAY_SEAT tick='..tick..' slot='..tostring(p.own_slot)..' at=scene '..did)
+ end
+ S.scene_watch=scene_watch
+ -- No player clicked for that dock menu, so what it tells X4's scripts by being there (it opened, its tabs are drawn) stays
+ -- on this client and is not captured: true for such a word. Its close and what is clicked in it go out as always, and so
+ -- does a menu that opens after it. The top level menu has one such word, and that is nobody's in any case (K.UI_ONLY).
+ function S.scene_word(name,screen,control)
+  local dock=S.scene_dock
+  if not dock or name~='AddUITriggeredEvent' then return false end
+  if screen=='DockedMenu' and (control=='' or control=='menu_close') then
+   if control=='' and not dock.shown and (S.tick or 0)<=dock.till then dock.shown=true;return true end
+   S.scene_dock=nil
+   return false
+  end
+  return dock.shown==true and ((screen=='MenuTabScroll' and control=='DockedMenu') or (screen=='TopLevelTabs' and control=='docked'))
+ end
  -- The ships that protect this client's own player's ship drawn in the player's own colour on this client only
  -- (native_gate_escort_present, p.escort; presentation/render/escort_present.h colours the HUD's targets, the target monitor and
  -- the map's and the radar's icons): the list the ProtectShip orders keep on this player's entity ($X4LAN_Escorts,
@@ -4736,6 +4807,7 @@ function K.session(p)
   hud_watch(tick)
   getup_watch(tick)
   post_watch(tick)
+  scene_watch(tick)   -- before the seat's: both in one tick would open the menu twice
   seat_watch(tick)
   S.escort(tick)
   S.player_colours(tick)

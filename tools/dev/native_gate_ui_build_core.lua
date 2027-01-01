@@ -9,6 +9,16 @@ X4LAN_UI_BUILD_CORE={}
 local K=X4LAN_UI_BUILD_CORE
 local function pack(...) return {n=select('#',...),...} end   -- LuaJIT without the 5.2 extensions has no table.pack
 K.FAMILY={build=4096,assets=8192}   -- players/input/pilot_inputs.h UIREP_FAMILY_BUILD / _ASSETS
+-- LuaJIT's ffi for the calls below. X4 lays one more check round EVERY engine call of this script state at each
+-- require('ffi') (and dies of about 8,000 of them, native_gate_syncview.lua M.ffi_lib), so a require in a call that comes
+-- back (the plot check: seven and one a station, after every plot change) makes all menus slower for the rest of the
+-- session. K.session keeps the probe's own (p.ffi, native_gate_ui_ffi_once); ffi_again counts the requires made here.
+K.ffi_kept,K.ffi_again=0,0
+function K.ffi_lib()
+ if K.ffi then K.ffi_kept=K.ffi_kept+1;return K.ffi end
+ K.ffi_again=K.ffi_again+1
+ return require('ffi')
+end
 K.OP_PART=0x50                      -- presentation/ui/replay/ui_replay.h UIBUILD_OP_PART: a part of a batch
 -- Lua records by their wire number (presentation/ui/menus/ui_build.h uibuild_lua_family) and the family each belongs to.
 K.LUA={'TransferPlayerMoneyTo','TransferMoneyToPlayer','SetComponentName','SignalObject'}
@@ -85,7 +95,7 @@ K.GUARDS={
   end
   -- one ship: a commander that is a fleet unit takes calls nothing captures (SetFleetUnitSubordinateGroupAssignment,
   -- ReassignControllableToFleetUnit); a commander that cannot be read is refused as one
-  local ok,unit=pcall(function() return tonumber(require('ffi').C.GetCommander(menu.componentSlot.component,0).fleetunitid) end)
+  local ok,unit=pcall(function() return tonumber(K.ffi_lib().C.GetCommander(menu.componentSlot.component,0).fleetunitid) end)
   if not ok or unit~=0 then return 'fleet_unit' end
  end},
 }
@@ -128,6 +138,10 @@ end
 K.LONG_TOO_LARGE='Multiplayer: that station change is larger than multiplayer can send (at most 8192 modules, 16384 names, 255 calls and 512 KiB in one go) - nothing happened.'
 K.SALE_REFUSED='Multiplayer: ship sale cancelled. Check the owner and selected ships.'
 K.SALE_INCOMPLETE='Multiplayer: the ship sale could not be sent in full. Nothing was sold. Check the selection or sell fewer ships.'
+K.SALE_YARD_SHORT='Multiplayer: that yard belongs to another player and does not have enough money for this sale. Nothing was sold. Its owner can raise the money the station keeps.'
+-- The seller reads that in the chat, and no other line of a refused sale beside it (the owner's yes to these words, 1 Jan 2027).
+-- false: a log row, and the chat has what any sale that was not sent says, SALE_INCOMPLETE: that nothing was sold, but not why.
+K.SALE_YARD_SHORT_SAID=true
 K.CANCEL_GONE='Multiplayer: the order is no longer in the queue - nothing was cancelled.'
 -- Another player's ship (a slot ship of a slot other than `slot`; p.slot_ships() -> {decimal=slot}): the native half's
 -- uibuild_other_ship for the Lua records. A value that is no component is no ship.
@@ -434,7 +448,7 @@ function K.overview_limits(S,p)
  end
  for _,line in ipairs({'int32_t GetContainerBuyLimit(uint64_t,const char*);','int32_t GetContainerSellLimit(uint64_t,const char*);',
   'bool HasContainerBuyLimitOverride(uint64_t,const char*);','bool HasContainerSellLimitOverride(uint64_t,const char*);',
-  'bool GetContainerWareIsBuyable(uint64_t,const char*);','bool GetContainerWareIsSellable(uint64_t,const char*);'}) do pcall(require('ffi').cdef,line) end
+  'bool GetContainerWareIsBuyable(uint64_t,const char*);','bool GetContainerWareIsSellable(uint64_t,const char*);'}) do pcall(K.ffi_lib().cdef,line) end
  local L={asked={},draws=0,kept=0,sent=0,shown=0}
  S.limits=L
  local held=X4LAN_UI_REPLAY_CORE.held
@@ -829,7 +843,7 @@ function K.plot_shown(p,station,data)
  local up,down=function(m) return math.ceil(m/1000) end,function(m) return math.floor(m/1000) end
  data.dimensions={posX=up(px),negX=down(nx),posY=up(py),negY=down(ny),posZ=up(pz),negZ=down(nz)}
  data.size={x=(px+nx)/1000,y=(py+ny)/1000,z=(pz+nz)/1000}
- local paid=tonumber(C.GetBuildPlotPayment(station,require('ffi').new('bool[1]',0))) or 0
+ local paid=tonumber(C.GetBuildPlotPayment(station,K.ffi_lib().new('bool[1]',0))) or 0
  data.price=tonumber(C.GetBuildPlotPrice(data.sector,data.position,px+nx,py+ny,pz+nz,env.GetComponentData(env.ConvertStringTo64Bit(tostring(station)),'owner')))-paid
  data.affordable=env.GetPlayerMoney()>=data.price
  data.fullypaid=not data.isinownedspace or data.price<=0
@@ -874,7 +888,7 @@ function K.plot_paid_of(p,station)
  local owner=env.GetComponentData(sector,'owner')
  if owner=='ownerless' or owner=='xenon' then return nil end    -- the stock test: space nobody owns is always paid
  local size,paid=C.GetBuildPlotSize(id),C.GetPaidBuildPlotSize(id)
- local moved=require('ffi').new('bool[1]',0)
+ local moved=K.ffi_lib().new('bool[1]',0)
  local payment=tonumber(C.GetBuildPlotPayment(id,moved)) or 0
  if payment<=0 and paid.x<=0 and paid.y<=0 and paid.z<=0 then return nil end   -- never bought: no paid part to lose
  local full=tonumber(C.GetBuildPlotPrice(env.ConvertIDTo64Bit(sector),C.GetObjectPositionInSector(id),size.x,size.y,size.z,'player')) or 0
@@ -883,7 +897,7 @@ function K.plot_paid_of(p,station)
 end
 -- Every plot of the player's: {decimal id = {fully, missing, name}}.
 function K.plot_paid_scan(p)
- for _,line in ipairs(K.PLOT_PAID_CDEFS) do pcall(require('ffi').cdef,line) end
+ for _,line in ipairs(K.PLOT_PAID_CDEFS) do pcall(K.ffi_lib().cdef,line) end
  local out={}
  if type(p.env.GetContainedStationsByOwner)~='function' then return out end
  for _,station in ipairs(p.env.GetContainedStationsByOwner('player',nil,true) or {}) do
@@ -951,11 +965,38 @@ function K.has_all(mask,names)
  return true
 end
 
+-- A ship sale at the yard of a player's company that cannot pay the whole price (row 530): why, or nil. X4 cuts a payment to
+-- what the station's own account holds and tells nobody, and the ships change hands all the same: with an empty account the
+-- seller got nothing for them (MEASURED, sale4-02993a). X4's own companies pay from nowhere and are not asked. Read at the click,
+-- where nothing is sent then, and again at the apply, behind what another player's sale took in the same step.
+-- Also with Dynamic Sector Loading and the players apart, unlike the transfers of money: a PC that had another sum for a moment
+-- would have paid another sum before, too, so the answer can only be apart where the payment was.
+-- The second answer is what was seen, for the row SALE_YARD of every such sale: nil at a yard of X4's own companies. An owner
+-- X4 does not tell leaves the sale to X4, and the row says 'unread': until 1 Jan 2027, 10:20 AM, that was so for every sale and
+-- nothing said it. 'assert' hands on its message too, and X4's ConvertStringToLuaID refuses a second argument (sale530-0595w14).
+function K.sale_short(gate,env,slot,args)
+ local T=X4LAN_UI_TRADE
+ local known,owner,has=pcall(function()
+  local yard=T.id_text(env,args[2])
+  local id=yard and env.ConvertStringToLuaID(yard)
+  if not id then return end
+  local owner=env.GetComponentData(id,'owner')
+  local has=env.GetComponentData(id,'money')
+  return owner,has
+ end)
+ if not known or type(owner)~='string' then return nil,'owner=unread why='..(known and type(owner) or tostring(owner)) end
+ if not (owner=='player' or owner:match('^x4lan_player%d+$')) then return nil end
+ local seen='owner='..owner..' price='..tostring(args[1])..' has='..tostring(has)
+ local read,why=pcall(T.check_balance,gate,env,slot,'TransferMoneyToPlayer',args)
+ if not read then return 'balance_unavailable',seen end
+ return why,seen
+end
+
 -- Local capture only. The map quotes the rows that have no errors. Bind the credit to exactly those
 -- hulls and their yard before a hook can refuse one or split the selection. These runtime IDs never
 -- enter the network payload. The gate sends the usual portable references in its native records.
 local function sale_selection(S,env,price,yard)
- local ffi=require('ffi')
+ local ffi=K.ffi_lib()
  local function id(value)
   if type(value)=='userdata' then value=env.ConvertIDTo64Bit(value) end
   if type(value)=='string' then value=env.ConvertStringTo64Bit((value:gsub('ULL$',''))) end
@@ -994,6 +1035,7 @@ end
 -- own_slot, factions (factions mode) or nil, notify(text) or nil, local_mark or nil, script (by absolute tick) or nil,
 -- fund {tick, amount} or nil, menus() -> the stock menu tables (Menus).
 function K.session(p)
+ K.ffi=p.ffi
  local gate,env,log,R=p.gate,p.env,p.log,p.replay
  local build,assets=K.parts(p.mask)
  local function native_linux() return type(gate.platform)=='function' and gate.platform()=='linux' end
@@ -1045,9 +1087,26 @@ function K.session(p)
   if S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
   word(K.SEND_LOST)
  end
+ -- A sale the yard cannot pay: its row (at the apply alike on every client; count: of this PC), and this player's line.
+ local function sale_short(slot,where,args,tick)
+  local why,seen=K.sale_short(gate,env,slot,args)
+  if seen then log('SALE_YARD tick='..tick..' slot='..slot..' at='..where..' '..seen..' answer='..(why and 'refused' or 'sold')) end
+  if not why then return end
+  S.sales_short=(S.sales_short or 0)+1
+  log('SALE_YARD_SHORT tick='..tick..' slot='..slot..' at='..where..' count='..S.sales_short..' '..why)
+  if slot==own_slot then
+   S.sale_short_at=tick
+   if K.SALE_YARD_SHORT_SAID then word(K.SALE_YARD_SHORT) elseif p.notify then pcall(p.notify,K.SALE_YARD_SHORT) end
+  end
+  return why
+ end
+ -- The player has just read why the yard takes none of these ships.
+ local function short_said(tick) return K.SALE_YARD_SHORT_SAID and S.sale_short_at and math.abs(tick-S.sale_short_at)<=2 end
  local function refuse(what,why,tick)
   S.refused=S.refused+1
   log('UI_BUILD_REFUSED tick='..tostring(tick or '-')..' op='..what..' why='..tostring(why))
+  -- the ships behind a payment that was not sent: the gate has no quote for them (uibuild_note, decide.h)
+  if what=='SellPlayerShip' and (why=='unquoted_ship' or why=='incomplete_sale') and short_said(tick or S.tick or 0) then return end
   if what=='SellPlayerShip' or why=='incomplete_sale' or why=='sale_limit' then
    -- One rejected confirmation can produce a refusal for every selected ship.
    local at=tick or S.tick or 0
@@ -1079,6 +1138,7 @@ function K.session(p)
    if not valid then return refuse(K.LUA[id],'incomplete_sale',S.tick) end
    -- A plain number would travel as a scalar. Resolve this yard on each client instead.
    if type(args[2])~='userdata' then args[2]=station end
+   if sale_short(own_slot,'click',args,S.tick or 0) then return end
    selection=bytes
   end
   local hex,why=core.encode_call(args,select('#',...),R.ctx)
@@ -1203,7 +1263,7 @@ function K.session(p)
   end
  end
  -- A Lua record at its apply: the stock function with the decoded arguments (canonical, every client).
- local function run_lua(id,hex,slot,sale)
+ local function run_lua(id,hex,slot,sale,tick)
   local name=K.LUA[id]
   local args,n=core.decode_call(hex,R.ctx)
   if not args then
@@ -1222,6 +1282,10 @@ function K.session(p)
   end
   -- another player's ship is never this slot's to rename: refused at capture, skipped here on every client
   if name=='SetComponentName' and K.other_ship(p,args[1],slot) then return false,name..' skipped=other_slot_ship' end
+  if id==2 and sale==1 then
+   local short=sale_short(slot,'apply',args,tick)
+   if short then return false,name..' skipped='..short end   -- the ships behind it are skipped as unpaid
+  end
   local ok,result=pcall(stock[name],unpack(args,1,n))
   -- The stock credit normally returns nothing. An explicit refusal must not release the ships.
   if ok and id==2 and sale==1 and result==false then return false,name..' skipped=payment_refused' end
@@ -1267,7 +1331,7 @@ function K.session(p)
      word(K.CANCEL_GONE)
     elseif slot==own_slot and not sale_notified and tostring(a):match('^SellPlayerShip skipped=') then
      sale_notified=true   -- a refused payment can skip a whole list of ships
-     word(K.SALE_REFUSED)
+     if not short_said(tick) then word(K.SALE_REFUSED) end
     end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
     if plot and plot~='0' then S.plots[slot]=plot end
@@ -1276,7 +1340,7 @@ function K.session(p)
     -- factions mode, a construction record of slot 2+: its stock call runs in the slot's faction scope (the trade family's)
     local done,what,opened=false,K.LUA[a]..' scope',nil
     if scope==1 then opened=gate.ui_trade_scope and gate.ui_trade_scope(slot) or -1 end
-    if not opened or opened>=0 then done,what=run_lua(a,b,slot,sale) end
+    if not opened or opened>=0 then done,what=run_lua(a,b,slot,sale,tick) end
     if opened and opened>=0 and gate.ui_trade_scope_end then gate.ui_trade_scope_end() end
     gate.ui_build_lua_done(slot,done and 1 or 0)
     log('UI_BUILD_APPLIED tick='..tick..' slot='..slot..' what='..tostring(what)..(opened==1 and ' scope' or '')..(done and '' or ' result=error'))
@@ -1373,7 +1437,7 @@ function K.session(p)
    -- a Confirm refused at the click: nothing will land, the menu keeps the person's plan (no reload)
    if what=='SetConstructionSequenceFromConstructionMap' and S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
   end end
-  if tick%120==0 then log('UI_BUILD_STATUS tick='..tick..' '..tostring(gate.ui_build_status())) end
+  if tick%120==0 then log('UI_BUILD_STATUS tick='..tick..' '..tostring(gate.ui_build_status())..' ffi_kept='..K.ffi_kept..' ffi_again='..K.ffi_again) end
   if tick%600==0 and S.limits then
    local L=S.limits
    log(string.format('UI_OVERVIEW_LIMITS_STATUS tick=%d draws=%d kept=%d sent=%d shown=%d',tick,L.draws,L.kept,L.sent,L.shown))
@@ -1394,7 +1458,7 @@ function K.script(plan,start,tools)
  local by={}
  -- A station: 'plot' = this slot's newest plot (the apply's ReserveBuildPlot answer), else a saved ID; a decimal runtime ID.
  local function station_of(S,ref)
-  if ref=='plot' then return assert(S.plots[tools.own_slot or 1],'ui build script: no plot reserved yet') end
+  if ref=='plot' then return (assert(S.plots[tools.own_slot or 1],'ui build script: no plot reserved yet')) end
   return (tostring(tools.saved_id(ref)):gsub('ULL$',''))
  end
  for _,e in ipairs(plan or {}) do

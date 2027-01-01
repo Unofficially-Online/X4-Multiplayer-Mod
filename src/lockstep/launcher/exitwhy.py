@@ -22,6 +22,7 @@ NOTE_TAIL = 256 * 1024
 
 PROCESS_EXIT = re.compile(r'EXIT_NOTE what=process_exit exit_code=(\d+) teardown=(\d)')
 LEFT = 'EXIT_NOTE what=left'
+ENDED_BY_US = re.compile(r'EXIT_NOTE what=ended_by_launcher waited_s=(\d+) threads=(\d+)')   # closehang.end, the note's last row
 FAULT = re.compile(r'NATIVE_GATE CRASH_FIRST_CHANCE(_GATE|_OUTSIDE)? tick=(\d+) code=(?:0x)?([0-9a-fA-F]+) at=(\S+)')
 REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\b(?:main|frame)=\S*crashrpt\.dll', re.IGNORECASE)
 CRASH = re.compile(r'NATIVE_GATE CRASH (?:.*?\bcode=(?:0x)?([0-9a-fA-F]+))?(?:.*?\bat=(\S+))?')
@@ -148,6 +149,10 @@ def reason(code, note):
                     f'{ms // 1000} s, and X4 was ended from outside (code {code})')
         return (f'X4 crashed{inside}: {named} at {at} in step {step}; its own crash reporter was at work for at least '
                 f'{ms // 1000} s, then X4 ended (exit code {f"{code:#x}" if code in EXCEPTIONS else code})')
+    stood = ENDED_BY_US.search(note)   # behind a crash's own rows: who ended that X4 then is not why it ended
+    if stood and code == OURS:
+        return (f'X4 was closed by its player and stood still, so this launcher ended it {stood.group(1)} s later; the crash note '
+                f'has where its {stood.group(2)} threads stood')
     if code in EXCEPTIONS:
         row = fault_row(note)   # the fault X4 ended with
         where = f'; its last fault row: at {row[2]} in step {row[0]}' if row and code in (row[1], CALLBACK) else ''

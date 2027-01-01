@@ -50,6 +50,8 @@ def info_left(info, places=None):
     out = dict(info, names={k: v for k, v in names.items() if int(k) not in gone},
                seated={k: v for k, v in seated.items() if int(k) not in gone},
                never=sorted({int(k) for k in info.get('never') or ()} | gone))
+    if info.get('sat_as'):
+        out['sat_as'] = {k: key for k, key in info['sat_as'].items() if int(k) not in gone}
     for field in ('sat', 'came'):
         if info.get(field):
             out[field] = [k for k in info[field] if int(k) not in gone]

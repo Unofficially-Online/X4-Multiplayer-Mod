@@ -24,6 +24,7 @@ use x4::tls::ThreadLocal;
 use x4::{Address, Cell, Row, gate, image};
 
 use super::contact_orient::c_api::owner_key;
+use crate::perf::fight_guns::cast_trace;
 use crate::perf::switches;
 
 /// The switch.
@@ -296,6 +297,8 @@ extern "C" fn gun_cast(
     AIM.set(target);
     let answer = x4(scene, result, from, ray, frame, 0, g, h, i, j, k, l, m, n, o);
     AIM.set(0);
+    let places = [scene, frame, from, ray].map(Address::new);
+    cast_trace::note(places, Address::new(target), result);
     let near = result.offset(NEARNESS).load_plain::<f32>();
     let met = if near < 0.0 { (3, 0) } else { number(result.offset(THING).load_plain(), key_of) };
     LOOKS.fetch_add(1, Relaxed);

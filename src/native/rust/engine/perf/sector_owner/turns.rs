@@ -15,6 +15,16 @@
 //! shown that it has the same (`checks`): what it has otherwise goes with one turn more, twice at most. When a player waits
 //! for the sector one of them says that before the last turn (`awaited`).
 //! A sector can go on for most of its turns (`flow`).
+//! WHO COMES INTO A SECTOR OF THEIR OWN PC IN THE MIDDLE OF SUCH A TURN DOES NOT WAIT FOR ITS END (row 448). Every turn of a sector
+//! somebody plays in goes on, and so does each beside one; a far jump comes from elsewhere. MEASURED (arms554own-0595w13-on):
+//! player 1 jumped into 787 in 6,341, the record of its turn came in 6,406, and for these 65 steps, 2.2 s, X4 did nothing with the
+//! player's ship: 9 until all PCs had the word that the player is there, 57 behind it (`sown_tu_stood_in`). Two other jumps into
+//! it cost a step each. The longest turn of that game stood 109 steps on PC 1 and 229 on PC 2. So from the step of that word on
+//! the turn goes on as one the sector flows for (`flows_from_now`): it waits to be read, or what is left of it is read, and its
+//! last part says what it was. `sown_tu_flowed`: such turns, this PC's own; above 0 this stands. `X4MP_TURN_FLOWS_ON=0`: as before.
+//! Not covered: the last part has gone. Then the sector stands the steps its record takes, for some PC may look into it then, and
+//! the steps until that word. `X4MP_TEST_TURN_WAITS=MACRO`, a test's: the turn of the sector of that macro is not read before
+//! somebody plays there.
 //! A turn can go in parts, so that nothing of it is one go (`parts`).
 //! No clock decides a result: how fast an owner reads only says in which step its record comes, and that is one for all.
 //! Goal: no step waits for a carry, however many sectors have an owner.
@@ -39,13 +49,15 @@ use super::values::Reader;
 use super::who_moved::{self, Seen};
 use super::{
     Decides, PLAN, absent, after, awaited, bare, bases, bodies_along, builders, carry, checks, comes_off,
-    decides, dock_watch, equal, events, every_step, first_answers, first_steps, flies, formed, grazes,
-    guided, happened, hold, in_wait, launched, leave, less, may_decide, mend, misfits, missed, newborn,
-    no_way, octrees, open_zones, opened, owner_now, parts, passes, passes_end, played_waits, points, proofs,
-    pursuits, put_stays, quotas, region_things, roads, saves, steered, stepped, talk_lines, told, trade,
-    travel, undocked, undone, waits, whole_words, wings, word_census, zones,
+    courses, decides, dock_watch, equal, events, every_step, explored, first_answers, first_steps, flies,
+    formed, grazes, guided, happened, helm_chairs, hold, in_wait, launched, leave, less, may_decide, mend,
+    misfits, missed, missile_bodies, newborn, no_way, octrees, open_zones, opened, owner_now, parts, passes,
+    passes_end, played_waits, points, proofs, pursuits, put_stays, quotas, region_things, roads, saves,
+    steered, stepped, talk_lines, their_drives, told, trade, travel, undocked, undone, waits, whole_words,
+    wings, word_census, zones,
 };
 use crate::determinism::attention::view_points;
+use crate::determinism::creation::world_created::reads_guard;
 
 /// Objects read at once: about half a millisecond.
 const PORTION: u32 = 256;
@@ -282,6 +294,8 @@ static BEGIN_MAX_US: AtomicU64 = AtomicU64::new(0);
 static END_MAX_US: AtomicU64 = AtomicU64::new(0);
 /// Turns done, of every owner: the same on every PC.
 static DONE: AtomicU64 = AtomicU64::new(0);
+/// The same behind the step before (`one_was_done`).
+static DONE_BEFORE: AtomicU64 = AtomicU64::new(0);
 /// Sums asked for,
 static QUESTIONS: AtomicU64 = AtomicU64::new(0);
 /// and those of them for a sector as soon as a player of this PC was in it, not when its turn came.
@@ -316,6 +330,15 @@ static MOST_STAND: AtomicU64 = AtomicU64::new(0);
 static FIRST_READS: AtomicU64 = AtomicU64::new(0);
 /// Steps in which a sector of this PC's with a player in it stood still for a turn, no hand-over. See `flow`.
 static STOOD_IN: AtomicU64 = AtomicU64::new(0);
+/// 0: a turn that stands does so to its end, whoever comes in.
+const FLOWS_SWITCH: &CStr = c"X4MP_TURN_FLOWS_ON";
+static FLOWS_ON: AtomicBool = AtomicBool::new(true);
+/// Turns that stood and went on from the step somebody played there. See the head.
+static FLOWED: AtomicU64 = AtomicU64::new(0);
+/// A test's: the macro of a sector whose turn is not read before somebody plays there.
+const WAITS_SWITCH: &CStr = c"X4MP_TEST_TURN_WAITS";
+/// There is one.
+static WAITS_FOR_ONE: AtomicBool = AtomicBool::new(false);
 /// The first and the last step in which each sector of the plan was this PC's own and not read yet: it stands still.
 static UNREAD: [Cell<[u64; 2]>; NAMED_MAX] = [const { Cell::new([0; 2]) }; NAMED_MAX];
 /// Such steps, of all sectors together,
@@ -359,6 +382,8 @@ pub(super) fn number(name: &CStr) -> Option<u64> {
 pub(super) fn forget() {
     FIRST_MS.store(number(FIRST_SWITCH).unwrap_or(5), Relaxed);
     HURRY_MS.store(number(HURRY_SWITCH).unwrap_or(150), Relaxed);
+    FLOWS_ON.store(number(FLOWS_SWITCH) != Some(0), Relaxed);
+    WAITS_FOR_ONE.store(net::environment_variable(WAITS_SWITCH, &mut [0u8; 128]) != 0, Relaxed);
     EVERY.store(0, Relaxed);
     JOB.set(Job::None);
     ASKED.iter().for_each(|asked| asked.set(0));
@@ -847,6 +872,7 @@ fn go(tick: u64, text: &[u8]) {
     if tick < super::from() {
         return;
     }
+    super::fronts::begins(tick);
     who_moved::look(Seen::Step);
     let mut laps = Laps::begin();
     in_wait::closes(&doors);
@@ -879,8 +905,11 @@ fn go(tick: u64, text: &[u8]) {
     whole_words::go(tick);
     stepped::go(tick);
     steered::go(tick);
+    their_drives::go(tick);
+    courses::go(tick);
     no_way::go(tick);
     pursuits::go(tick);
+    explored::go(tick);
     undocked::go(tick);
     dock_watch::go(tick);
     first_answers::go();
@@ -889,6 +918,8 @@ fn go(tick: u64, text: &[u8]) {
     roads::left();
     comes_off::go();
     guided::go(tick);
+    helm_chairs::go(tick);
+    missile_bodies::go(tick);
     grazes::go(tick);
     passes::go(tick);
     passes_end::go(tick);
@@ -1047,7 +1078,10 @@ fn stand(tick: u64, every: u64) {
             ask_first(place, key);
             AHEAD.fetch_add(1, Relaxed);
         }
-        STOOD_IN.fetch_add((STAGE[place].load(Relaxed) != GOES && !travel::leaves(place)).into(), Relaxed);
+        if !travel::leaves(place) {
+            flows_from_now(place, tick);
+            STOOD_IN.fetch_add((STAGE[place].load(Relaxed) != GOES).into(), Relaxed);
+        }
     }
     let unread = count_unread(tick);
     for (place, key) in own().filter(|&(place, _)| travel::leaves(place)) {
@@ -1063,7 +1097,7 @@ fn stand(tick: u64, every: u64) {
         }
     }
     // Nothing else stands still while a player waits for one of them.
-    if travel::all_leave() || travel::is_quick_now() {
+    if travel::all_leave() || travel::others_rest() {
         return;
     }
     // What has just become this PC's own is read before any turn (`next`), and stands still until then. When a session begins
@@ -1131,6 +1165,11 @@ pub(super) fn ahead_fields(row: &mut Row<'_>) {
     row.u64("sown_tu_early", EARLIES[0].load(Relaxed)).u64("sown_tu_early_left", EARLIES[1].load(Relaxed));
 }
 
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_tu_flowed", FLOWED.load(Relaxed));
+}
+
 /// Count how long own sectors stand still because they are not read yet, once after every step. There are some.
 fn count_unread(tick: u64) -> bool {
     let mut some = false;
@@ -1142,6 +1181,12 @@ fn count_unread(tick: u64) -> bool {
         some = true;
     }
     some
+}
+
+/// Every PC, once after each step: a turn was done since the step before.
+pub(super) fn one_was_done() -> bool {
+    let done = DONE.load(Relaxed);
+    DONE_BEFORE.swap(done, Relaxed) != done
 }
 
 /// The first and the last of the steps in a row that end with `tick`, after those `before`.
@@ -1175,6 +1220,60 @@ fn stand_still(place: usize, tick: u64) {
     }
 }
 
+/// How a turn goes on that stood until now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flowing {
+    /// It waits to be read,
+    Waits,
+    /// or is read.
+    Reads,
+}
+
+/// See `Flowing`, by where the sector is in its turn (`STAGE`) and whether its turn is what is read now. None: it does not stand, or the
+/// last part of its turn has gone.
+pub(super) const fn flowing_from(stage: u32, is_read: bool) -> Option<Flowing> {
+    match stage {
+        SETTLES => Some(Flowing::Waits),
+        UNDER_WAY if is_read => Some(Flowing::Reads),
+        _ => None,
+    }
+}
+
+/// Somebody plays in the own sector at `place`, which nobody is to get: after step `tick` its turn is one it goes on for. See the head.
+fn flows_from_now(place: usize, tick: u64) {
+    let is_read = JOB.get() == Job::Turn(place);
+    let how = flowing_from(STAGE[place].load(Relaxed), is_read).filter(|_| FLOWS_ON.load(Relaxed));
+    match how {
+        None => return,
+        Some(Flowing::Waits) => FLOWS.call(place),
+        Some(Flowing::Reads) => {
+            FLOWS.begin(place);
+            JOB.set(Job::Flow(place));
+        }
+    }
+    STAGE[place].store(GOES, Relaxed);
+    count_still(stood(place, tick));
+    FLOWED.fetch_add(1, Relaxed);
+}
+
+/// A sector of this PC stood still for a turn for so many steps.
+fn count_still(steps: u64) {
+    STILL_STEPS.fetch_add(steps, Relaxed);
+    STILL_MAX.fetch_max(steps, Relaxed);
+}
+
+/// A test has the turn of the sector at `place` wait for somebody who plays there.
+fn waits_for_one(place: usize) -> bool {
+    if !WAITS_FOR_ONE.load(Relaxed) || travel::leaves(place) {
+        return false;
+    }
+    let mut text = [0u8; 128];
+    let length = net::environment_variable(WAITS_SWITCH, &mut text) as usize;
+    let name = text.get(..length).unwrap_or_default();
+    let is_it = |key: u64| leave::here(key).is_some_and(|sector| reads_guard::has_macro(sector, name));
+    PLAN.named(place).is_some_and(|(key, _)| !is_played(key) && is_it(key))
+}
+
 /// Ask what the others have of the sector `key` at `place` before its first turn.
 fn ask_first(place: usize, key: u64) {
     KNOWN[place].store(ASKING, Relaxed);
@@ -1189,8 +1288,8 @@ fn ask_first(place: usize, key: u64) {
 /// Begin to read what comes next, when something does: what has just become this PC's own, then what others wait for.
 fn next(doors: &Doors) -> bool {
     // While a player waits for a sector of this PC's, that one alone.
-    let is_quick = travel::is_quick_now();
-    let own = || own().filter(move |&(place, _)| !is_quick || travel::is_quick(place));
+    let others_rest = travel::others_rest();
+    let own = || own().filter(move |&(place, _)| !others_rest || travel::is_quick(place));
     if let Some((place, key)) = own().find(|&(place, _)| KNOWN[place].load(Relaxed) == NOTHING) {
         return begin(doors, Job::Own(place), key);
     }
@@ -1207,7 +1306,7 @@ fn next(doors: &Doors) -> bool {
         return begin(doors, Job::Loose(place), key);
     }
     let since = |place: usize| STILL[place].load(Relaxed);
-    let is_ready = |place: usize| settles(place) && travel::may_be_read(place);
+    let is_ready = |place: usize| settles(place) && travel::may_be_read(place) && !waits_for_one(place);
     let has_waited = |place: usize| NEXT[place].load(Relaxed) || records::are_done_to(since(place));
     let ready = own()
         .filter(|&(place, _)| is_ready(place) && has_waited(place))
@@ -1224,6 +1323,9 @@ fn next(doors: &Doors) -> bool {
         BRIEF[place].store(travel::hurries() && travel::leaves(place) && !travel::has_players(key), Relaxed);
         checks::begin(place);
         let in_flight = travel::leaves(place) && flies::closes(key) && !travel::hurries();
+        if !in_flight {
+            travel::is_read_standing(place);
+        }
         let is_early = leaves_solvers(travel::leaves(place), travel::have_ended(place), travel::hurries());
         EARLY[place].store(is_early, Relaxed);
         EARLIES[0].fetch_add(is_early.into(), Relaxed);
@@ -1657,7 +1759,7 @@ fn turn(slot: u32, numbers: &Numbers) {
             zones::end_untold(key, false, true, doors.alone);
         }
         if closes {
-            zones::end_strays(key);
+            zones::end_strays(key, false);
         }
         if closes
             && is_written
@@ -1692,9 +1794,7 @@ fn turn(slot: u32, numbers: &Numbers) {
         note_age(place, gate::tick());
         STAGE[place].store(stage, Relaxed);
         checks::is_here(place);
-        let steps = gate::tick().saturating_sub(STILL[place].load(Relaxed));
-        STILL_STEPS.fetch_add(steps, Relaxed);
-        STILL_MAX.fetch_max(steps, Relaxed);
+        count_still(stood(place, gate::tick()));
     }
     DONE.fetch_add(1, Relaxed);
     count_done(from);

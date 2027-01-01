@@ -690,6 +690,21 @@ class DesyncReports(FlowCase):
         self.assertEqual(self.fields(flow)['trouble'], {'kind': 'desync', 'tick': 5000})
         self.assertIsNone(flow.desync_job)
 
+    def test_a_split_that_came_back_is_told_in_sync_and_its_whole_report_is_made(self):
+        """31 Dec: told as out of sync, equal again later (kind=back): the page has it as a healed one; the report is that of
+        any real desync, part 2 with it."""
+        flow, backend = self.player(2)
+        flow.client_line(2, SYNC_OUT)
+        flow.client_line(2, SPLIT_APART)
+        flow.client_line(2, '[=ERROR=] [X4LAN] SYNCVIEW_SPLIT kind=back start=5000 last=5300 steps=240')
+        trouble = self.fields(flow)['trouble']
+        self.assertEqual((trouble['verdict'], trouble['split']), ('healed', {'start': 5000, 'steps': 240, 'back': True}))
+        backend.census(5400, 2, motion='7')
+        backend.census(7200, 3, motion='7')
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 2))
+        self.assertEqual(self.master.more[1]['extra'], {'part': 2, 'tick': 5000})
+        self.assertEqual(self.fields(flow)['trouble']['verdict'], 'healed')
+
     def test_a_split_that_matched_again_keeps_part_one_only_and_is_told_in_sync(self):
         """11 Dec, the owner's games: one step differed and the next was equal again; every PC still sent the whole X4 log
         and the census after it (and the host's a 54 MB desync save, the probe's side). Now part 1 only (the log window

@@ -43,6 +43,13 @@ pub fn thread_class() -> u32 {
     THREAD_OTHER
 }
 
+/// The macro of `object` has the name `name`.
+pub fn has_macro(object: Address, name: &[u8]) -> bool {
+    let (mut own, mut hash) = ([0u8; MACRO_NAME], 0);
+    let is_named = macro_of(object, &mut own, &mut hash) == MACRO_NAMED;
+    is_named && own.split(|&letter| letter == 0).next() == Some(name)
+}
+
 /// An object's macro: MACRO_NAMED (name and hash), MACRO_NONE (hash 0) or MACRO_UNREADABLE (hash 1, name empty).
 /// U::Macro's vtable and name getter must be X4's; the name is 1..95 bytes of [a-z0-9_] (C's created_macro).
 pub fn macro_of(object: Address, name: &mut [u8; MACRO_NAME], hash: &mut u64) -> i32 {

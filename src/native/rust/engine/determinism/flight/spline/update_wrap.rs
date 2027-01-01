@@ -8,6 +8,7 @@ use super::requests_read::pending;
 use super::route_join::{join, join_pending};
 use super::state::STATE;
 use super::types::{ACTOR_SLOTS, AFTER, BEFORE, FIXTURE_TIMEOUT_MS, FlightFn, JOIN_ALL_TIMEOUT_MS, Sample};
+use crate::determinism::flight::spline_phase::beside;
 use crate::perf::pipe_path::early;
 
 /// X4's spline model update (C's `(flight_fn)(X4P(SPLINE_UPDATE))`).
@@ -124,6 +125,7 @@ fn fixture_slot_find(agent: Address) -> Option<usize> {
 
 /// X4 calls this through the swapped vtable entry for every spline model's update (C's spline_update).
 pub fn update(model: Address, slot: Address, dt: f32, time: f64, cheap: u8, player: u8) {
+    beside::model_moves();
     let original = original();
     let gated = gate::active() && gate::boot_phase() == 3;
     let fixture = if gated {

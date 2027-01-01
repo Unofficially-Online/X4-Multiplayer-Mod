@@ -21,8 +21,8 @@ pub const EPSILON: f32 = 1e-27;
 pub const LOCK_FRESH: u64 = 2;
 /// X4's +0xac without a target: the root of FLT_MAX (PAIM_DOT_FAR).
 pub const DOT_FAR: f32 = 1.844_674_3e19;
-/// The status text's buffer (lua_pilot_aim_status's `out[1536]`).
-pub const STATUS_TEXT_BYTES: usize = 1536;
+/// The status text's buffer (lua_pilot_aim_status's `out[3072]`): with all its lists full the row has about 2,300 bytes.
+pub const STATUS_TEXT_BYTES: usize = 3072;
 
 /// pilot_stock's PAIM_STEER_MANUAL: the record's manual aim bit (compared with C).
 pub const STEER_MANUAL: u8 = 2;

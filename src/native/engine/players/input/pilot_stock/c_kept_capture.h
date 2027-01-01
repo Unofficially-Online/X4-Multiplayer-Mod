@@ -10,6 +10,7 @@ static int pilot_split_passed(uint64_t tick); /* core/gate/split_hold_pilot.h */
 static int pstk_local_waits(const pstk_local *l) {
     return l->used && l->apply > pstk_frame_tick && !pilot_split_passed(l->apply);
 }
+static void pstk_menu_answer(pstk_record *r, unsigned slot); /* c_kept_space.h */
 /* This tick's record (Lua, slot 6, after slot 4's dispatch of the frame). */
 static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsigned *length,
                         const char **why) {
@@ -112,6 +113,7 @@ static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsign
     }
     pstk_build.fly = pstk_own_options ? pstk_fly_own : 0u;
     pstk_build.flags |= pstk_hitch_mark(GetTickCount64());
+    pstk_menu_answer(&pstk_build, pstk_capture_slot);
     pstk_build.has_ledger = (unsigned char)pearly_ledger_at(tick, &pstk_build.ledger);
     *length = pstk_encode(&pstk_build, out);
     memset(&pstk_build, 0, sizeof(pstk_build));

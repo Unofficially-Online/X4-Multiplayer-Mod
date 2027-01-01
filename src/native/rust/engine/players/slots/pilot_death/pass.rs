@@ -6,6 +6,7 @@ use super::c_api::{self, PilotSlot};
 use super::pins_verify::{event, fail};
 use super::types::{CREATING, DEAD};
 use super::{airlock_pass, dock_poll, dying, guard_install, respawn, suit_launch, vehicle1, wreck};
+use crate::perf::sector_owner::arrivals;
 
 /// What a slot's turn asks of the pass: go on with the next slot, or end the pass refused.
 enum Turn {
@@ -112,6 +113,11 @@ fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
         return Turn::Refused; // through the airlock: into its suit, home again
     }
     if c_api::entry_dead(k) == 0 {
+        if c_api::slot_suit_die_tick(k) != 0 && c_api::delay() != 0 {
+            arrivals::comes_back(k); // its suit ends in some steps, and then a new ship comes
+        } else {
+            arrivals::lives(k);
+        }
         return Turn::Next;
     }
     dead_turn(k, tick, controller)
@@ -263,10 +269,18 @@ fn dead_turn(k: u32, tick: u64, controller: Address) -> Turn {
     if c_api::delay() == 0 {
         return Turn::Next;
     }
+    if no_stay || !dying::stays() {
+        arrivals::comes_back(k); // a new ship is on its way
+    }
     if c_api::slot_state(k) == DEAD
         && tick >= c_api::create_tick(k)
         && c_api::seat_tick(k) < c_api::window_stop()
     {
+        if arrivals::is_to_wait(k) {
+            let seats_in = c_api::seat_tick(k).wrapping_sub(c_api::create_tick(k));
+            c_api::respawn_ticks(k, tick + 1, (tick + 1).wrapping_add(seats_in));
+            return Turn::Next;
+        }
         c_api::slot_state_set(k, CREATING);
         event(CText::of(c"create"), k);
     }

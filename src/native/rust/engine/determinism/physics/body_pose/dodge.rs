@@ -26,6 +26,7 @@ use super::rows_write::row_put;
 use super::sites_arm::SiteState;
 use super::types::{PAGE_BYTES, REACH_MARGIN, SITES, STUB_STRIDE, row_kind};
 use super::{dodge_drawn, dodge_hold};
+use crate::perf::sector_owner::gives_order;
 use crate::perf::switches;
 
 /// The switch of our tests: `0` leaves X4's, anything else and unset is ours. One value on all PCs (hostswitches.py).
@@ -378,6 +379,10 @@ pub fn copied(i: usize, unit: Address, list: Address) {
                 dodge_drawn::look(object, bank, pair_word(ship, id));
             }
         }
+    }
+    // The steering adds up what it gives way to in the order of this list: the same on every PC.
+    if i == 0 {
+        gives_order::put(ship, begin.offset(before * WORD), after.saturating_sub(before));
     }
     let tally = &STATE.tallies[i];
     tally.lists.fetch_add(1, Ordering::Relaxed);

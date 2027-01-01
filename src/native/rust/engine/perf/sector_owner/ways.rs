@@ -34,10 +34,25 @@
 //! from 2,360 on (`sown_fs_bare`), and at 3,613 the scripts had asked three times here and five times there. `sown_wp_bare`: so
 //! many times a script all PCs run asked where nobody owns the sector and this PC had none. It must be the same on every PC.
 //! `sown_wp_asked` and `_sum` are the same on every PC; the first above 0 says that this stands. By the rule `far` both are 0.
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+//! WHOEVER STANDS BESIDE ONE OF THEM walks by the same floor, and its plan is each PC's own as long as one of them is under way
+//! (`floors`). MEASURED (builtmad569-0595w15): player 1's ship crossed in 7,269 with a crew on its way, and its floors were asked for
+//! anew in 7,381. PC 1 had those of five interiors from 7,540 to 7,568, PC 2 from 7,617 to 7,639. In 7,560 a script asked about one
+//! of the crew who went by no PC's word any more. It sent them off on PC 1 and looked for places on the way on PC 2, and the worlds
+//! parted in 7,562. INFERENCE from the script: PC 1's X4 found a way and PC 2's none. READING: they went by no PC's word because a
+//! script had put them somewhere (`persons::moved`). `sown_qw_asked`: so many times a script every PC runs asked whether there is a
+//! way for such a one: the same on every PC. `_own_sum`, a number of what this PC's X4 answers, in order: unlike on two PCs says that
+//! their floors are. At a parting `DESYNC_PEOPLE_ASK` names them (kind 2, `question` 1).
+//! So about them, too, the PC answers by whose word the others go on. Until it has, there is a way, as for those, and a script that
+//! sends them off then has them go on by the same word (`underway::along`). Where they stand every PC knows, but not that it is told
+//! of: the question is who, from what and where to. `_otherwise`: so many times a script heard another answer than this PC's X4 gives:
+//! each PC's own, above 0 says that the worlds would have parted. `X4MP_WAYS_BESIDE=0`: each X4 answers, for the red twin of a test;
+//! the same on every PC.
+//! Not covered: somebody in a ship whose plans are each PC's own (`plans_apart`) when nobody aboard goes on by one PC's word.
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::{component, control_position_names, control_post, entity, vector};
-use x4::{Address, Cell, Row, gate, image, lockstep, registry};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, registry};
 
 use super::events::count;
 use super::struck::Times;
@@ -100,6 +115,11 @@ const PLACE: i32 = 0x4d;
 /// Bytes of one of X4's names.
 const NAME: usize = 32;
 
+/// The switch of the answers about those who stand beside one of them: on, if it does not say 0.
+const BY_ONE_WORD: &CStr = c"X4MP_WAYS_BESIDE";
+/// See `BY_ONE_WORD`.
+static IS_BY_ONE_WORD: AtomicBool = AtomicBool::new(true);
+
 /// What the owners answered: `YES`, `NO`, the number of a word, the bits of somebody's key, or nothing.
 static ANSWERS: Times<ANSWERS_MAX> = Times::new();
 /// See `ANSWERS`.
@@ -156,6 +176,12 @@ static HELD: AtomicU64 = AtomicU64::new(0);
 static HELD_OWN: AtomicU64 = AtomicU64::new(0);
 /// See the head.
 static BARE: AtomicU64 = AtomicU64::new(0);
+/// Questions for a way for somebody beside one of them: the same on every PC,
+static BESIDE: AtomicU64 = AtomicU64::new(0);
+/// and one number made of what this PC's X4 answers, in order.
+static BESIDE_SUM: AtomicU64 = AtomicU64::new(0);
+/// Those this PC's X4 has otherwise than what was heard.
+static BESIDE_OTHERWISE: AtomicU64 = AtomicU64::new(0);
 /// Answers that were told.
 static TOLD: AtomicU64 = AtomicU64::new(0);
 /// Those there was no room for: must be none.
@@ -168,9 +194,14 @@ pub(super) fn forget() {
     ANSWERS.clear();
     DUE_COUNT.store(0, Relaxed);
     ASKED_FOR.iter().for_each(|own| own.set(Asked::FREE));
+    let beside = [&BESIDE, &BESIDE_SUM, &BESIDE_OTHERWISE];
     [&ASKS, &SUM, &OPEN, &FREE, &FREE_SUM, &HELD, &HELD_OWN, &BARE]
         .iter()
+        .chain(&beside)
         .for_each(|own| own.store(0, Relaxed));
+    let mut text = [0; 4];
+    let length = net::environment_variable(BY_ONE_WORD, &mut text);
+    IS_BY_ONE_WORD.store(!(length == 1 && text[0] == b'0'), Relaxed);
 }
 
 /// Every PC in the same step: the sector `sector` gets an owner, or is nobody's again.
@@ -320,6 +351,21 @@ fn walked_in(place: Address, which: u8) -> Address {
     at.load_plain::<Address>()
 }
 
+/// What stands for the sector of those who go on by one PC's word in the ship or station (`around`) of somebody who does not, if
+/// every PC asks about that one, in a place that `decides`. None: there is nobody. The same on every PC.
+pub(super) fn beside(decides: Decides, is_common: bool, around: impl FnOnce() -> Option<u64>) -> Option<u64> {
+    if is_common && decides == Decides::Everyone { around() } else { None }
+}
+
+/// This PC's X4 has found a way for `person` to something in `end_in` or not, who stands beside one of them.
+fn by_this_floor(person: Address, end_in: Address, is_found: bool) {
+    count(&BESIDE);
+    let [who, to] = [person, end_in].map(|own| if own.is_null() { 0 } else { key_at(own) });
+    let sum = lockstep::seed(BESIDE_SUM.load(Relaxed), gate::tick(), who, to, is_found.into(), 0);
+    BESIDE_SUM.store(sum, Relaxed);
+    people::asked(people::WAY, who, people::BY_THIS_FLOOR, is_found.into(), to);
+}
+
 /// X4 looks for a way, on any thread. A script every PC runs hears what the owner of the place says.
 #[allow(clippy::too_many_arguments, reason = "X4's")]
 pub(super) extern "C" fn on_way(
@@ -338,6 +384,14 @@ pub(super) extern "C" fn on_way(
     }
     let sector = underway::sector_of(person);
     let is_common = told::is_common();
+    let by = beside(underway::decides(sector), is_common, || underway::around(person));
+    let own = by.map(|_| here());
+    if let Some(own) = own {
+        by_this_floor(person, end_in, own != 0);
+    }
+    let here = || own.unwrap_or_else(here);
+    let by = by.filter(|_| IS_BY_ONE_WORD.load(Relaxed));
+    let sector = by.unwrap_or(sector);
     let is_held = underway::teller(sector).is_some();
     if underway::decides(sector) == Decides::Everyone || is_held && !is_common {
         let own = here();
@@ -357,7 +411,8 @@ pub(super) extern "C" fn on_way(
     let Some(root) = root([around(1), around(0)], from == end_in, is_in) else {
         return 0; // the same
     };
-    let who = if walks == 0 { 0 } else { key_at(person) };
+    let is_known = is_known || by.is_some();
+    let who = if walks == 0 && by.is_none() { 0 } else { key_at(person) };
     let place = grain(place);
     let end = lockstep::mix(grain(place_at(end)) ^ key_at(end_in));
     let question = lockstep::seed(WAY, who, end, key_at(from), place, 0) | 1;
@@ -369,7 +424,9 @@ pub(super) extern "C" fn on_way(
         }
         return u8::from(walks == 0);
     }
-    (answer(question, sector, is_common, number(walks == 0), || number(here() != 0)) == YES).into()
+    let heard = answer(question, sector, is_common, number(walks == 0), || number(here() != 0)) == YES;
+    BESIDE_OTHERWISE.fetch_add(own.is_some_and(|own| (own != 0) != heard).into(), Relaxed);
+    heard.into()
 }
 
 /// Where a way begins for everybody: in what, the place there, and whether that was told or named. None: in nothing X4 looks
@@ -611,6 +668,12 @@ pub(super) fn held_fields(row: &mut Row<'_>) {
     row.u64("sown_wp_held", HELD.load(Relaxed));
     row.u64("sown_wp_held_own", HELD_OWN.load(Relaxed));
     row.u64("sown_wp_bare", BARE.load(Relaxed));
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_qw_asked", BESIDE.load(Relaxed)).hex64("sown_qw_own_sum", BESIDE_SUM.load(Relaxed));
+    row.u64("sown_qw_otherwise", BESIDE_OTHERWISE.load(Relaxed));
 }
 
 /// Its part of the `PERF_UNLIKE` row. All but the last two are the same on every PC.

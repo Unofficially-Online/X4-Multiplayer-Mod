@@ -129,9 +129,44 @@ fn a_station_sends_what_it_has_out() {
         8 => Some(5),
         _ => None,
     };
-    sends(traffic, kind, out);
+    sends(traffic, 100.0, kind, out);
     let many = its.map(|own| group(Address::new(own), 0, |_| 0).many);
     assert_eq!(many, [13, 5, 5, 5, 5, 5]);
+}
+
+/// THE FAULT: on the PC of the player who looks on X4 has given a station's police an end, and elsewhere not. Behind this they go on
+/// on both, and where the station is not there any more they end now on both. A group of jobs, one with a way of its own and one
+/// that is nobody's keep their end.
+#[test]
+fn a_stations_police_go_on() {
+    let mut pc = Pc::default();
+    let mut one = |name: &str, places: [usize; 3], end: f64| {
+        let own = Address::new(pc.group(name, [5, 0], places[0]));
+        own.offset(0x68).store_plain(places[1]);
+        own.offset(0x78).store_plain(places[2]);
+        own.offset(0x38).store_plain(end);
+        own.offset(0x50).store_plain([1_u8, 1]);
+        own.value()
+    };
+    let its = [
+        one("police", [0, 0, 7], 2186.5),
+        one("police", [0, 0, 7], -1.0),
+        one("police", [0, 0, 9], 2186.5),
+        one("police", [0, 0, 9], -1.0),
+        one("a_job", [0, 0, 7], 2186.5),
+        one("police", [3, 4, 7], 2186.5),
+        one("police", [0, 0, 0], 2186.5),
+    ];
+    let traffic = pc.traffic([&its[..1], &its[1..]]);
+    let word = values::hash(b"police") as usize;
+    let kind =
+        |quota: Address| (quota.offset(0x30).load_plain::<usize>() == word).then_some(Address::new(0x1000));
+    sends(traffic, 2180.0, kind, |station, _| (station == 7).then_some(5));
+    let all = its.map(|own| group(Address::new(own), 0, |_| 0));
+    assert_eq!(all.map(|own| own.is_over), [false, false, true, true, true, true, true]);
+    assert_eq!([all[0].state, all[2].state], [all[1].state, all[3].state]);
+    let ends = its.map(|own| Address::new(own).offset(0x38).load_plain::<f64>());
+    assert_eq!(ends, [-1.0, -1.0, 2180.0, 2180.0, 2186.5, 2186.5, 2186.5]);
 }
 
 /// A group is another one by how many it wants, and in another state by how many are through.

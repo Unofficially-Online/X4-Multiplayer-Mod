@@ -21,7 +21,8 @@
 //!
 //! `sown_wu_told`: sectors whose things were told and set, `sown_wu_things`: how many were told, `sown_wu_sum`: which, when, and
 //! what they had then: the same on every PC, and above 0 they say that this stands. `sown_wu_looks`: numbers made of a sector, and
-//! `sown_wu_left`: looks without them behind those rounds, goal 0: the same, too. Each PC's own: `sown_wu_taken`: things that had
+//! `sown_wu_left`: looks without them behind those rounds: the same, too; no fault by itself, one only where `health` is unlike in
+//! the row of that opening (`sums`, a test's). Each PC's own: `sown_wu_taken`: things that had
 //! more or less here, `sown_wu_whole`: those of them the owner had whole, `sown_wu_last`: the key of the last one; `sown_wu_odd`:
 //! see above, goal 0; `sown_wu_failed`: sectors with more than have room or whose piece is none, must be 0; and `sown_wu_us`, the
 //! longest time one took.

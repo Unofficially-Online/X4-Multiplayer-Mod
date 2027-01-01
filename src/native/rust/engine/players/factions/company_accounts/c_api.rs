@@ -100,6 +100,8 @@ x4::c_api! {
     lua {
         lua_company_accounts = lua_export::company_accounts;
         lua_company_accounts_status = lua_export::company_accounts_status;
+        lua_company_prices = lua_export::company_prices;
+        lua_company_remembers = lua_export::company_remembers;
     }
     imports {
         fn pnat_base() -> Address = "pnat_base";

@@ -344,6 +344,67 @@ static void test_own_snap_aims(void) {
     assert(own_snap_ship_mounts(gun, 1) == 1u);
     memcpy(&left, test_aim_body.joints[1] + JOIN_IKV_AT + 16, 8);
     assert(!left && own_snap_ship_mounts(test_osw[2].o, 1) == 0u); /* what has none is let be */
+    /* row 533: on their way to one place from two, on two PCs: they stand there on both, the numbers alike */
+    uint64_t arrived[2];
+    for (unsigned pc = 0; pc < 2; pc++) {
+        const float to = 0.3f, from = pc ? 0.0f : 0.25f;
+        test_aim_joints(gun, 0.05f, 99.5 + pc, 0);
+        for (unsigned j = 0; j < 2; j++) {
+            memcpy(test_aim_body.joints[j] + JOIN_IKV_AT, &from, 4);
+            memcpy(test_aim_body.joints[j] + JOIN_IKV_AT + 20, &to, 4);
+        }
+        const uint64_t way = own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_WAY);
+        assert(pc ? way > 299990u && way < 300010u : way > 49990u && way < 50010u);
+        arrived[pc] = own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_ARRIVE);
+        assert(own_snap_ship_mounts(gun, 0) == arrived[pc]);
+        assert(!own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_WAY));
+        assert(!memcmp(test_aim_body.joints[1] + JOIN_IKV_AT, &to, 4));
+    }
+    assert(arrived[0] == arrived[1] && arrived[0] > 1u);
+    assert(!own_snap_ship_mounts(test_osw[2].o, OWN_SNAP_MOUNTS_ARRIVE));
+    /* row 554: a ship that flew straight on, its joints turned to another old place on each PC, one of them a whole turn on.
+     * They stand straight for the shape and are back behind it, turn home in the steps between, and stand alike then. */
+    for (unsigned pc = 0; pc < 2; pc++) {
+        const float from = pc ? 6.2831855f : 0.3f;
+        float value = 0.0f, before = 1.0f;
+        test_aim_joints(gun, 0.05f, 99.5 + pc, 0);
+        for (unsigned j = 0; j < 2; j++) {
+            memcpy(test_aim_body.joints[j] + JOIN_IKV_AT, &from, 4);
+            memcpy(test_aim_body.joints[j] + JOIN_IKV_AT + 20, &from, 4);
+        }
+        (void)own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_HOME);
+        memcpy(&before, test_aim_body.joints[1] + JOIN_IKV_AT, 4);
+        assert(pc ? before > -1e-5f && before < 1e-5f : before == 0.3f);
+        assert(own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_KEEP) == 2u && own_snap_ship_mounts(gun, 0) == 1u);
+        assert(own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_BACK) == 2u);
+        memcpy(&value, test_aim_body.joints[1] + JOIN_IKV_AT, 4);
+        assert(value == before && !own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_BACK));
+        for (int32_t steps = 24; steps; steps--) {
+            (void)own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_GLIDE | steps << 8);
+            memcpy(&value, test_aim_body.joints[1] + JOIN_IKV_AT, 4);
+            assert(pc || (value < before && value >= 0.0f && before - value < 0.0126f));
+            before = value;
+        }
+        assert(value == 0.0f && own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_GRID) == 1u);
+    }
+    /* One that turned: last digits and whole turns apart, each with a way to go. They stand on one place of the grid. */
+    for (unsigned pc = 0; pc < 2; pc++) {
+        const float to = pc ? 0.30000007f + 6.2831855f : 0.3f;
+        float value = 0.0f;
+        test_aim_joints(gun, 0.05f, 99.5 + pc, 0);
+        for (unsigned j = 0; j < 2; j++) {
+            memcpy(test_aim_body.joints[j] + JOIN_IKV_AT + 20, &to, 4);
+        }
+        (void)own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_GLIDE | 1 << 8); /* X4 said where to: it does not turn home */
+        memcpy(&value, test_aim_body.joints[1] + JOIN_IKV_AT, 4);
+        assert(value != 0.0f);
+        arrived[pc] = own_snap_ship_mounts(gun, OWN_SNAP_MOUNTS_GRID);
+        memcpy(&value, test_aim_body.joints[1] + JOIN_IKV_AT, 4);
+        assert(value > 0.297f && value < 0.303f);
+    }
+    assert(arrived[0] == arrived[1] && arrived[0] > 1u);
+    assert(own_snap_turn_on_grid(-3.1415927f) == own_snap_turn_on_grid(3.1415925f));
+    assert(own_snap_turn_on_grid(-1e-6f) == 0.0f && own_snap_turn_on_grid(6.2831855f) == 0.0f);
     test_aim_joints(gun, 0.0f, 3.0, 1);
     /* a player's trigger is left alone, both ways */
     test_aim_controller(owners, 2, NULL, 5.0);

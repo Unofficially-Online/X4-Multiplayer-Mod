@@ -85,7 +85,7 @@ class LongSession(unittest.TestCase):
                 text = self.chat()[-1].text
                 self.assertIn('A long game: this multiplayer session has used 85 % of the object IDs one session can hand out', text)
                 self.assertIn('left at this pace', text)
-                self.assertIn('A resync saves the game and continues it for everyone from a fresh load, about 4 minutes', text)
+                self.assertIn('A resync saves the game and continues it for everyone from a fresh load, everyone where they are', text)
                 if is_host:
                     self.assertIn('You are the host: resync at a convenient moment (Escape, Multiplayer session, Resync; or type /resync in the chat).', text)
                 else:

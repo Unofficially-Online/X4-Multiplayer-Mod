@@ -10,6 +10,7 @@ pub mod flight;
 pub mod near_solver;
 pub mod own_solver;
 pub(crate) mod place_boxes;
+pub(crate) mod rope_state;
 pub mod solver_init;
 pub mod solver_init_sites;
 pub mod spline;

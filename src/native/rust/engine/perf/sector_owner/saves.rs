@@ -41,7 +41,8 @@
 //! people to its opening none of them has a script on any PC, and who is to begin again no save says. So the save waits until
 //! everybody has begun (`travel::is_whole`); and from the step in which every PC has said the first word no owner ends the
 //! people of another sector until the save is made (`holds`), but for one a player waits for, as long as its PC has not said
-//! the second word. It says that when it hands over no sector whose people it has ended (`travel::ends_people`). What was told
+//! the second word. It says that when it hands over no sector whose people it has ended (`travel::ends_people`), and none is waited
+//! for; whoever begins to wait behind that word has all words said anew (`takes_back`, `waits_first`, row 624). What was told
 //! grows old: a save that comes later has it told anew (`ticklog.sectors_ready`, native_gate_probe.lua).
 //! WHAT A MISSION'S SCRIPT HEARD AND COULD NOT ANSWER YET is in no save: when its condition looks into a sector with an owner
 //! it waits for that sector's turn (`looks`), one to two minutes by the rule `far`, and X4 keeps no event for later. So while a
@@ -73,7 +74,7 @@ use super::travel::{self, MET, OBJECTS};
 use super::values::Reader;
 use super::{
     PLAN, boards, books, borders, hushed, jumps, leave, local, orders, owner_now, pieces, resumes, sent_out,
-    stores, trade, wings,
+    stores, trade, waits_first, wings,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
@@ -93,6 +94,8 @@ const SHIPS: usize = 1024;
 const WRITTEN: usize = 3;
 /// `pieces::MORE` of the last record of a sector.
 const LAST: u64 = 1;
+/// The same of a record with no piece: the words about the step in the place of its sector hold somebody up (`waits_first`).
+const TAKES_BACK: u64 = 1;
 /// No sector.
 const NO_PLACE: usize = usize::MAX;
 /// The random word's domain, "X4LSAVES".
@@ -303,6 +306,11 @@ pub(super) fn is_made(idle: usize, unheard: usize) {
 pub(super) fn holds(there: u32, is_awaited: bool) -> bool {
     let is_held = is_on() && !travel::is_closed() && is_near(&WORDS, there, is_awaited);
     HELD.fetch_add(is_held.into(), Relaxed);
+    if is_held && is_awaited {
+        let tick = gate::tick();
+        let word = [0, 0, 0, tick, WORDS.about(), TAKES_BACK, 0, 0];
+        waits_first::holds_one(tick, || records::free() > 0 && records::tell(records::SAVED, &word));
+    }
     is_held
 }
 
@@ -312,9 +320,25 @@ pub(super) fn is_near(words: &Words, there: u32, is_awaited: bool) -> bool {
 }
 
 /// A PC that has told all may say so. The second time it also says that nobody of its sectors is without a script for a
-/// hand-over, as somebody is while it `ends_people`.
-pub(super) fn may_say(words: &Words, there: u32, ends_people: bool) -> bool {
-    words.rounds(there) == 0 || !ends_people
+/// hand-over, as somebody is while it `ends_people`, nor will be: no sector of its own `is_awaited` (`waits_first`).
+pub(super) fn may_say(words: &Words, there: u32, ends_people: bool, is_awaited: bool) -> bool {
+    words.rounds(there) == 0 || !ends_people && !is_awaited
+}
+
+/// Every PC in the step of a record: its teller holds back a sector somebody waits for, by the word it said about `since`. All say
+/// theirs anew (`waits_first`).
+fn takes_back(since: u64) {
+    let [there, yet] = travel::who_has_to_begin();
+    if is_on() && !travel::is_closed() && are_in_the_way(&WORDS, [since, there, yet]) {
+        WORDS.are_about(gate::tick().max(1));
+        waits_first::are_back();
+    }
+}
+
+/// The `words` are about `since` still, and the save can not be made now: not everybody of those `there` (bit slot - 1) has said the last
+/// one, or `yet` people have still to begin their scripts.
+pub(super) fn are_in_the_way(words: &Words, [since, there, yet]: [u64; 3]) -> bool {
+    words.is_about(since) && !(words.are_said(there as u32) && yet == 0)
 }
 
 /// The sector at `place` is this PC's.
@@ -388,7 +412,8 @@ pub(super) fn go(tick: u64, there: u32) {
     let is_through = ROUND.is_through() && ALONE.first().is_none();
     let plays =
         there.checked_shr(view_points::local_slot_now().wrapping_sub(1)).is_some_and(|own| own & 1 == 1);
-    if is_through && plays && may_say(&WORDS, there, travel::ends_people()) {
+    let is_awaited = || waits_first::is_on() && travel::awaits_own();
+    if is_through && plays && may_say(&WORDS, there, travel::ends_people(), is_awaited()) {
         let word = |since| [0, 0, 0, tick, since, 0, 0, 0];
         WORDS.say(there, |since| records::free() > 0 && records::tell(records::SAVED, &word(since)));
     }
@@ -491,7 +516,8 @@ pub(super) fn has_key(keys: &[u8], key: u64) -> bool {
 /// Do a record of `slot`: every PC, between two steps.
 pub(super) fn record(slot: u32, _: u8, numbers: &Numbers) {
     if names_none(numbers) {
-        return WORDS.hear(slot, numbers[pieces::KEY]);
+        let since = numbers[pieces::KEY];
+        return if numbers[pieces::MORE] == TAKES_BACK { takes_back(since) } else { WORDS.hear(slot, since) };
     }
     count(&RECORDS);
     SUM.store(sum(SUM.load(Relaxed), numbers), Relaxed);

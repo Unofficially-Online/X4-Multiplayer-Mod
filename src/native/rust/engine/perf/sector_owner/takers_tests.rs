@@ -7,7 +7,7 @@ use x4::Address;
 use x4::data::component;
 
 use super::takers::{
-    Has, How, MOST, Named, Pairs, Ships, covers, lay, may_go, most_of, set_most, tied_to, walk,
+    Has, How, MOST, Named, Pairs, Ships, covers, drones_at, lay, may_go, most_of, set_most, tied_to, walk,
 };
 
 /// A record says all a ship has, each thing once and how.
@@ -208,4 +208,22 @@ fn only_one_answer_is_taken_as_x4_has_it() {
 fn four_questions_are_covered() {
     assert!([0x526, 0x47e, 0x12f, 0x511].into_iter().all(covers));
     assert!(![0x0, 0x91, 0x8b, 0x364].into_iter().any(covers));
+}
+
+/// The part that cuts a wreck up has its drones in a list like a ship's store has: what it has is at home for everybody else, and a
+/// part without any has an empty one.
+#[test]
+fn a_part_that_cuts_has_its_drones_in_a_list() {
+    let kind: u64 = 0x1000;
+    let drones = [0, 0, 0, 0, kind, 24];
+    let drones = drones.as_ptr().expose_provenance() as u64;
+    let seen = |root: u64| {
+        let mut part = vec![0u64; 0x240 / 8];
+        part[0x208 / 8] = root;
+        let mut seen = vec![];
+        drones_at(Address::new(part.as_ptr().expose_provenance()), |own, many| seen.push((own.value(), many)));
+        seen
+    };
+    assert_eq!(seen(drones), [(kind as usize, 24)]);
+    assert!(seen(0).is_empty());
 }

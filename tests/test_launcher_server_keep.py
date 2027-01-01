@@ -10,11 +10,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import lobby, masterclient, nethost, netlobby, rejoin, saves, serverfiles, serverkeep, session  # noqa: E402
+from lockstep.launcher import lobby, masterclient, nethost, netlobby, rejoin, saves, serverfiles, serverkeep, serverstart, session  # noqa: E402
 from test_launcher_rejoin import Clock, desync_save as collected  # noqa: E402
 
 INFO = {'role': 'host', 'mode': 'relay', 'slot': 1, 'public': False, 'name': 'Friday', 'players': 2, 'open': [2],
@@ -38,10 +39,12 @@ class KeepCase(unittest.TestCase):
         self.folder = Path(folder.name)
         self.state, self.run_dir = self.folder / 'state', self.folder / 'run'
         self.run_dir.mkdir()
-        for patch in (mock.patch.object(rejoin, 'RESYNC_T0', [None]), mock.patch.object(rejoin, 'HISTORY', [])):
+        for patch in (mock.patch.object(rejoin, 'RESYNC_T0', [None]), mock.patch.object(rejoin, 'HISTORY', []),
+                      mock.patch.object(rejoin, 'UNASKED', []),
+                      mock.patch.object(serverkeep.progress, 'event', lambda name, **_: self.windows.append(name))):
             patch.start()
             self.addCleanup(patch.stop)
-        self.clock, self.lines, self.told, self.pages = Clock(1_000_000.0), [], [], []
+        self.clock, self.lines, self.told, self.pages, self.windows = Clock(1_000_000.0), [], [], [], []
         self.keep = self.new_keep()
 
     def new_keep(self, **shape):
@@ -109,7 +112,36 @@ class WordTests(KeepCase):
         self.assertTrue(self.keep.done)
         answer = serverkeep.wait_answer(self.state, 1, asked, limit=1, clock=self.clock, sleep=lambda s: self.fail('waited'))
         self.assertEqual((answer['what'], answer['save']), ('stopped', 'desync-t4321.xml.gz'))
+        self.assertEqual(self.windows, ['stopped'])                         # the progress window goes: no game comes back
         self.assertEqual(serverkeep.read_record(self.state, 1)['ended'], 'stopped')
+
+    def test_a_stop_while_a_round_waits_for_its_players(self):
+        """1 Jan: asked at 4:22:41, heard at 4:26:42, when the friend everybody waited for had given up."""
+        from lockstep.launcher import netlobby
+        game = SimpleNamespace(again=False, started_once=True, busy=False, open=lambda: False, exited=lambda: False, start=lambda form: None)
+        flow = mock.Mock(**{'take_start.return_value': None})
+        options = SimpleNamespace(request='CONTINUE|0|0123456789abcdef|Friday', auto=None, page_first=False, lobby_timeout=0, server=self.keep)
+        serverkeep.ask(self.state, 1, 'RESTART')
+        looks = []
+
+        def sleep(_):
+            looks.append(serverkeep.request_path(self.state, 1).exists())
+            if len(looks) == 3:
+                serverkeep.ask(self.state, 1, 'STOP')
+            self.assertLess(len(looks), 9)
+        with mock.patch.object(netlobby, 'hold_for_page_picks'), mock.patch.object(netlobby.time, 'sleep', sleep):
+            result, start = netlobby.wait_for_start(options, flow, game, SimpleNamespace(single=False), self.lines.append)
+        self.assertEqual((result['outcome'], start, self.keep.done, looks), ('closed', None, True, [True] * 3))   # (a RESTART is kept for the game)
+        self.assertIn('server: stopped as asked', ' '.join(self.lines))
+
+    def test_its_x4_that_hangs_in_the_load_waits_for_no_button(self):
+        from lockstep.launcher import loadguard, netlobby
+        flow = SimpleNamespace(session_info={'rejoin': {'role': 'host'}})
+        for server, pressed in ((self.keep, True), (None, False)):
+            guard = netlobby.load_guard(SimpleNamespace(rejoin={'role': 'host'}, server=server), flow, SimpleNamespace(), 1000, self.lines.append)
+            with mock.patch.object(netlobby.progress, '_call', return_value=None):
+                self.assertEqual(bool(guard.guard.asked()), pressed)
+        self.assertEqual(loadguard.HANG_S, 300)
 
     def test_a_restart_waits_for_who_played(self):
         watch, info = self.session()
@@ -191,6 +223,132 @@ class WordTests(KeepCase):
         self.turn(watch, seconds=120)
         self.assertEqual((watch.phase, self.keep.asked), ('saving', 'RESTART'))
 
+    def round_ends(self, watch, tick=4321):
+        """The save comes, every client ends, the launcher goes on (netlobby.play_session)."""
+        self.saves(watch, tick=tick)
+        self.turn(watch)
+        watch.ended = True
+        self.turn(watch)
+        self.assertTrue(watch.over())
+        return self.keep.over({'outcome': 'played', 'rejoin': watch.result()})
+
+    def answered(self, word, asked):
+        return serverkeep.wait_answer(self.state, 1, asked, limit=1, clock=self.clock, word=word,
+                                      sleep=lambda s: setattr(self.clock, 'now', self.clock.now + s))
+
+    def player_asks(self, watch):
+        """A player's resync in the chat, which the server does (ChatTests)."""
+        watch.client_line(1, f'[X4LAN] NATIVE_GATE RNG tick={serverkeep.resynchold.HOLD_STEPS} state=0')
+        self.turn(watch)
+        self.clock.now += serverkeep.CHAT_CAME_S
+        watch.client_line(1, '[=ERROR=] 14.45 [X4LAN] NATIVE_GATE CHAT tick=5000 slot=2 kind=say name=Ann text=resync')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.keep.asked), ('saving', 'RESTART'))
+
+    def test_a_stop_while_a_players_resync_is_saved_takes_that_save(self):
+        watch, info = self.session()
+        self.player_asks(watch)
+        asked = self.clock()
+        serverkeep.ask(self.state, 1, 'STOP')
+        self.turn(watch)
+        self.assertFalse(serverkeep.request_path(self.state, 1).exists())
+        result = self.round_ends(watch)
+        self.assertTrue(rejoin.parse_where(next(w for w in self.told if w.startswith('2'))[2:]).get('stopped'))
+        self.assertIsNone(rejoin.next_round(result, info))
+        self.assertEqual((self.keep.done, self.told.count('1')), (True, 1))
+        self.assertEqual(self.answered('STOP', asked)['what'], 'stopped')
+        self.assertEqual(serverkeep.read_record(self.state, 1)['ended'], 'stopped')
+
+    def test_a_stop_while_a_players_resync_cannot_be_saved_is_told_so(self):
+        watch, _info = self.session()
+        self.player_asks(watch)
+        asked = self.clock()
+        serverkeep.ask(self.state, 1, 'STOP')
+        self.turn(watch)
+        self.turn(watch, seconds=rejoin.SAVE_WAIT_S + 60)
+        self.assertEqual(watch.phase, 'failed')
+        self.turn(watch)
+        self.assertEqual((self.answered('STOP', asked)['what'], self.keep.asked, self.keep.done), ('not saved', None, False))
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.keep.asked), ('failed', None))   # the word is used up: no stop an hour later
+
+    def test_a_stop_behind_the_end_word_of_a_players_resync_stops_the_next_round(self):
+        watch, info = self.session()
+        self.player_asks(watch)
+        self.saves(watch)
+        self.turn(watch)
+        self.assertEqual(watch.phase, 'ending')                             # the players know where the game goes on
+        asked = self.clock()
+        serverkeep.ask(self.state, 1, 'STOP')
+        watch.ended = True
+        self.turn(watch)
+        result = self.keep.over({'rejoin': dict(watch.result(), came=[2])})
+        self.assertIsNotNone(rejoin.next_round(result, info))
+        self.assertIsNone(self.answered('STOP', asked))                     # 'restarts' is no answer to a stop
+        watch, info = self.session(step=0)
+        self.turn(watch)
+        self.assertEqual(self.keep.record['answer']['what'], 'waits')
+        watch.client_line(1, f'[X4LAN] NATIVE_GATE RNG tick={serverkeep.BEGUN_STEPS} state=0')
+        self.turn(watch)
+        self.assertIsNone(rejoin.next_round(self.round_ends(watch, tick=4400), info))
+        self.assertEqual(self.answered('STOP', asked)['what'], 'stopped')
+
+    def test_a_restart_asked_during_a_players_resync_is_that_one(self):
+        for when in ('saving', 'ending', 'between'):
+            with self.subTest(when=when):
+                self.told.clear()
+                self.keep = self.new_keep()
+                self.clock.now += serverkeep.CHAT_AGAIN_S
+                watch, _info = self.session()
+                self.player_asks(watch)
+                asked = self.clock()
+                if when == 'saving':
+                    serverkeep.ask(self.state, 1, 'RESTART')
+                self.turn(watch)
+                tick = {'saving': 4501, 'ending': 4502, 'between': 4503}[when]
+                self.saves(watch, tick=tick)
+                self.turn(watch)
+                if when == 'ending':
+                    serverkeep.ask(self.state, 1, 'RESTART')
+                watch.ended = True
+                self.turn(watch)
+                self.keep.over({'rejoin': watch.result()})
+                if when == 'between':
+                    self.clock.now += 20
+                    asked = self.clock()
+                    serverkeep.ask(self.state, 1, 'RESTART')
+                    self.assertIsNone(self.answered('RESTART', asked))
+                else:
+                    self.assertEqual(self.answered('RESTART', asked)['what'], 'restarts')
+                watch, _info = self.session()
+                if when == 'between':
+                    self.assertEqual(self.answered('RESTART', asked)['what'], 'restarts')
+                self.assertFalse(serverkeep.request_path(self.state, 1).exists())
+                self.turn(watch)
+                self.turn(watch)
+                self.assertEqual((watch.phase, self.keep.asked, self.told.count('1')), ('play', None, 1))
+
+    def test_a_restart_asked_in_a_later_round_is_a_new_one(self):
+        watch, _info = self.session()
+        self.player_asks(watch)
+        self.round_ends(watch)
+        self.session()
+        watch, _info = self.session()                                        # (a crash later: its start is not that restart)
+        serverkeep.ask(self.state, 1, 'RESTART')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.keep.asked), ('saving', 'RESTART'))
+
+    def test_an_answer_to_another_word_is_none(self):
+        self.keep.record = {'format': serverkeep.FORMAT, 'info': {}}
+        for said, what, word, mine in (('RESTART', 'restarts', 'STOP', False), ('RESTART', 'not saved', 'STOP', False),
+                                       ('STOP', 'not saved', 'RESTART', False), ('RESTART', 'restarts', 'RESTART', True),
+                                       ('STOP', 'stopped', 'STOP', True), ('STOP', 'stopped', 'RESTART', True),   # nothing comes after it
+                                       ('RESTART', 'restarts', None, True)):
+            with self.subTest(said=said, what=what, word=word):
+                self.keep.asked = said
+                self.keep.answer(what)
+                self.assertEqual(self.answered(word, self.clock()) is not None, mine)
+
     def test_a_word_that_waits_outlives_a_crash(self):
         watch, _info = self.session()
         watch.relay_line('NATIVE_GATE JOIN slot=2 queued save_tick=600')
@@ -219,6 +377,236 @@ class WordTests(KeepCase):
         self.turn(watch, keep=keep)
         self.assertEqual((watch.phase, self.told), ('play', []))
         self.assertRaises(ValueError, serverkeep.ask, self.state, 1, 'DELETE')
+
+
+class ChatTests(KeepCase):
+    """A player of a server's game writes resync in the chat (owner, 31 Dec 2026: nobody sits at a server to press it)."""
+    LATER = serverkeep.CHAT_CAME_S + 1
+
+    def session(self, keep=None, pid=7, step=601):
+        """A round past its first steps whose players have been there for two minutes."""
+        watch, info = super().session(keep, pid, step)
+        self.turn(watch)
+        self.clock.now += self.LATER
+        self.watch = watch
+        return watch, info
+
+    def says(self, watch, slot, text, tick=5000, kind='say'):
+        """The row the server's own X4 writes for a line of the chat (a log of 30 Dec: '[=ERROR=] 14.45 [X4LAN] ...')."""
+        watch.client_line(1, f'[=ERROR=] 14.45 [X4LAN] NATIVE_GATE CHAT tick={tick} slot={slot} kind={kind} '
+                             f'name=Ann text={quote(text, safe="._~-")}')
+        self.turn(watch)
+
+    def apart(self, watch, start=700):
+        """The sync view's rows as the logs have them: without NATIVE_GATE."""
+        watch.client_line(1, f'[=ERROR=] 8002.92 [X4LAN] SYNCVIEW_OUT first={start} compared=900 mismatches=1 diverged=true')
+        watch.client_line(1, f'[=ERROR=] 8002.92 [X4LAN] SYNCVIEW_SPLIT kind=apart start={start} last=760 steps=61 why=stays')
+
+    def shows(self, watch, text):
+        """A line of X4's own that has other words in it."""
+        watch.client_line(1, '[=ERROR=] 74.86 Widget system warning. Changing the alpha to 0 of a fontstring element with a text. '
+                             f"Text '{text}' will not be visible. To prevent this warning call SetText(fontstring, \"\") prior to "
+                             'SetTextColor()')
+
+    def saves_and_ends(self, watch, tick):
+        self.saves(watch, tick=tick)
+        self.turn(watch)
+        watch.ended = True
+        self.turn(watch)
+        return self.keep.over({'rejoin': dict(watch.result(), came=[2])})
+
+    def refused(self, why):
+        said = [line for line in self.lines if 'in the chat' in line][-1]
+        self.assertIn('asked for a Resync in the chat: not done, ', said)
+        self.assertIn(why, said)
+
+    def test_it_is_done_as_the_word_from_outside_is(self):
+        for n, text in enumerate(('resync', '/resync', ' ReSync ', '/ RESYNC')):
+            with self.subTest(text=text):
+                self.told.clear()
+                self.keep = self.new_keep()
+                watch, info = self.session()
+                self.says(watch, 2, text)
+                self.assertEqual((watch.phase, self.told, self.keep.asked), ('saving', ['1'], 'RESTART'))
+                result = self.saves_and_ends(watch, 4321 + n)
+                self.assertFalse(self.keep.done)
+                self.assertRegex(rejoin.next_round(result, info), r'^CONTINUE\|0\|.+\|Friday\|slot=1\|players=2$')
+
+    def test_nothing_else_is_such_a_word(self):
+        watch, _info = self.session()
+        for slot, text, kind in ((1, 'resync', 'say'), (2, 'resync please', 'say'), (2, 'do not resync', 'say'), (2, '/restart', 'say'),
+                                 (2, 'resync', 'me'), (2, 'x\n[X4LAN] NATIVE_GATE CHAT tick=1 slot=3 kind=say name=x text=resync', 'say')):
+            self.says(watch, slot, text, kind=kind)
+        # a row of X4's own with a name in it that somebody gave a ship; a line this PC's chat wrote for itself
+        watch.client_line(1, "[=ERROR=] 9.10 No path for '[X4LAN] NATIVE_GATE CHAT tick=5 slot=2 kind=say name=x text=resync")
+        watch.client_line(1, '[=ERROR=] 9.20 [X4LAN] NATIVE_GATE CHAT_LOCAL kind=notice text=resync')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.told, [line for line in self.lines if 'in the chat' in line]), ('play', [], []))
+
+    def test_without_a_players_word_nothing_is_resynced(self):
+        watch, _info = self.session()
+        self.apart(watch)
+        for _ in range(50):
+            self.turn(watch, seconds=60)
+        self.assertEqual((watch.desync, self.keep.asked, self.told), (700, None, []))
+
+    def test_in_sync_once_in_ten_minutes_for_the_whole_game(self):
+        watch, _info = self.session()
+        self.says(watch, 2, 'resync')
+        asked = self.clock()
+        self.saves_and_ends(watch, 4321)
+        watch, _info = self.session()
+        self.says(watch, 3, 'resync')
+        self.refused('the game is in sync, and the last Resync was asked for 2 minutes ago (one in 10 minutes)')
+        self.assertEqual(watch.phase, 'play')
+        self.clock.now = asked + serverkeep.CHAT_AGAIN_S
+        self.says(watch, 3, 'resync')
+        self.assertEqual(watch.phase, 'saving')
+
+    def test_out_of_sync_at_once(self):
+        watch, _info = self.session()
+        self.says(watch, 2, 'resync')
+        self.saves_and_ends(watch, 4321)
+        watch, _info = super().session(step=601)                            # this round has just begun
+        watch.client_line(1, '[X4LAN] NATIVE_GATE CHAT_EVENT tick=601 kind=joined slot=3 name=Ann')
+        self.apart(watch, start=610)
+        self.says(watch, 3, 'resync')
+        self.assertEqual(watch.phase, 'saving')
+
+    def test_out_of_sync_three_times_in_half_an_hour(self):
+        """A game that parts again and again is not mended by loading it again and again. The operator's own word has no limit."""
+        began = self.clock()
+
+        def asks(slot):
+            watch, _info = self.session()
+            self.apart(watch)
+            self.says(watch, slot, 'resync')
+            return watch
+        for n in range(rejoin.BY_ITSELF_MAX):
+            self.assertEqual(asks(2 + n).phase, 'saving')                   # whoever asks: they count together
+            self.saves_and_ends(self.watch, 4321 + n)
+        watch = asks(6)
+        self.assertNotEqual(watch.phase, 'saving')
+        self.refused('the game is out of sync, and it was resynced 3 times within 30 minutes: again in')
+        for n in range(2):
+            serverkeep.ask(self.state, 1, 'RESTART')
+            self.turn(watch)
+            self.assertEqual((watch.phase, self.keep.asked), ('saving', 'RESTART'))
+            self.saves_and_ends(watch, 5000 + n)
+            watch, _info = self.session()
+        self.clock.now = began + rejoin.BY_ITSELF_WITHIN_S + 2 * self.LATER    # the first of the three is that old
+        self.assertEqual(asks(2).phase, 'saving')
+
+    def test_without_a_word_after_five_minutes(self):
+        """Nobody says anything: the server does it by itself, and it is one of the three."""
+        for n in range(rejoin.BY_ITSELF_MAX + 1):
+            watch, info = self.session()
+            watch.by_itself = True
+            self.apart(watch)
+            began = self.clock()
+            while self.clock() - began < 700 and watch.phase != 'saving':
+                self.turn(watch)
+            if n == rejoin.BY_ITSELF_MAX:
+                break
+            self.assertEqual((watch.phase, self.keep.asked, self.clock() - began), ('saving', 'RESTART', rejoin.BY_ITSELF_S))
+            self.assertIn('server: out of sync for 5 minutes: the game is saved and started again', self.lines)
+            result = self.saves_and_ends(watch, 4321 + n)
+            self.assertRegex(rejoin.next_round(result, info), r'^CONTINUE')
+        self.assertNotEqual(watch.phase, 'saving')
+        self.says(watch, 2, 'resync')                                       # a player's word counts with them
+        self.refused('it was resynced 3 times within 30 minutes: again in')
+        serverkeep.ask(self.state, 1, 'RESTART')                            # the operator's does not
+        self.turn(watch)
+        self.assertEqual(watch.phase, 'saving')
+
+    def test_a_split_that_matched_again_is_in_sync(self):
+        watch, _info = self.session()
+        self.keep.resynced = self.clock()
+        watch.client_line(1, '[=ERROR=] 8002.92 [X4LAN] SYNCVIEW_OUT first=700 compared=900 mismatches=1 diverged=true')
+        watch.client_line(1, '[=ERROR=] 8005.53 [X4LAN] SYNCVIEW_SPLIT kind=healed start=700 last=700 steps=1')
+        self.says(watch, 2, 'resync')
+        self.refused('the game is in sync')
+
+    def test_the_limits_rest_on_rows_that_begin_their_line(self):
+        split = ('SYNCVIEW_OUT first=1 compared=900 mismatches=1 diverged=true', 'SYNCVIEW_SPLIT kind=apart start=1 last=1 steps=1')
+        for mark in ('', '[X4LAN] ', '[=ERROR=] 9.10 [X4LAN] ', 'NATIVE_GATE ', "' [X4LAN] NATIVE_GATE "):
+            with self.subTest(mark=mark):
+                self.keep = self.new_keep()
+                watch, _info = self.session()
+                self.keep.resynced = self.clock()
+                for text in split:
+                    self.shows(watch, mark + text)
+                    watch.client_line(1, '[=ERROR=] 9.10 [X4LAN] NATIVE_GATE NOTICE_LOG text=' + mark + text)
+                self.says(watch, 2, 'resync')
+                self.refused('the game is in sync, and the last Resync was asked for 0 minutes ago')
+                self.assertEqual((watch.desync, watch.client_split), (None, None))
+        watch, _info = super().session(step=10)                             # nor does a round get older by one
+        self.shows(watch, '[X4LAN] NATIVE_GATE A tick=99999')
+        watch.client_line(1, '[X4LAN] NATIVE_GATE NOTICE_LOG text=NATIVE_GATE A tick=99999')
+        self.says(watch, 2, 'resync', tick=10)
+        self.refused('this round is at step 10: not before step 600')
+
+    def test_so_does_what_a_word_waits_for(self):
+        watch, _info = self.session()
+        for text in ('NATIVE_GATE JOIN_SAVE_AT tick=900 k=3 save_tick=930 mask=1', 'NATIVE_GATE SESSION_ENDED slot=p1 cause=stop reason=8 ',
+                     'PLAYER_SAVE postponed name=desync-t1 why=call', 'NATIVE_GATE MP_MENU_AT_START'):
+            self.shows(watch, text)
+        self.assertEqual((watch.on_way, watch.stopped, watch.put_off, watch.left_game), ({}, None, None, False))
+        self.says(watch, 2, 'resync')
+        self.shows(watch, 'PLAYER_SAVE_GAVE_UP name=desync-t99999 why=x')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.keep.asked), ('saving', 'RESTART'))
+
+    def test_in_sync_not_for_one_who_just_came_in(self):
+        watch, _info = self.session()
+        watch.client_line(1, '[=ERROR=] 14.45 [X4LAN] NATIVE_GATE CHAT_EVENT tick=4900 kind=joined slot=3 name=Ann')
+        self.says(watch, 3, 'resync')
+        self.refused('player 3 asked for a Resync in the chat: not done, the game is in sync, and they are in it for less than 2 minutes')
+        self.clock.now += self.LATER
+        self.says(watch, 3, 'resync')
+        self.assertEqual(watch.phase, 'saving')
+        self.saves_and_ends(watch, 4321)
+        self.clock.now += serverkeep.CHAT_AGAIN_S
+        watch, _info = super().session(step=601)                            # everybody came in with this round
+        self.says(watch, 2, 'resync')
+        self.refused('less than 2 minutes')
+
+    def test_never_while_something_is_under_way(self):
+        watch, _info = super().session(step=599)
+        self.apart(watch, start=500)
+        self.says(watch, 2, 'resync', tick=599)
+        self.refused('this round is at step 599: not before step 600')
+        watch.relay_line('NATIVE_GATE JOIN slot=3 queued save_tick=620')
+        self.says(watch, 2, 'resync', tick=610)
+        self.refused('player 3 is just joining')
+        serverkeep.ask(self.state, 1, 'STOP')                               # it waits for that player
+        self.turn(watch)
+        self.says(watch, 2, 'resync')
+        self.refused('a Resync or a stop is under way already')
+        self.assertEqual((self.told, self.keep.asked), ([], None))
+        watch.relay_line('NATIVE_GATE JOIN slot=3 joined tick=900 catch_up_s=9.0')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.keep.asked), ('saving', 'STOP'))
+        self.says(watch, 2, 'resync')
+        self.refused('a Resync or a stop is under way already')
+        self.assertEqual(self.keep.asked, 'STOP')
+
+    def test_two_players_at_once_are_one_resync(self):
+        watch, _info = self.session()
+        row = '[=ERROR=] 14.45 [X4LAN] NATIVE_GATE CHAT tick=5000 slot={} kind=say name=Ann text=resync'
+        for slot in (2, 3):
+            watch.client_line(1, row.format(slot))
+        self.turn(watch)
+        self.assertEqual([line for line in self.lines if 'in the chat' in line],
+                         ['server: player 2 asked for a Resync in the chat: the game is saved and started again',
+                          'server: player 3 asked for a Resync in the chat: not done, a Resync or a stop is under way already'])
+
+    def test_a_game_of_a_person_hears_no_such_word(self):
+        watch, _info = self.session()
+        watch.server = None                                                  # (rejoin.Watch of every other host)
+        watch.client_line(1, '[=ERROR=] 14.45 [X4LAN] NATIVE_GATE CHAT tick=5000 slot=2 kind=say name=Ann text=resync')
+        self.turn(watch)
+        self.assertEqual((watch.phase, self.told), ('play', []))
 
 
 class CrashTests(KeepCase):
@@ -389,6 +777,16 @@ class NextStartTests(KeepCase):
         said = '\n'.join(self.lines)
         self.assertIn('desync-t2000.xml.gz is damaged', said)
         self.assertIn('goes on with the last game from desync-t1000.xml.gz', said)
+
+    def test_the_next_start_knows_the_reload_that_ended_the_session(self):
+        """The next round may fall before its session begins: then it is this record that goes on, and the waiting room counted
+        nothing (letin.Door)."""
+        _watch, info = self.session()
+        desync_save(self.run_dir)
+        self.keep.room_closed(dict(info, let_in=[{'at': 1.0, 'by_itself': True, 'new': True, 'keys': ['tom'], 'got_in': []}]))
+        self.assertEqual(self.new_keep().options(self.options()).rejoin['let_in'][0]['keys'], ['tom'])
+        self.keep.room_closed(dict(info))
+        self.assertEqual(self.new_keep().options(self.options()).rejoin['let_in'], [])
 
     def test_the_next_start_goes_on_with_the_last_game(self):
         desync_save(self.run_dir)
@@ -570,6 +968,19 @@ class DiskTests(KeepCase):
         serverfiles.tidy(runs, self.lines.append)
         self.assertEqual([n for n, run in enumerate(runs) if (run / 'client1/engine-output.log').exists()], [1, 2, 3, 6, 7, 8])
 
+    def test_a_round_whose_games_parted_keeps_its_logs_over_the_lobby_servers_relay_too(self):
+        """1 Jan: a real desync at step 5,886, and the log of it was deleted three rounds later: desyncs.log is this PC's own relay's."""
+        watch, _info = self.session()
+        watch.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=checking start=5886 last=5886 steps=1')
+        watch.client_line(1, '[X4LAN] SYNCVIEW_OUT first=5886 compared=5890 mismatches=3 diverged=true')
+        self.turn(watch)
+        self.assertFalse(serverfiles.faulty(self.run_dir))                  # most splits are equal again within a second
+        watch.client_line(1, '[X4LAN] SYNCVIEW_SPLIT kind=apart start=5886 last=5950 steps=61 why=stays')
+        for _ in range(3):
+            self.turn(watch)
+        self.assertTrue(serverfiles.faulty(self.run_dir))
+        self.assertEqual((self.run_dir / serverfiles.FAULT).read_text(encoding='utf-8'), 'the games parted at step 5886\n')   # once
+
     def test_a_round_whose_x4_is_gone_is_noted_as_one_that_went_wrong(self):
         watch, _info = self.session()
         self.assertFalse(serverfiles.faulty(self.run_dir))
@@ -674,16 +1085,20 @@ class WhatIsPrintedTests(unittest.TestCase):
         """The server package keeps what is printed in window.log: nobody is asked for that file, and somebody may post it."""
         import contextlib
         import io
-        from lockstep.launcher import netcli
+        from lockstep.launcher import netcli, stayawake
         result = {'outcome': 'failed', 'ended': 'why it ended', 'error': None, 'to_page': True, 'run_dir': 'somewhere',
                   'rejoin_info': {'code': 'K7QX3FNA', 'secret': 'c' * 32, 'addresses': ['203.0.113.7'], 'game_id': 'a' * 16}}
         args = SimpleNamespace(stop=False, restart=False, graphics_card=True, slots=3, public=False, name='', lane=7, new=False)
         said = io.StringIO()
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(netcli.session, 'ROOT', Path(folder)), \
                 mock.patch.object(serverkeep, 'run', return_value=result), mock.patch.object(netcli, 'lobby_options'), \
-                mock.patch.object(serverkeep, 'ServerKeep'), contextlib.redirect_stdout(said):
+                mock.patch.object(serverkeep, 'ServerKeep'), mock.patch.object(stayawake, 'way', return_value=None), \
+                mock.patch.dict(os.environ), contextlib.redirect_stdout(said):
+            os.environ.pop(stayawake.ENV, None)
             self.assertEqual(netcli.run_server(args, 1, 1, None), 1)
-        self.assertEqual(json.loads(said.getvalue()), {'outcome': 'failed', 'ended': 'why it ended'})
+        awake, printed = said.getvalue().split('\n', 1)
+        self.assertEqual(awake, stayawake.NOTHING)
+        self.assertEqual(json.loads(printed), {'outcome': 'failed', 'ended': 'why it ended'})
 
 
 class WiringTests(unittest.TestCase):
@@ -770,6 +1185,15 @@ class WiringTests(unittest.TestCase):
         text = (ROOT / 'src/lockstep/launcher/session.py').read_text(encoding='utf-8')
         self.assertLess(text.index('server.poll(o.rejoin, stopped, ended, exited, kill)'), text.index('o.rejoin.poll(keeper)'))
         self.assertTrue(callable(session.kill))
+
+    def test_each_command_takes_the_answer_to_its_own_word(self):
+        root = ROOT / 'src/lockstep/launcher'
+        self.assertIn('serverkeep.wait_answer(state, args.lane, asked_at, word=word)', (root / 'netcli.py').read_text(encoding='utf-8'))
+        asked = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(serverstart, 'running', return_value=5), \
+                mock.patch.object(serverkeep, 'wait_answer', side_effect=lambda *a, **k: asked.append(k) or {'what': 'not saved'}):
+            serverstart.stop(Path(folder), lambda text: None, ask=lambda *a: None)
+        self.assertEqual(asked, [{'word': 'STOP'}])
 
 
 if __name__ == '__main__':

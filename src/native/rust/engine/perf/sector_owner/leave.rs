@@ -53,14 +53,14 @@ use super::over_border::{self, Border};
 use super::values::Reader;
 use super::whereto::{self, Goes};
 use super::{
-    Decides, PLAN, aboard, after, asks, attention, berths, bodied, books, borders, built, carried, chased,
-    choices, claims, comes_out, craft, crews, decides, doings, drops, ends, events, expands, fallen, fleets,
-    found, gives, hands, how_hard, hushed, job_notes, job_ships, jumps, just_put, key_aboard, known, lacks,
-    laid_out, launch_over, launched, leaders, local, lone, looks, loot, mined, misfits, nameless_ends, newer,
-    orders, people, pieces, pilot, plans_apart, poses, powers, purse, radars, records, region_things,
-    remains, rezoned, rooms_go, salvage, salvos, saves, script_ends, standing, stepped, stock, suit_home,
-    taken_in, takers, told, tows, trade, travel, turns, undone, waits, wanted, way_out, wheeled, wings,
-    wreck_ends, wrecks, yards, zones,
+    Decides, PLAN, aboard, after, ahead, asks, attention, berths, bodied, books, borders, built, carried,
+    chased, choices, claims, comes_out, craft, crews, decides, doings, drops, ends, events, expands, fallen,
+    fleets, found, gives, hands, how_hard, hushed, job_notes, job_ships, jumps, just_put, key_aboard, known,
+    lacks, laid_out, later_places, launch_over, launched, leaders, local, lone, looks, loot, mined, misfits,
+    nameless_ends, newer, orders, people, pieces, pilot, plans_apart, poses, powers, purse, radars, records,
+    region_things, remains, rezoned, rooms_go, salvage, salvos, saves, script_ends, standing, stepped, stock,
+    suit_home, taken_in, takers, told, tows, trade, travel, tunnel_ends, turns, undone, waits, wanted,
+    way_out, wheeled, wings, with_a_drone, wreck_ends, wrecks, yards, zones,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve::local_of;
 use crate::determinism::creation::{world_created, world_identity};
@@ -502,7 +502,7 @@ impl Leaving {
             local::carry(true);
             let goes = || as_owner(true, || self.dispatch(ship, target, time));
             guard::finally(goes, || local::carry(false));
-            note_crossed(self.ship(), time);
+            note_crossed(self.ship(), time, gate::tick());
         });
     }
 
@@ -644,8 +644,8 @@ static RACED: AtomicU64 = AtomicU64::new(0);
 /// Records of this PC told about a ship after it was written down: done after its crossing, to a pilot that may know
 /// nothing of it, on every PC the same.
 static AFTER: AtomicU64 = AtomicU64::new(0);
-/// The last ships that crossed, each with the game time.
-static CROSSED: [Cell<(u64, f64)>; CROSSED_MAX] = [const { Cell::new((0, 0.0)) }; CROSSED_MAX];
+/// The last ships that crossed, each with the game time and the step.
+static CROSSED: [Cell<(u64, f64, u64)>; CROSSED_MAX] = [const { Cell::new((0, 0.0, 0)) }; CROSSED_MAX];
 /// How many did.
 static CROSSED_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// See `CROSSED`: more than cross in the step or two an event waits.
@@ -786,7 +786,7 @@ pub(super) fn forget() {
     LOST_FIRST[0].store(0, Relaxed);
     ASIDE.clear();
     lacks::forget();
-    CROSSED.iter().for_each(|kept| kept.set((0, 0.0)));
+    CROSSED.iter().for_each(|kept| kept.set((0, 0.0, 0)));
     KILLED.iter().for_each(|kept| kept.set([0; 4]));
     pieces::forget();
 }
@@ -904,7 +904,7 @@ fn holds(event: Address, ship: Address, time: f64) -> bool {
     let target = event.offset(warp_event::TARGET_SPACE).read::<u64>().unwrap_or(0);
     if tows::follows(ship) {
         if let Some(key) = any_key {
-            note_crossed(key, time);
+            note_crossed(key, time, gate::tick());
         }
         goes_in(event, ship, target);
         return false;
@@ -1036,10 +1036,15 @@ pub(super) fn has_crossed(key: u64, time: f64) -> bool {
     time > 0.0 && CROSSED.iter().any(|kept| kept.get().0 == key && time <= kept.get().1)
 }
 
-/// The ship `key` crosses now, at the game time `time`.
-pub(super) fn note_crossed(key: u64, time: f64) {
+/// The ship `key` has crossed in step `tick` or behind it, as far as `CROSSED` goes back.
+pub(super) fn crossed_since(key: u64, tick: u64) -> bool {
+    key != 0 && CROSSED.iter().any(|kept| kept.get().0 == key && tick <= kept.get().2)
+}
+
+/// The ship `key` crosses now, at the game time `time`, in step `tick`.
+pub(super) fn note_crossed(key: u64, time: f64, tick: u64) {
     let count = CROSSED_COUNT.fetch_add(1, Relaxed);
-    CROSSED[count % CROSSED_MAX].set((key, time));
+    CROSSED[count % CROSSED_MAX].set((key, time, tick));
 }
 
 /// A record had X4 kill the one with the key `key`, put into `place`, in step `tick`; `all_have` it, as its owner knows.
@@ -1107,6 +1112,12 @@ fn kills(victim: Address, reason: u64, killer: Address, time: f64) {
     ENDING.store(victim.value(), Relaxed);
     component::function::KILL.as_c_fn::<KillFn>()(victim, reason as u32, killer, time);
     ENDING.store(0, Relaxed);
+}
+
+/// In a record's step: X4 takes the live `victim` away at the game time `time`, by itself, and at no other time.
+pub(super) fn ends_at(victim: Address, time: f64) {
+    books::cancel(victim, &[ENDS]);
+    kills(victim, TAKEN_AWAY[1].into(), Address::NULL, time);
 }
 
 /// X4 puts the drone `victim` away: it lies in a bay of `killer`, whose drone it is, and goes into its storage.
@@ -1193,7 +1204,8 @@ const ASKERS: usize = 4;
 /// ship laid out or let fall in this step (`nameless_ends`), and so does a missile: it would go off in every step until then.
 /// What was made under an owner (`is_own`) dies by a record as well, but for its death some time from now each PC asks itself
 /// until the others have it (`has_record`). The rooms X4 takes out of a ship by itself while a record is done are no part of
-/// that record (`rooms_go`). The end X4 set for a wreck long ago comes here when X4 is about to deliver it (`wreck_ends`).
+/// that record (`rooms_go`). A ship X4 made for a highway's tunnel, which this PC alone has, ends at once (`tunnel_ends`).
+/// The end X4 set for a wreck long ago comes here when X4 is about to deliver it (`wreck_ends`).
 pub(super) fn hold_death(victim: Address, reason: u32, killer: Address, time: f64) -> bool {
     if !super::requested() || gate::boot_phase() != 3 || victim.is_null() {
         return false;
@@ -1238,10 +1250,22 @@ pub(super) fn hold_death(victim: Address, reason: u32, killer: Address, time: f6
     } else {
         when(time, block.offset(thread_state::GAME_TIME).load_plain::<f64>())
     };
+    if who == Decides::Here && !is_as_is() {
+        with_a_drone::ends(victim, time); // the others may have no such ship, and have what it took in
+    }
     let Some(mut death) = Leaving::death(runtime, reason) else {
         let end = || nameless_ends::end(who, lone::is_laid(victim));
         return when == 0 && nameless_ends::stays(runtime, reason, end(), || ASIDE.put(runtime, reason));
     };
+    let is_ours = OURS.load(Relaxed) == victim.value();
+    if when == 0
+        && who == Decides::Here
+        && !is_as_is()
+        && is_taken_by_x4(reason, !killer.is_null(), is_ours)
+        && tunnel_ends::goes_at_once(victim, death.ship(), sector)
+    {
+        return false;
+    }
     let is_later = is_own && when != 0;
     if !has_record(is_later, || who == Decides::Here && turns::others_have(sector, death.ship())) {
         // X4 asks for a drone's end when its bay begins to store it, for the moment in which it has. Where a sector flies on
@@ -1271,6 +1295,7 @@ pub(super) fn hold_death(victim: Address, reason: u32, killer: Address, time: f6
         SHIPS_LATER.fetch_add(u64::from(is_ship_or_station(victim)), Relaxed);
         let mut numbers = death.numbers();
         numbers[WHEN] = when;
+        numbers[HANGS_ON] = later_places::word(victim, f64::from_bits(when));
         let is_told = records::tell(records::DEATH, &numbers);
         if is_told {
             LATER.fetch_add(1, Relaxed);
@@ -1321,13 +1346,21 @@ pub(super) fn tell_aside() {
 
 /// X4 is asked for the end of the live `victim`, now and by nobody: `hold_death` hears of it.
 pub(super) fn ends(victim: Address, reason: u32) {
-    let block = tls::x4_block();
-    if !block.is_null() {
-        let time = block.offset(thread_state::GAME_TIME).load_plain::<f64>();
-        OURS.store(victim.value(), Relaxed);
-        component::function::KILL.as_c_fn::<KillFn>()(victim, reason, Address::NULL, time);
-        OURS.store(0, Relaxed);
+    if let Some(now) = ahead::now() {
+        ends_for(victim, reason, now);
     }
+}
+
+/// The same for the end at the game time `time`. X4 can be asked for another one's meanwhile.
+pub(super) fn ends_for(victim: Address, reason: u32, time: f64) {
+    let before = OURS.swap(victim.value(), Relaxed);
+    component::function::KILL.as_c_fn::<KillFn>()(victim, reason, Address::NULL, time);
+    OURS.store(before, Relaxed);
+}
+
+/// X4 ends the live `victim` at the game time `time` on this PC alone: a test's.
+pub(super) fn ends_here(victim: Address, reason: u32, time: f64) {
+    kills(victim, reason.into(), Address::NULL, time);
 }
 
 /// Deaths another thread wants to be told: `N` at most.
@@ -1407,6 +1440,11 @@ pub(super) fn has_record(is_later: bool, others_have: impl FnOnce() -> bool) -> 
 /// This PC has told the death of the ship `key`, which is not done yet.
 pub(super) fn is_dying(key: u64) -> bool {
     WAITING[..COUNT.load(Relaxed)].iter().any(|kept| kept.get().is_death() && kept.get().ship() == key)
+}
+
+/// A crossing or the death of the ship `key` is kept or told, and not done yet.
+pub(super) fn is_on_its_way(key: u64) -> bool {
+    WAITING[..COUNT.load(Relaxed)].iter().any(|kept| kept.get().ship() == key)
 }
 
 /// The crossing of the ship `key` is told and not done yet.
@@ -1548,6 +1586,7 @@ pub(super) fn die(slot: u32, _: u8, numbers: &records::Numbers) {
         return lives_on(ship, victim);
     }
     if when != 0 {
+        later_places::told(ship, place, f64::from_bits(when));
         return dies_later(ship, killer, reason, is_ship, f64::from_bits(when));
     }
     died(ship);
@@ -1696,7 +1735,7 @@ pub(super) fn let_cross(crossing: &Leaving, orders: orders::Written<'_>, posts: 
     };
     draw(0, crossing.ship());
     if crossing.cross(time, draw, orders, posts) {
-        note_crossed(crossing.ship(), time);
+        note_crossed(crossing.ship(), time, gate::tick());
         if let Some(ship) = here(crossing.ship()) {
             over_border::went(ship, crossing.ship(), crossing.target());
         }
@@ -1804,7 +1843,7 @@ pub(super) fn follow(crossing: &Leaving, with: &[u8], own: bool) {
     guard::finally(|| as_owner(own, || crossing.dispatch(ship, target, time)), || local::carry(false));
     over_border::went(ship, crossing.ship(), crossing.target());
     if own {
-        note_crossed(crossing.ship(), time);
+        note_crossed(crossing.ship(), time, gate::tick());
         saves::has_moved(crossing.ship(), crossing.key(TARGET));
     }
 }

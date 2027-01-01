@@ -12,6 +12,7 @@ use super::types::{
     ACTIVITY_TRAVEL, op,
 };
 use super::{activities_adapt, c_api, events_push, refusals_note, routes_walk};
+use crate::perf::sector_owner::menu_word;
 
 /// Whether slot `slot` may start (or stop) `activity` (C's uirep_activity_valid).
 pub fn activity_valid(slot: u32, activity: i32, stop: bool) -> bool {
@@ -95,6 +96,9 @@ fn activity_capture(code: u32, activity: i32, flag: u8) {
     }
     if code == op::ACTIVITY_START && activity == ACTIVITY_SETA && c_api::seta_start_kept() {
         return; // sector loading on: X4 refuses the start for something in this PC's world
+    }
+    if activity == ACTIVITY_TRAVEL {
+        menu_word::pressed(code == op::ACTIVITY_START);
     }
     events_push::push(code, &[activity as u8, u8::from(flag != 0)]);
 }

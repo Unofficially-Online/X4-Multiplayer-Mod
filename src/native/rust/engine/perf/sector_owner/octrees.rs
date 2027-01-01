@@ -30,6 +30,11 @@
 //! opening): one PC alone gave two numbers for the station with new rooms, and the same in test-pad-0514 and test-scenes-0514.
 //! From then on every octree showed at other steps on each PC, and with it the small traffic of a zone went on, whose police
 //! ships one PC made alone. So in that one step all look at all stations there, whoever was asked (`Doors::look`).
+//! AND EACH THAT IS LOOKED AT GETS A NUMBER ON EVERY PC (`EVEN`, shapes.h), for one PC's copy can be of other parts than the
+//! others', and then it alone finds new ones. MEASURED: r60on-dayCr-0595w22-1, 8,813: one number more on PC 2, two octrees of a
+//! station 20 steps apart behind it, and in 9,089 three police ships on PC 2 alone; row 546. `sown_ox_even` counts these
+//! numbers and is the same on every PC; `sown_ox_even_idle` those for which this PC worked nothing out: where that one is unlike,
+//! the case came. `X4MP_MAPS_EVEN=0`: only who finds other parts gives a number, for the red twin of a test.
 //! WHILE A SECTOR FLIES (`flies`) it has its owner still, and all PCs fly its ships: a look there finds what all have agreed
 //! on, and no PC's own, which is there when that PC's thread is through (own.h). Behind the opening all ask, as for any other.
 //! AND WHILE IT IS LOOKED AT (`equal`) its owner looks at no station's parts alone (`RESTS`, shapes.h): what it says of its
@@ -63,10 +68,11 @@
 //! PC: octrees worked out though nobody had a record of them. Such a one shows on that PC alone, and every later number stands
 //! for another station there.
 //! Only where owners change by the rule `near`: elsewhere the sector loading's own end of the agreement does it.
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{class_id, component};
-use x4::{Address, Cell, Row, gate, lockstep, registry};
+use x4::{Address, Cell, Row, gate, lockstep, net, registry};
 
 use super::events::count;
 use super::plan::NAMED_MAX;
@@ -129,8 +135,9 @@ struct Doors {
     /// How many numbers were given, up to which all are shown, how many objects kept theirs without physics, the looks
     /// in a sector that flies for this PC's own and for what it alone lacks, the requests dropped in X4's queue, the
     /// octrees that came without a record, the owner's of stations that waited while their sector was looked at, and the
-    /// requests taken out of X4's order: for a sector that waits, and because this PC's reports stood on them; and those of its
-    /// reports that could not tell of every number.
+    /// requests taken out of X4's order: for a sector that waits, and because this PC's reports stood on them; those of its
+    /// reports that could not tell of every number; and the numbers given in the looks of all, and those of them for which this
+    /// PC worked nothing out.
     numbers: extern "C" fn(*mut u64),
     /// Has this PC one that was told, for everybody? 1: yes, or its object is not here; 0: no. Then with `BUILD` it is built and
     /// shows when it is there, and with `ASK`, on the owner's PC, it is asked for as if somebody there needed it.
@@ -167,6 +174,12 @@ static SETTLING: [(AtomicU64, AtomicU64); NAMED_MAX] =
     [const { (AtomicU64::new(0), AtomicU64::new(0)) }; NAMED_MAX];
 /// There is one: X4 looks for octrees many times in a step, and nearly always there is none.
 static IS_SETTLING: AtomicBool = AtomicBool::new(false);
+/// The switch of the numbers all give in their looks: on, if it does not say 0.
+const EVEN: &CStr = c"X4MP_MAPS_EVEN";
+/// See `EVEN`.
+static IS_EVEN: AtomicBool = AtomicBool::new(true);
+/// To `Doors::look`, beside the flag: a number on every PC.
+const A_NUMBER: u32 = 2;
 
 /// `FLIES` and `RESTS` of the sector at a place, or 0. Written between two steps.
 static ON_THE_WAY: [AtomicI32; NAMED_MAX] = [const { AtomicI32::new(0) }; NAMED_MAX];
@@ -269,6 +282,9 @@ pub(super) fn forget() {
     SETTLING.iter().for_each(|(key, _)| key.store(0, Relaxed));
     IS_SETTLING.store(false, Relaxed);
     ON_THE_WAY.iter().for_each(|own| own.store(0, Relaxed));
+    let mut text = [0; 4];
+    let length = net::environment_variable(EVEN, &mut text);
+    IS_EVEN.store(!(length == 1 && text[0] == b'0'), Relaxed);
 }
 
 /// The live object is a station.
@@ -376,7 +392,7 @@ fn with_own<T>(doors: &Doors, what: impl FnOnce(&[u64]) -> T) -> T {
 }
 
 /// See `Doors::numbers`.
-const NUMBERS: usize = 11;
+const NUMBERS: usize = 13;
 
 /// See `Doors::numbers`.
 fn given_and_shown(doors: &Doors) -> [u64; NUMBERS] {
@@ -669,6 +685,7 @@ fn settled(doors: &Doors, tick: u64) {
 /// Every PC in the same step: all ask for the octrees of the stations in the sector `sector` that somebody is near to and that
 /// have none for everybody, and look at the parts of those that have one.
 fn ask_all(doors: &Doors, sector: u64) {
+    let even = if IS_EVEN.load(Relaxed) { A_NUMBER } else { 0 };
     for (station, flag) in stations(sector) {
         let mut own = Told::default();
         let stands = (doors.stands)(station, flag, &raw mut own);
@@ -678,7 +695,7 @@ fn ask_all(doors: &Doors, sector: u64) {
             let word = own.portable ^ u64::from(flag) << 1;
             ASKED_SUM.store(lockstep::mix(ASKED_SUM.load(Relaxed) ^ word), Relaxed);
             (doors.ask)(station, flag);
-        } else if stands > NONE && (doors.look)(station, flag) != 0 {
+        } else if stands > NONE && (doors.look)(station, flag | even) != 0 {
             count(&LOOKED);
         }
     }
@@ -809,12 +826,19 @@ pub(super) fn newest_fields(row: &mut Row<'_>) {
 
 /// The part of the `PERF_YOUNG` row.
 pub(super) fn young_fields(row: &mut Row<'_>) {
-    let [.., rested, first, oldest, short] =
+    let [_, _, _, _, _, _, _, rested, first, oldest, short, ..] =
         DOORS.get().map_or([0; NUMBERS], |doors| given_and_shown(&doors));
     row.u64("sown_ox_rested", rested);
     row.u64("sown_ox_first", first);
     row.u64("sown_ox_oldest", oldest);
     row.u64("sown_ox_short", short);
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    let [.., even, stays] = DOORS.get().map_or([0; NUMBERS], |doors| given_and_shown(&doors));
+    row.u64("sown_ox_even", even);
+    row.u64("sown_ox_even_idle", stays);
 }
 
 /// The part of the `PERF_HANDS` row.

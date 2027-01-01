@@ -61,6 +61,18 @@ fn a_load_is_told_by_its_ship() {
     assert!((KINDS[0]..=KINDS[1]).contains(&super::STOWED));
 }
 
+/// What a refit gave back goes by the same kind of record, and says that its owner has not put it in either: then the yard's goods are
+/// moved by the record, where a load its ship had at once is not.
+#[test]
+fn what_a_refit_gives_back_is_put_in_by_all() {
+    let [load, back] =
+        [super::stowed::numbers(7, 9, 1871, 1810.3), super::refits::numbers(7, 9, 1871, 1810.3)];
+    assert_eq!(back[..4], load[..4]);
+    assert!(super::refits::is_its(&back) && !super::refits::is_its(&load));
+    assert_eq!(super::holders(super::STOWED, &back), [7, 0, 0, 0]);
+    assert_eq!(super::holders(super::STOWED, &load), [0; 4]);
+}
+
 /// A field says itself which sector it is of, and what is no sector is none.
 #[test]
 fn a_field_has_its_sector() {

@@ -183,6 +183,11 @@ pub(super) fn asked() -> Option<u32> {
     parse_to(text.get(..length)?, client_slot(), RADAR_BESIDE)
 }
 
+/// The switch names it in this session, armed yet or not.
+pub(crate) fn asks() -> bool {
+    asked() != Some(OFF)
+}
+
 /// The radar's search is to go on beside the menus in this session, armed yet or not.
 pub(crate) fn asks_for_radar_beside() -> bool {
     asked() == Some(RADAR_BESIDE)

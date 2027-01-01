@@ -192,3 +192,26 @@ kit 0562, three players): in 94f, handed over in 4,004, PC 2 lacked five ships P
 turn more. Now both calls of 0x5f06b0 (0x5efa70 as the tunnel opens, 0x5f01ed later) go through `tunnel_fills.rs`, which makes none
 while the highway's sector stands. X4 fills the tunnel at its next pass behind the opening. Counters: `sown_cf_fills`,
 `sown_cf_unfilled`.
+
+## 2026-12-31: a ship X4 had taken out of a tunnel flew on until a record was round
+A player on a shared server saw small transporters in the highway and took them for a fault. They are X4's own: its lists put small
+civil ships into a local highway around whoever rides it (READING), and since 29 December players 2 to 8 get them, too. What was ours:
+X4 takes such a ship away by itself, when it is more than 10,050 m off and going and at the end of some highways (READING, 0x5ef820),
+and gives its place to a new one. With shared sectors only the PC that works the sector out has these ships, and still each end went
+by a record that every PC does. MEASURED in that player's log (kit 0595): in the sectors their own PC worked out the ends told rose
+about one for one with the ships X4 asked for, at five rows 65 to 110 more were told than done, and a record took up to 107 steps.
+21 ships without a name for the others were held at a border at the end of a highway, and X4 wrote of small ships that they were stuck
+5 to 9 steps behind such an ask. That these were ships X4 had ended already is an INFERENCE, and so is that the player saw the leftovers.
+
+Most of these ends come one step behind the making. READING (0x5f06b0 and 0x5ef820): in the first tenth of a highway X4 has no room
+for a ship 10 km behind the rider, puts one that is faster than the rider ahead instead, up to 20 km, and takes it away at its next look,
+for it is more than 10,050 m off and going. So it does with player 1 and where every PC works the sector out. That this is why so many
+went is an INFERENCE, and so is that such a leftover flew on ahead, out of the rider's sight.
+
+Now the PC that works the sector out notes each ship it makes for a tunnel while no other player is in that sector, and X4 ends a noted
+one at once, unless it is out of that highway, a player's, on its way by a record, or told to the others. No other PC has such a ship,
+so nobody else has to do it, and no mission script hears of the end, as they run on every PC. Nothing else is changed: X4 makes as many
+ships as before, and the rule at the borders stays. perf/sector_owner/tunnel_ends.rs; the ship is found by its place in the scene's
+list, behind X4's call in `tunnel_fills.rs`. Counters in `PERF_NEXT`, each PC's own: `sown_te_at_once` above 0 says that it stands,
+`sown_te_most` and `sown_te_held_over` say how many still wait and were held; `sown_te_last` names the last ones. Not played yet.
+Not covered: a ship X4 lets out at a highway's end flies on with an order that names the sector of player 1 (READING).

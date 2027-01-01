@@ -34,6 +34,12 @@
 //! `PERF_SINCE` `sown_po_nameless`: how many were posed in places that are everybody's. Unlike is no parting yet, but such a body
 //! is something to fly into for one player alone, so the game is not clean until it is known whose it is. In the log of a test
 //! `A`, the sector and a sixteenth: under the key of the next thing above it that all know, its class and `word`.
+//! WHOSE PARTS ARE UNLIKE is told without a test's lines. `sown_po_all` (`PERF_NEXT`) adds up one number of the parts of every body
+//! that is in `_shapes` and `_order`, and `sown_po_whose` the same number times the key of its thing: both the same on every PC.
+//! Where one thing alone is unlike, however often it is posed, what two PCs differ by in `_whose` is its key times what they differ
+//! by in `_all`, so a division names it: in numbers of 64 bits, less the lowest bits where the second ends in zeros. MEASURED
+//! (try9-fight3-0595u, all three logs): from the first opening of 9e573 on, 1,860 steps before the PCs parted, `_shapes` and
+//! `_order` were unlike on PC 1, and nothing said whose; the same scene once more with a test's lines did not show it.
 //! OUR OWN SCENES: X4 has three physics scenes, and a sector with another player in it lies in one we made (`view_scenes`). Until
 //! 28 Dec only X4's three were walked. MEASURED (docks23-pilot2, kit 0523): 5 of the 992 bodies of the sector that opened were
 //! posed, and player 2's ship flew off otherwise behind a hit in 5,084, at the place where docks20-pilot2 had parted, though
@@ -120,9 +126,9 @@ use super::attention::{IN_SECTOR, chain, here, runtime_of};
 use super::events::count;
 use super::pieces::us_since;
 use super::{
-    Decides, adrift, asks, chairs, decides, decks, doorways, exhaust, far_parts, flies, inert, known, leave,
-    level, local, loops, mounts, part_masses, part_order, part_turns, pieces, pilot, put_back, scans,
-    script_chairs, swivels, travel, underway,
+    Decides, adrift, asks, box_sizes, chairs, decides, decks, doorways, exhaust, far_parts, flies,
+    hung_sizes, inert, known, leave, level, local, loops, mounts, near_parts, part_masses, part_order,
+    part_turns, pieces, pilot, put_back, scans, script_chairs, swivels, travel, underway,
 };
 use crate::determinism::attention::view_points::PLAYERS_MAX;
 use crate::players::factions::faction_present;
@@ -174,7 +180,7 @@ struct Doors {
     kind: extern "C" fn(Address) -> i32,
     /// See `chair_turns`; 0: no.
     turns: extern "C" fn(Address, Address, i32, i32) -> i32,
-    /// One number of how the joints of this ship itself stand, `mounts::does`; not 0 behind it: they stand straight from now on.
+    /// One number of how the joints of this ship itself stand, and behind it what is done with them: `mounts::Puts`.
     mounts: extern "C" fn(Address, i32) -> u64,
 }
 
@@ -227,6 +233,8 @@ static TURNING_USED: AtomicUsize = AtomicUsize::new(0);
 static SLIDING: [Cell<Waiting>; PUT_OFF] = [const { Cell::new((0, 0)) }; PUT_OFF];
 /// The runtime IDs of what is in a ship that crosses.
 static ABOARD: [Cell<u64>; IN_SHIP] = [const { Cell::new(0) }; IN_SHIP];
+/// What is posed now for doors alone that only this PC may have in a list (`doorways::is_only_beside`): it is in no number.
+static BY_DOORS: Cell<Address> = Cell::new(Address::NULL);
 
 /// See the head.
 static TIMES: AtomicU64 = AtomicU64::new(0);
@@ -258,6 +266,10 @@ static FLYING: AtomicU64 = AtomicU64::new(0);
 static ASIDE: AtomicU64 = AtomicU64::new(0);
 /// See the head.
 static WITHOUT_NAME: AtomicU64 = AtomicU64::new(0);
+/// See `sown_po_all`,
+static ALL: AtomicU64 = AtomicU64::new(0);
+/// and `sown_po_whose`.
+static WHOSE: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
@@ -278,7 +290,7 @@ pub(super) fn forget() {
         &ASIDE,
         &WITHOUT_NAME,
     ];
-    [&ORDER, &BY_ITSELF].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&ORDER, &BY_ITSELF, &ALL, &WHOSE].into_iter().for_each(|own| own.store(0, Relaxed));
     all.into_iter().chain(more).for_each(|own| own.store(0, Relaxed));
 }
 
@@ -327,6 +339,11 @@ pub(super) fn rests_in(ship: Address) {
         Some(many) => rests(&ABOARD[..many]),
         None => count(&FULL),
     }
+}
+
+/// The bodies of the live `own`, or of something it is in, are posed as a whole once more in a step to come. The same on every PC.
+pub(super) fn comes_again(own: Address) -> bool {
+    chain(own).any(|at| is_among(&WAITING, &USED, runtime_of(at)))
 }
 
 /// `own` goes behind the `used` ones of `all`. Two of one thing for the same step are one.
@@ -438,6 +455,7 @@ fn open_ones(those: &mut [u64], many: usize) -> (usize, bool, u64) {
 
 /// Every PC after step `tick`: see the head.
 pub(super) fn go(tick: u64) {
+    mounts::glide(tick);
     let is_after = doorways::goes_on(tick);
     if USED.load(Relaxed) == 0 && TURNING_USED.load(Relaxed) == 0 && !is_after {
         return;
@@ -471,6 +489,7 @@ pub(super) fn go(tick: u64) {
     let from = os::performance_counter();
     travel::between_steps(|| {
         let is_in = |own: Address| chain(own).any(|at| those.contains(&runtime_of(at)));
+        hung_sizes::look(those);
         if is_near {
             decks::home(is_in);
             for own in those.iter().filter_map(|&own| registry::find(own)).map(Address::of) {
@@ -502,6 +521,13 @@ pub(super) fn go(tick: u64) {
             place.is_some()
         };
         doorways::rest(players, there, later);
+        if asks::wanted() {
+            for own in those.iter().filter_map(|&own| registry::find(own)).map(Address::of) {
+                let many = pieces::under(own, &travel::MET).unwrap_or(0);
+                let all = travel::MET[..many].iter().filter_map(|at| registry::find(at.get()));
+                doorways::name_locked(own, all.map(Address::of));
+            }
+        }
         for ship in &put_off[..many.get()] {
             add(&WAITING, &USED, (ship.get(), tick + SECOND));
         }
@@ -534,7 +560,8 @@ pub(super) fn go(tick: u64) {
             |own: Address, of: &[u64]| !of.is_empty() && chain(own).any(|at| of.contains(&runtime_of(at)));
         let key = |own: Address| {
             let (in_turns, has_door) = (is_one(own, turning), doorways::has_after(own));
-            if !in_turns && !has_door && !is_one(own, those) {
+            let is_in_question = in_turns || is_one(own, those);
+            if !is_in_question && !has_door {
                 return None;
             }
             let key = leave::key_by_all(runtime_of(own)).unwrap_or(NAMELESS);
@@ -544,7 +571,10 @@ pub(super) fn go(tick: u64) {
             let alone =
                 || chain(own).any(|at| those.contains(&runtime_of(at)) && !turning.contains(&runtime_of(at)));
             let is_open = || decides(local::sector_key(own.value())) == Decides::Everyone;
-            (!in_turns || has_door || is_now() || alone()).then(|| (key, is_open()))
+            let has_turn = is_in_question && (!in_turns || is_now() || alone());
+            let is_by_doors = !has_turn && doorways::is_only_beside(own);
+            BY_DOORS.set(if is_by_doors { own } else { Address::NULL });
+            (has_turn || has_door).then(|| (key, is_open()))
         };
         let mut posed = Posed::default();
         if !is_any_near {
@@ -567,6 +597,8 @@ pub(super) fn go(tick: u64) {
         BODIES.fetch_add(posed.bodies, Relaxed);
         MOVED.fetch_add(posed.moved, Relaxed);
         WITHOUT_NAME.fetch_add(posed.nameless, Relaxed);
+        ALL.fetch_add(posed.all, Relaxed);
+        WHOSE.fetch_add(posed.whose, Relaxed);
         let open = posed.bodies - posed.early - posed.aside - posed.nameless;
         if open != 0 || !those.is_empty() || !turning.is_empty() {
             mix(&SHAPES, [tick, open, posed.shapes]);
@@ -597,6 +629,7 @@ pub(super) fn go(tick: u64) {
                 pose(scene, key, name, &mut Posed::default());
             }
         }
+        BY_DOORS.set(Address::NULL);
     });
 }
 
@@ -616,8 +649,19 @@ pub(super) fn joints(gun: Address) -> u64 {
 }
 
 /// See `Doors::mounts`; without C's part no ship has any.
-pub(super) fn mounts(ship: Address, puts: bool) -> u64 {
-    DOORS.get().map_or(0, |doors| (doors.mounts)(ship, puts.into()))
+pub(super) fn mounts(ship: Address, puts: mounts::Puts) -> u64 {
+    DOORS.get().map_or(0, |doors| (doors.mounts)(ship, puts as i32))
+}
+
+/// The joints of the live `ship` that turn home go one of `steps` parts of their way.
+pub(super) fn glide(ship: Address, steps: u64) -> u64 {
+    let puts = mounts::Puts::Glide as i32 | (steps.min(0xffff) as i32) << 8;
+    DOORS.get().map_or(0, |doors| (doors.mounts)(ship, puts))
+}
+
+/// The runtime ID of the live `thing`.
+pub(super) fn runtime(thing: Address) -> u64 {
+    runtime_of(thing)
 }
 
 /// Of what `Doors::settles` said of some guns: how many stood beside their places, had a speed, did not show what their flag
@@ -637,19 +681,27 @@ fn anew(record: Address, own: Address, key: u64, is_open: bool) {
 }
 
 /// The live body `own` of the thing with this `key`, which has this `record`, has the parts that go with how near somebody is
-/// (`far_parts`, `mounts`), in one order and where they are now,
+/// (`far_parts`, `near_parts`, `mounts`), in one order and where they are now,
 /// weighs what a ship weighs now and is as hard to turn as all that makes it, and stands where its thing is.
 pub(super) fn refresh(record: Address, own: Address, key: u64, is_open: bool) {
     let holder = pointer(record.offset(physics_record::proposed::SHAPE_HOLDER));
-    mounts::settle(record, key, is_open);
+    let in_sums = if is_open && is_aside(record) { NAMELESS } else { key };
+    let kept = mounts::settle(record, key, is_open);
     if let Some(holder) = holder.filter(|_| is_open) {
         far_parts::settle(record, holder, key);
+        near_parts::settle(record, holder, in_sums);
     }
     if let Some(shape) = holder.and_then(shape_in) {
         part_order::settle(record, shape); // the refresh has X4 forget what was touched by the old order
     }
     body::function::UPDATE_SHAPE.as_c_fn::<UpdateFn>()(record, 1);
-    let key = if is_open && is_aside(record) { NAMELESS } else { key };
+    if let Some(holder) = holder.filter(|_| is_open) {
+        box_sizes::settle(holder, in_sums);
+    }
+    if let Some(ship) = kept {
+        mounts::back(ship);
+    }
+    let key = in_sums;
     inert::anew(record, own, key, is_open);
     put_back::one(record, own, key, is_open); // behind it: the shape says where the middle of the mass is
 }
@@ -661,6 +713,7 @@ fn is_aside(record: Address) -> bool {
     let owner = pointer(record.offset(physics_record::proposed::OWNER));
     owner.is_some_and(|own| {
         doorways::is_settling(own)
+            || BY_DOORS.get() == own
             || underway::is_room_by(own)
             || underway::is_by(own) && inert::is_second(record)
     })
@@ -693,6 +746,9 @@ pub(super) struct Posed {
     pub(super) aside: u64,
     /// and so many, for not all PCs know their thing: `NAMELESS`.
     pub(super) nameless: u64,
+    /// What is in `shapes` and `order` in one number, and the same with each body's times the key of its thing: see the head.
+    pub(super) all: u64,
+    pub(super) whose: u64,
 }
 
 impl Posed {
@@ -708,6 +764,9 @@ impl Posed {
         } else if is_open {
             self.shapes = self.shapes.wrapping_add(one);
             self.order = self.order.wrapping_add(order);
+            let both = one.wrapping_add(order);
+            self.all = self.all.wrapping_add(both);
+            self.whose = self.whose.wrapping_add(both.wrapping_mul(key));
             if now[2] != 0 {
                 self.by_itself = self.by_itself.wrapping_add(by_itself);
             }
@@ -981,6 +1040,11 @@ pub(super) fn fields(row: &mut Row<'_>) {
 /// The part of the `PERF_NEWEST` row.
 pub(super) fn newest_fields(row: &mut Row<'_>) {
     row.hex_u64("sown_po_early", EARLY.load(Relaxed)).u64("sown_po_aside", ASIDE.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.hex_u64("sown_po_all", ALL.load(Relaxed)).hex_u64("sown_po_whose", WHOSE.load(Relaxed));
 }
 
 /// The part of the `PERF_SINCE` row.

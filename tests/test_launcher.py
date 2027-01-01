@@ -614,6 +614,17 @@ class SessionEndTests(unittest.TestCase):
         self.assertEqual((result['session_ended'], result['exited']), ({'client2': 'stop'}, {'client2': 0}))
         self.assertEqual(len([s for s in said if 'each X4 waits on its ended page' in s]), 1, said)
 
+    def test_rows_are_read_from_the_lines_start(self):
+        """What ends a session is a row of ours that begins its line (rejoin.own_row), however X4 marks the line."""
+        rows = (self.STOP, self.PAGE, '[X4LAN] NATIVE_GATE SESSION_LEAVE slot=p2 to=page\n',
+                '[X4LAN] NATIVE_GATE ERROR [string "native_gate_probe.lua"]:12: refused\n')
+        inside = [f'[=ERROR=] 9.10 Another line of X4. {row}' for row in rows] + [f'[X4LAN] NATIVE_GATE NOTICE_LOG text={row}' for row in rows]
+        result, said, left = self.stopped_client([*inside, 5.0, 600.0, 'quit'])
+        self.assertEqual((result['stopped'], result['session_ended'], result['to_page'], result['refused_why'], left), ({}, {}, False, {}, 0), said)
+        for mark in ('', '[=ERROR=] 9.10 '):
+            result, said, _ = self.stopped_client([mark + self.STOP, mark + self.PAGE, mark + rows[2], 5.0, 'quit'])
+            self.assertEqual((result['stopped'], result['session_ended'], result['to_page']), ({'client2': 7}, {'client2': 'stop'}, True), said)
+
     def test_a_stop_and_its_page_in_one_look_are_as_before(self):
         result, said, left = self.stopped_client([self.STOP + self.PAGE, 5.0, 'quit'])
         self.assertEqual((result['ended'], left), ('session over', 0), said)

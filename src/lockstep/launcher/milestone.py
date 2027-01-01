@@ -63,6 +63,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from . import areaevent
+from . import lostfigures
 from . import saves
 
 _ORIG_SUBPROCESS_RUN = subprocess.run
@@ -1502,6 +1503,8 @@ def slot_state(k, sidecar, removed, mode, slots=()):
         elif not state['blueprints']:   # nor rows (a build before 25 Dec: only what a new player on the start has)
             state['blueprints'] = list(before.get('blueprints') or ([] if saved else blueprints_given(k, sidecar)))
             state['blueprints_as'] = 'the session was given them' if state['blueprints'] else 'none'
+        # the stations whose prices its company remembers (row 544); none of both: a save from before, the probe then gives all it knows
+        state['prices'] = row.get('prices') if row.get('prices') is not None else before.get('prices')
     return ship, state
 
 
@@ -1994,7 +1997,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
              'story': sidecar.get('story'), 'milestone': sidecar.get('milestone'), 'slot': sidecar.get('slot'),
              'title': sidecar.get('title'), 'tick': sidecar['tick'],
              'from': {'file': Path(sidecar.get('file') or '').name, 'sha256': sidecar['sha256']},
-             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'memory', 'active', 'post', 'throttle', 'travel', 'foot',
+             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'prices', 'memory', 'active', 'post', 'throttle', 'travel', 'foot',
                                                                'put_back') if v.get(part) is not None},
                            **({'suit': v['home']} if 'suit' in v else {})}
                        for k, v in slots_state.items()}}
@@ -2755,6 +2758,18 @@ def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
     return definition
 
 
+def taken_out(s, objects, keep):
+    """The saved numbers of the player objects that are gone behind the load: those the save holds but X4's own (keep), and those of
+    players 2..N (objects, the sidecar's rows) that it does not hold. X4 writes no object that hangs in nothing, and a player's
+    body without a seat does (on foot: parked); a dedicated server parks all of them. Until 1 Jan 2027 only what stood in the save
+    counted as taken out: behind every load of such a server whatever a script kept of players 2..8 was nobody, and the check
+    called it healthy. MEASURED (the public server, 0.29.9.3 and 0.29.8): 7 of 7 objects not in the save, 46 findings, none of
+    them 'removed'; the Hyperion story's step, for one, no longer saw its player come to the gate (Property lookup failed:
+    $ApproachObject.sector, every 2 s)."""
+    return {o for o in s.players if o != keep} | {o for o, (slot, kind) in objects.items()
+                                                  if kind == 'player' and slot != 1 and o != keep}
+
+
 def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gamedata=None, look=None, away=()):
     """The continue's repoint of what scripts keep of the players (tools/dev/native_gate_player_refs.py): every reference
     of the save that is not its holder's own current player object, one row each in OUT/player-refs.txt; returns
@@ -2767,7 +2782,9 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     _, milestones, _, session_start = tools()
     rows = sidecar.get('slots') or {}
     objects = refs.objects_of(rows)
-    s = refs.scan(save, objects, look=look) if look is not None else refs.scan(save, objects)
+    wide = lostfigures.looked_for(objects)   # (and what was lost in an earlier load: lostfigures)
+    s = refs.scan(save, wide, look=look) if look is not None else refs.scan(save, wide)
+    nobodys = lostfigures.apart(s, objects)
     log(f'player references: the save was read {s.how}')
     scripts = dict(milestones.script_owners(first.get('slots')), **{e['copy']: 1 for e in first.get('own_plots') or []})
     # (a plot of one shared company: X4's own script is nobody's or the player's who holds it, never player 1's by name)
@@ -2797,10 +2814,25 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         log("player references: X4's own player object is not named by the sidecar; not repointed")
         return {'keep': None, 'edits': refs.memory_place(s, {**active, **talks}), 'block': None, 'missions': refs.saved_owners(s, missions),
                 'mission_keys': refs.mission_keys(s), 'look': getattr(s, 'look', None), 'marks': refs.memory_marks(s)}
-    removed = {o for o in s.players if o != wanted}
+    removed = taken_out(s, objects, wanted)
+    absent = len(removed - set(s.players))
+    if absent:
+        log(f"player references: {absent} of the other players' objects are not in the save; what scripts keep of them is repointed as well")
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
+    definition = step_definitions(sidecar, first, log, overlay, gamedata)
     try:
-        p = refs.plan(s, findings, objects, wanted, step_definitions(sidecar, first, log, overlay, gamedata),
+        findings += lostfigures.heal(s, nobodys, refs, scripts, definition)
+    except Exception as error:   # as the stories' heal above: it ends nothing, and this log is sent to us (no words of the error)
+        log(f'player references: the steps that lost their player stay as they are ({type(error).__name__})')
+    try:
+        waiting = refs.unfinished(s, (first.get('continue') or {}).get('refs')).entries
+    except refs.RefsError:
+        waiting = []   # (plan says it below)
+    findings, over = lostfigures.within(findings, {e[2] for e in waiting}, refs.MAX_VARS)
+    if over:
+        log(f'player references: {over} left as they are: the list has room for {refs.MAX_VARS} names')
+    try:
+        p = refs.plan(s, findings, objects, wanted, definition,
                       before=(first.get('continue') or {}).get('refs'))
     except refs.RefsError as error:
         log(f'player references: NOT repointed ({error}); {len(findings)} finding(s) stay')

@@ -5,8 +5,11 @@ use std::vec::Vec;
 
 use super::events::uncounted;
 use super::pilot::Work;
-use super::saves::{Round, begins, has_key, is_near, is_too_long, may_say, names_none, sum, write_keys};
+use super::saves::{
+    Round, are_in_the_way, begins, has_key, is_near, is_too_long, may_say, names_none, sum, write_keys,
+};
 use super::settled::Words;
+use super::waits_first::is_due;
 
 /// Every sector of this PC is told once, in the order their turns went; the round is through behind the last one.
 #[test]
@@ -118,77 +121,140 @@ fn what_some_pcs_do_is_not_counted() {
     assert_eq!([own.load(Relaxed), other.load(Relaxed)], [3, 9]);
 }
 
-/// What is on its way in `is_somebody_idle`.
+/// What is on its way in `Scene::plays`.
 #[derive(Clone, Copy, PartialEq)]
 enum Sent {
-    /// The word of a slot.
-    Word(u32),
+    /// The word of a slot, about a step.
+    Word(u32, u64),
     /// The people of a sector end their scripts,
     People,
-    /// and it is handed over.
+    /// it is handed over,
     Handed,
+    /// and the PC that holds it back says so, with the step its word was about.
+    Back(u64),
 }
 
 /// Two PCs save by the round; the second has told all from step `late` on. The first hands a sector over from step `starts`
-/// on, for a player who waits for it or not. A record is `way` steps on its way. Was anybody without a script in the 35 steps
-/// behind the one from which the save may be made? `holds`: as `holds` and `may_say` have it.
-fn is_somebody_idle(starts: u64, late: u64, way: u64, is_awaited: bool, holds: bool) -> bool {
-    const SINCE: u64 = 7;
-    let pcs = [Words::new(), Words::new()];
-    pcs.iter().for_each(|pc| pc.are_about(SINCE));
-    let mut sent = Vec::<(u64, Sent)>::new();
-    let (mut told, mut ended, mut begins, mut is_idle, mut from) = (false, false, 0, false, None);
-    for step in 1..600 {
-        for &(_, one) in sent.iter().filter(|&&(due, _)| due == step) {
-            match one {
-                Sent::Word(slot) => pcs.iter().for_each(|pc| pc.hear(slot, SINCE)),
-                Sent::People => is_idle = true,
-                Sent::Handed => (ended, begins) = (true, step + 5),
-            }
-        }
-        if step == begins {
-            is_idle = false;
-        }
-        for (slot, pc) in (1..).zip(&pcs) {
-            let is_through = slot == 1 || step >= late;
-            let ends_people = slot == 1 && told && !ended;
-            if is_through && (!holds || may_say(pc, 0b11, ends_people)) {
-                pc.say(0b11, |_| {
-                    sent.push((step + way, Sent::Word(slot)));
-                    true
-                });
-            }
-        }
-        if step >= starts && !told && !(holds && is_near(&pcs[0], 0b11, is_awaited)) {
-            told = true;
-            sent.extend([(step + way, Sent::People), (step + way + 60, Sent::Handed)]);
-        }
-        if from.is_none() && pcs[0].are_said(0b11) && !is_idle {
-            from = Some(step);
-        }
-        match from {
-            Some(from) if step > from + 35 => return false,
-            Some(_) if is_idle => return true,
-            _ => {}
-        }
-    }
-    panic!("the save was never made")
+/// on, for a player who waits for it or not. A record is `way` steps on its way.
+#[derive(Clone, Copy)]
+struct Scene {
+    starts: u64,
+    late: u64,
+    way: u64,
+    is_awaited: bool,
+    /// As `holds` and `may_say` have it.
+    holds: bool,
+    /// As `takes_back` has it.
+    takes_back: bool,
+    /// A sector of the second PC stands shut from the first step on, for the ship of the player who waits is in it, and all its
+    /// people have yet to begin (row 624).
+    stands: bool,
 }
+
+impl Scene {
+    /// The step in which the sector is handed over, and whether anybody was without a script in the 35 steps behind the one from which
+    /// the save may be made; None: that never came.
+    fn plays(self) -> (Option<u64>, Option<bool>) {
+        let pcs = [Words::new(), Words::new()];
+        pcs.iter().for_each(|pc| pc.are_about(7));
+        let mut sent = Vec::<(u64, Sent)>::new();
+        let (mut told, mut handed, mut begins, mut from) = (false, None, 0, None);
+        let mut idle = [false, self.stands];
+        let mut asked = 0;
+        for step in 1..900 {
+            for &(_, one) in sent.iter().filter(|&&(due, _)| due == step) {
+                match one {
+                    Sent::Word(slot, since) => pcs.iter().for_each(|pc| pc.hear(slot, since)),
+                    Sent::People => idle[0] = true,
+                    Sent::Handed => (handed, begins) = (Some(step), step + 5),
+                    Sent::Back(since) => {
+                        let yet = u64::from(idle != [false; 2]);
+                        if are_in_the_way(&pcs[0], [since, 0b11, yet]) {
+                            pcs.iter().for_each(|pc| pc.are_about(1_000 + step));
+                        }
+                    }
+                }
+            }
+            if step == begins {
+                idle = [false; 2];
+            }
+            let waits = self.is_awaited && step >= self.starts && handed.is_none();
+            for (slot, pc) in (1..).zip(&pcs) {
+                let is_through = slot == 1 || step >= self.late;
+                let ends_people = slot == 1 && told && handed.is_none();
+                let is_awaited = self.takes_back && slot == 1 && waits;
+                if is_through && (!self.holds || may_say(pc, 0b11, ends_people, is_awaited)) {
+                    pc.say(0b11, |since| {
+                        sent.push((step + self.way, Sent::Word(slot, since)));
+                        true
+                    });
+                }
+            }
+            let is_held = self.holds && is_near(&pcs[0], 0b11, self.is_awaited);
+            if step >= self.starts && !told && is_held && waits && self.takes_back && is_due(asked, step) {
+                asked = step;
+                sent.push((step + self.way, Sent::Back(pcs[0].about())));
+            }
+            if step >= self.starts && !told && !is_held {
+                told = true;
+                sent.extend([(step + self.way, Sent::People), (step + self.way + 60, Sent::Handed)]);
+            }
+            if from.is_none() && pcs[0].are_said(0b11) && idle == [false; 2] {
+                from = Some(step);
+            }
+            match from {
+                Some(from) if step > from + 35 => return (handed, Some(false)),
+                Some(_) if idle != [false; 2] => return (handed, Some(true)),
+                _ => {}
+            }
+        }
+        (handed, None)
+    }
+}
+
+/// From which step on all is told, and how long a record is on its way.
+const WAYS: [(u64, u64); 5] = [(1, 1), (1, 5), (60, 5), (60, 20), (3, 40)];
 
 /// v3-scripts, 25 Dec: an autosave made while a sector was handed over had all its people without a script, for good.
 #[test]
 fn nobody_is_without_a_script_when_the_save_is_made() {
     let mut without = 0;
     for starts in 1..150 {
-        for (late, way) in [(1, 1), (1, 5), (60, 5), (60, 20), (3, 40)] {
-            for is_awaited in [false, true] {
-                assert!(
-                    !is_somebody_idle(starts, late, way, is_awaited, true),
-                    "a hand-over from {starts}, all told from {late}, {way} on the way, awaited {is_awaited}"
+        for (late, way) in WAYS {
+            for (is_awaited, takes_back) in [(false, false), (true, false), (true, true)] {
+                let own = Scene { starts, late, way, is_awaited, holds: true, takes_back, stands: false };
+                assert_eq!(
+                    own.plays().1,
+                    Some(false),
+                    "a hand-over from {starts}, all told from {late}, {way} on the way, awaited {is_awaited}, {takes_back}"
                 );
-                without += u32::from(is_somebody_idle(starts, late, way, is_awaited, false));
+                without +=
+                    u32::from(Scene { holds: false, takes_back: false, ..own }.plays().1 == Some(true));
             }
         }
     }
     assert!(without > 100, "without the hold it happens: {without}");
+}
+
+/// THE FAULT (row 624, r60on-dayCr-0595w28-1): a player's ship stood in a shut sector and waited for one of the other PC, that PC waited for
+/// the save, and the save for the people of the shut sector: 4,671 steps. Now the sector is handed over whenever they come, and the save is
+/// made behind it with everybody at work.
+#[test]
+fn who_waits_for_a_sector_does_not_wait_for_the_save() {
+    let mut stood = 0;
+    for starts in 1..150 {
+        for (late, way) in WAYS {
+            let own =
+                Scene { starts, late, way, is_awaited: true, holds: true, takes_back: true, stands: true };
+            let (handed, is_idle) = own.plays();
+            let least = starts + way + 60;
+            assert!(
+                handed == Some(least) || handed == Some(least + way),
+                "from {starts}, {late}, {way}: {handed:?}"
+            );
+            assert_eq!(is_idle, Some(false), "from {starts}, {late}, {way}: the save is made, and is whole");
+            stood += u32::from(Scene { takes_back: false, ..own }.plays() == (None, None));
+        }
+    }
+    assert!(stood > 100, "as it was they waited for each other for good: {stood}");
 }

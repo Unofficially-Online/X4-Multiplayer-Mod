@@ -99,6 +99,7 @@ pub fn row_fields(index: u64, cursor: i64, row: &mut Row<'_>) {
         row.hex("type", r.r#type);
         row.uint("ordinal", r.ordinal);
         row.chars("macro", name);
+        row.hex64("number", r.number);
     } else if r.kind == ROW_RETIRE {
         row.text("kind", "retire");
         row.uint("tick", r.tick);

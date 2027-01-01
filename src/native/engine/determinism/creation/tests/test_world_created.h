@@ -438,6 +438,10 @@ static void test_created_frames(void) {
         if (strstr(text, "kind=assign")) {
             ++assigns;
             assert(strstr(text, " tick=14 ") && strstr(text, " macro="));
+            /* The number beside the name: whose it is. */
+            const char *const name = strstr(text, " id="), *const number = strstr(text, " number=");
+            assert(name && number &&
+                   created_find_runtime(strtoull(number + 8, NULL, 16)) == strtoull(name + 4, NULL, 16));
         }
         if (strstr(text, "kind=foreign")) {
             ++foreign;

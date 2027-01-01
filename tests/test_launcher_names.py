@@ -192,6 +192,147 @@ class Factions(unittest.TestCase):
             self.assertEqual(game['seated'], {k: f'Lobby{k}' for k in range(2, players_n + 1)})   # for the next resync
             self.assertEqual(nethost.HostJob.takeovers(host, game, players), [])   # every later poll: still nobody
 
+    def server(self, names, players_max=5, **again):
+        from lockstep.launcher import nethost
+        host = self.resync_host(names, {})[1]
+        host.config.rejoin.update(again)
+        host.moved, host.sent = [], []
+        host.own_slot = lambda: 1
+        host.move = lambda game, lan, slot, to: host.moved.append((slot, to))
+        host.kick = lambda game, lan, slot: host.sent.append(slot)
+        host.nobody_allows = lambda *args: nethost.HostJob.nobody_allows(host, *args)
+        env = mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': '1'})
+        env.start()
+        self.addCleanup(env.stop)
+        game = {'players_max': players_max}
+        clock = mock.patch.object(nethost.time, 'monotonic', lambda: self.now)
+        self.now = 1000.0
+        clock.start()
+        self.addCleanup(clock.stop)
+        return host, game, lambda *rows, stamp=None: nethost.HostJob.takeovers(host, game, [{'slot': 1, 'host': True}, *rows], stamp=stamp)
+
+    def test_at_a_server_nobody_gets_another_names_company_and_nobody_waits_for_allow(self):
+        from lockstep.launcher import nethost
+        host, game, look = self.server({1: 'Server', 2: 'Ben', 3: 'Ann'}, friends={'4': {'key': savedgames.name_key('Stranger')}})
+        self.assertEqual(look({'slot': 2, 'name': 'Ben'}), [])                  # the place's own name
+        stranger = {'slot': 3, 'name': 'Stranger'}
+        self.assertEqual(len(look({'slot': 2, 'name': 'Ben'}, stranger)), 1)    # until he sits elsewhere no round begins with him in it
+        self.assertEqual((host.moved, host.sent), ([(3, 4)], []))               # the place the host had made for him
+        self.assertEqual(look({'slot': 2, 'name': 'Ben'}, dict(stranger, slot=4)), [])
+        for _ in range(3):
+            self.now += nethost.MOVED_AGAIN_S
+            look(stranger)                                                      # he sits down there again and again
+        self.assertEqual((host.moved, host.sent), ([(3, 4)] * 3, [3]))
+
+    def test_at_a_server_an_old_answer_moves_nobody_twice(self):
+        """share-audit: behind the move the lobby server's last answer stays the old one for seconds, and it is looked at five times a
+        second. Ann sits down in her own place meanwhile: the second move put the stranger back there and her into his place, and
+        the fourth look put her out."""
+        host, game, look = self.server({1: 'Server', 2: 'Ben', 3: 'Ann'}, friends={'4': {'key': savedgames.name_key('Stranger')}})
+        stranger = {'slot': 3, 'name': 'Stranger'}
+        for _ in range(20):
+            self.assertEqual(len(look(stranger, stamp=7)), 1)                   # no round begins on it
+            self.now += 0.2
+        self.assertEqual((host.moved, host.sent), ([(3, 4)], []))
+        look(stranger, stamp=8)                                                 # another's word came in between: still from before the move
+        self.assertEqual((host.moved, host.sent), ([(3, 4)], []))
+        self.now += 60
+        look(stranger, stamp=8)
+        self.assertEqual(len(host.moved), 2)                                    # a new answer a minute later: he sits there again
+        self.now += 60
+        look(stranger, stamp=8)
+        self.assertEqual((len(host.moved), host.sent), (2, []))                 # the line is slow: the same answer is no new one
+        self.assertEqual(look({'slot': 3, 'name': 'Ann'}, dict(stranger, slot=4), stamp=9), [])
+        self.assertEqual((len(host.moved), host.sent), (2, []))                 # her place stays hers
+
+    def test_at_a_server_one_who_goes_back_to_his_old_name_gets_that_names_place(self):
+        """soak, 1 Jan 7:05 AM: one PC had played as 'two' (place 3), then as 'six' (place 4). Under 'two' again its launcher took place 4,
+        its newest one, and it was put out each time, for the room makes no new place for a name it knows."""
+        names, two = {1: 'Server', 2: 'Ben', 3: 'two', 4: 'six'}, {'slot': 4, 'name': 'two'}
+        host, game, look = self.server(names, players_max=4, parked=[4])
+        self.assertEqual(len(look({'slot': 2, 'name': 'Ben'}, two, stamp=1)), 1)
+        self.assertEqual((host.moved, host.sent), ([(4, 3)], []))
+        self.assertEqual(look({'slot': 2, 'name': 'Ben'}, dict(two, slot=3), stamp=2), [])      # his company, and the round begins
+        self.assertEqual((host.moved, host.sent), ([(4, 3)], []))
+        # the save has the name in another form than the lobby
+        host, game, look = self.server({**names, 3: 'In game'}, players_max=4, parked=[3, 4], sat_as={'3': savedgames.name_key('two')})
+        look(two, stamp=1)
+        self.assertEqual((host.moved, host.sent), ([(4, 3)], []))
+        self.assertEqual(look(dict(two, slot=3), stamp=2), [])
+        # another PC of that name sits in it: that one stays
+        host, game, look = self.server(names, players_max=4, parked=[4])
+        self.assertEqual(len(look({'slot': 3, 'name': 'two'}, two)), 1)
+        self.assertEqual((host.moved, host.sent), ([], [4]))
+        # the place of his name is none of this round's
+        host, game, look = self.server({1: 'Server', 2: 'six', 5: 'two'}, players_max=3, parked=[2, 5])
+        look(dict(two, slot=2))
+        self.assertEqual((host.moved, host.sent), ([(2, 3)], []))
+
+    def test_at_a_server_without_a_place_for_him_he_has_to_ask_again(self):
+        host, game, look = self.server({1: 'Server', 2: 'Ben', 3: 'Ann'}, players_max=3, parked=[3])
+        look({'slot': 3, 'name': 'Stranger'})
+        self.assertEqual((host.moved, host.sent), ([], [3]))
+
+    def test_at_a_server_a_seat_of_the_ended_round_is_no_newcomers(self):
+        """Ann is on her way back; one out of the waiting room sits down in her place."""
+        host, game, look = self.server({1: 'Server', 2: 'Ben', 3: 'Ann'}, seated={'3': 'Ann'},
+                                       friends={'4': {'key': savedgames.name_key('Stranger')}})
+        look({'slot': 3, 'name': 'Stranger'})
+        self.assertEqual(host.moved, [(3, 4)])
+        host.moved.clear()
+        self.assertEqual(look({'slot': 3, 'name': 'Ann B'}), [])                # she changed her name while she played: her seat is hers
+        self.assertEqual(host.moved, [])
+
+    def test_at_a_server_one_who_does_not_get_ready_goes_out(self):
+        """Whatever his launcher stands at: nobody sits there to remove him, and everybody waited with him."""
+        from lockstep.launcher import nethost
+        host, game, _look = self.server({1: 'Server', 2: 'Ben', 3: 'Ann'})
+        ben, now = {'slot': 2, 'name': 'Ben', 'ready': True}, [1000.0]
+        with mock.patch.object(nethost.time, 'monotonic', lambda: now[0]):
+            def after(seconds, step):
+                """The seconds until he is out (at most so many); step(t): what his launcher says then."""
+                began = now[0]
+                host.sent.clear()
+                while now[0] - began <= seconds:
+                    nethost.HostJob.nobody_waits_for(host, game, [{'slot': 1, 'host': True}, ben, dict({'slot': 3, 'name': 'Ann', 'ready': False},
+                                                                                                       **step(now[0] - began))])
+                    if host.sent:
+                        return now[0] - began
+                    now[0] += 1
+            self.assertEqual(after(900, lambda t: {}), nethost.STILL_S)
+            self.assertEqual(after(900, lambda t: {'step': {'what': 'download', 'done': 0.4, 'age_s': int(t)}}), nethost.STILL_S)
+            self.assertEqual(after(900, lambda t: {'step': {'what': 'download', 'done': t / 900}}), nethost.UNREADY_S)   # a very slow line
+            self.assertIsNone(after(290, lambda t: {}))
+            nethost.HostJob.nobody_waits_for(host, game, [{'slot': 1, 'host': True}, ben])      # he went: a new try has its own time
+            self.assertIsNone(after(290, lambda t: {}))
+            # his launcher comes back to the waiting room by itself: nobody loads and stands for him again at once
+            self.assertEqual(list(host.config.rejoin['failed']), [savedgames.name_key('Ann')])
+            self.assertRegex(str(host.flow.log.call_args_list[0]), r'the place is kept; not let in again before [1-9]\d?:\d\d [AP]M')
+            os.environ.pop('X4LS_SERVER_SLOT')                                  # a host sits there: he has the Remove button
+            self.assertIsNone(after(2000, lambda t: {}))
+
+    def test_who_held_a_round_up_stays_out_for_a_while(self):
+        from lockstep.launcher import failedjoin
+        clock, ann = [5000.0], savedgames.name_key('Ann')
+        failed = failedjoin.held_up({'other': [4990.0]}, ann, now=clock[0])
+        fails = failedjoin.Failures({}, failed, clock=lambda: clock[0])
+        self.assertEqual(fails.out(), {ann: failedjoin.AGAIN_S})                # at the first time already, and nobody else
+        clock[0] += failedjoin.AGAIN_S
+        self.assertEqual(fails.out(), {})
+        failed = failedjoin.held_up(fails.failed, ann, now=clock[0])            # and once more, twenty minutes behind it or sooner
+        self.assertEqual(failedjoin.Failures({}, failed, clock=lambda: clock[0]).out(), {ann: failedjoin.OFTEN_S})
+        clock[0] += failedjoin.OFTEN_S + failedjoin.WITHIN_S
+        self.assertEqual(failedjoin.Failures({}, failedjoin.held_up(failed, ann, now=clock[0]), clock=lambda: clock[0]).out(), {ann: failedjoin.AGAIN_S})
+        self.assertEqual(list(failedjoin.held_up(None, '')), [failedjoin.NO_NAME])
+
+    def test_the_names_of_the_lobby_are_kept_over_the_rounds(self):
+        from lockstep.launcher import nethost, serverplaces
+        kept = nethost.sat_as({'sat_as': {'2': 'k2', '3': 'k3'}}, {3: 'Ann', 4: ''})
+        self.assertEqual(kept, {'2': 'k2', '3': savedgames.name_key('Ann')})
+        info = {'names': {'2': 'Ben'}, 'seated': {}, 'sat_as': kept}
+        left = serverplaces.info_left(info, {2: serverplaces.key_of('Ben')})    # a place let go in SETTINGS is nobody's
+        self.assertEqual(left['sat_as'], {'3': savedgames.name_key('Ann')})
+
     def test_after_a_resync_a_nameless_player_in_its_old_slot_keeps_its_company(self):
         names = {1: 'InGame1', 2: 'InGame2'}
         nethost, host = self.resync_host(names, {'2': ''})

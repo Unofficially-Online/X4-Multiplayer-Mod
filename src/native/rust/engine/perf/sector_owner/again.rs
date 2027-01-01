@@ -48,8 +48,8 @@ use super::lasts::Lasts;
 use super::pieces::Waiting;
 use super::records::{self, Numbers};
 use super::{
-    PLAN, adrift, bends, clicks_wait, equal, flies, forts, hand_models, jumps, leave, level, onward,
-    owner_now, pieces, shots, travel, wounds,
+    PLAN, adrift, bends, clicks_wait, equal, flies, forts, hand_models, jumps, leave, left_over, level,
+    onward, owner_now, pieces, shots, travel, wounds,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
@@ -560,6 +560,7 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
 /// The ship of a record with these `numbers` was put: what it is now, and whether it was in another zone or dock; None: it
 /// was not.
 fn note(numbers: &Numbers, put: Option<[u64; 2]>) {
+    left_over::put(numbers[pieces::KEY]);
     let Some([mark, moved]) = put else {
         return absent(numbers[pieces::KEY], NOT_HERE);
     };

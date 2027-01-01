@@ -48,12 +48,14 @@ pub(crate) mod early;
 pub(crate) mod early_player;
 pub(crate) mod inputs_probe;
 pub(crate) mod jitter;
+pub(crate) mod look_rays;
 mod orders_keep;
 pub(crate) mod place_writes;
 mod radar_beside;
 pub(crate) mod reads_probe;
 pub(crate) mod stand;
 mod state_writes;
+mod update_asks;
 pub(crate) mod update_marks;
 mod weapon_writes;
 pub(crate) mod writers;
@@ -513,6 +515,7 @@ pub(crate) fn finish() {
             super::step_breakdown::Phase::Path,
             end.saturating_sub(start) / 1000,
         );
+        super::step_parts::moved(); // the collisions begin behind this wait
     }
 }
 

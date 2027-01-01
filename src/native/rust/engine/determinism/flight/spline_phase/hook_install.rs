@@ -16,7 +16,7 @@ use super::entry_install::switch_entries;
 use super::page_write::{find_page, page_ok, write_page};
 use super::site_verify::{entries_state, owned, pins_ok};
 use super::state::STATE;
-use super::ways;
+use super::{ways, ways_kept};
 
 /// Refused at `why`: the stage named; false.
 fn refuse(why: &'static CStr) -> bool {
@@ -60,6 +60,7 @@ pub fn install() -> bool {
         count.store(0, Ordering::SeqCst);
     }
     ways::clear();
+    ways_kept::clear();
     dock_pause::forget();
     STATE.restored.set(false);
     if !switch_entries(true) {

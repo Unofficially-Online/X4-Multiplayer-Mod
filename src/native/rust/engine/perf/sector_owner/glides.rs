@@ -47,12 +47,28 @@ static OUTS: AtomicU64 = AtomicU64::new(0);
 static NOT_OUTS: AtomicU64 = AtomicU64::new(0);
 /// The last of these: the step, the ship, X4's class of what moves it here, and why (`OWN_SNAP_OUT_STIFF` and those behind it).
 static LAST_NOT: Lasts<4, 3> = Lasts::new();
+/// Things a turn told inside of a ship and that hang in a zone here by now: they go on as they do. Each PC's own number, 0 at the
+/// owner's; above 0 this stands.
+static INSIDE: AtomicU64 = AtomicU64::new(0);
 /// The longest `call_off` took, in microseconds.
 static US_MOST: AtomicU64 = AtomicU64::new(0);
 
 /// All of them.
-static ALL: [&AtomicU64; 13] = [
-    &MADE, &TAKEN, &NONE, &WRECKS, &OFF, &BODIES, &STILL, &NOT, &ON_HULL, &NOT_ON_HULL, &OUTS, &NOT_OUTS, &US_MOST,
+static ALL: [&AtomicU64; 14] = [
+    &MADE,
+    &TAKEN,
+    &NONE,
+    &WRECKS,
+    &OFF,
+    &BODIES,
+    &STILL,
+    &NOT,
+    &ON_HULL,
+    &NOT_ON_HULL,
+    &OUTS,
+    &NOT_OUTS,
+    &INSIDE,
+    &US_MOST,
 ];
 
 /// Another session begins.
@@ -85,6 +101,7 @@ pub(super) const fn counter(what: i32) -> Option<&'static AtomicU64> {
         9 => Some(&NOT_ON_HULL),
         10 => Some(&OUTS),
         11 => Some(&NOT_OUTS),
+        12 => Some(&INSIDE),
         _ => None,
     }
 }
@@ -113,6 +130,11 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_gl_outs", OUTS.load(Relaxed));
     row.u64("sown_gl_outs_not", NOT_OUTS.load(Relaxed));
     LAST_NOT.field(row, "sown_gl_outs_last");
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_gl_inside", INSIDE.load(Relaxed));
 }
 
 /// The ship with the key `key` did not get the controller of its way out: `here` moves it, and `why`.

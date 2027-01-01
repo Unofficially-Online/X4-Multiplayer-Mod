@@ -95,8 +95,10 @@ pub(super) const CALLED: [(u32, &CStr); 3] = [
 ];
 /// In what the macro says: how much hull there is at most,
 const MOST_HULL: usize = 0x398;
-/// and a byte, not 0: it does not count here.
+/// a byte, not 0: it does not count here;
 const LEFT_OUT: usize = 0x3b8;
+/// and the share of its hull from which on it works (U::Destructible::IsFunctional, 0x51e8b0).
+const WORKS_FROM: usize = 0x38c;
 
 /// See `share_of`.
 const GRAINS: f64 = 1024.0;
@@ -333,8 +335,16 @@ pub(super) fn most(object: Address) -> f64 {
     function::<DefaultsFn>(GET_DESTRUCTIBLE_DEFAULTS.rva)(own).offset(MOST_HULL).load_plain()
 }
 
-/// The hull the live module `object` in a sector with an owner has left for everybody, None: it has none, or X4 does not count
-/// it, for nothing can hurt the module.
+/// The hull from which on the live `object`, no ship, works, as X4 works it out of its macro.
+pub(super) fn works_from(object: Address) -> f64 {
+    let own = object.offset(component::MACRO).load_plain::<Address>();
+    let defaults = function::<DefaultsFn>(GET_DESTRUCTIBLE_DEFAULTS.rva)(own);
+    let share = defaults.offset(WORKS_FROM).load_plain::<f32>();
+    defaults.offset(MOST_HULL).load_plain::<f64>() * f64::from(share)
+}
+
+/// The hull the live part `object` of a sector with an owner has left for everybody, None: it has none, or X4 does not count
+/// it, for nothing can hurt the part.
 pub(super) fn hull_for_all(object: Address) -> Option<f64> {
     if can_not_be_hurt(object) {
         return None;

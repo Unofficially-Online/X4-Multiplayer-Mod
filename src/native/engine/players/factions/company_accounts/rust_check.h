@@ -28,3 +28,5 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cacc_restore), void (void
 _Static_assert(__builtin_types_compatible_p(__typeof__(cacc_status), int (char *out, size_t capacity)), "c_api.rs function cacc_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_company_accounts), int(lua_State *)), "c_api.rs lua lua_company_accounts: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_company_accounts_status), int(lua_State *)), "c_api.rs lua lua_company_accounts_status: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_company_prices), int(lua_State *)), "c_api.rs lua lua_company_prices: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_company_remembers), int(lua_State *)), "c_api.rs lua lua_company_remembers: not a Lua method");

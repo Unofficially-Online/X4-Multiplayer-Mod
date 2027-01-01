@@ -54,7 +54,7 @@ fn mix_rows(hash: u64, rows: &Rows) -> u64 {
 }
 
 /// The list of points: how many, their hash.
-fn points(request: Address) -> (u32, u64) {
+pub(super) fn points(request: Address) -> (u32, u64) {
     let Some(head) = request.offset(spline_request::proposed::POINTS).read::<usize>().filter(|&h| h != 0)
     else {
         return (0, 0);

@@ -58,6 +58,8 @@
 //! 7,060, in the next step of the twentieth; the look between found it on one PC alone, and the sector opened as unlike in 7,072 with
 //! nothing else apart. So behind such a record the rocks are looked at in every step for a second (`hurries`), but only where a sector
 //! has an owner: in the others all PCs hang theirs in one step. `sown_ro_hurried`, each PC's own, counts the crystals of those steps.
+//! A ROCK THAT LOST ITS CRYSTAL, for nobody was near it any longer, gets none from X4 again. Another PC that makes the rock later has
+//! one. So behind an opening every PC looks at the rocks there that have none (`opens_without`): see `last_word`.
 //! X4 FINDS NO PLACE ON A ROCK A SHIP HAS TAKEN ABOARD. The body it looks for with its ray is the ship's then. MEASURED (row 437,
 //! tele-0586, 18653): the owner made a small rock of ice for a miner in 2,106 and looked at it behind 2,120, and no crystal came; the
 //! other PC made the rock from the record and hung its crystal in 2,125, and the miner had one thing more there from then on, till
@@ -114,8 +116,8 @@ use super::ahead::now as time_now;
 use super::events::count;
 use super::fallen::{self, How};
 use super::{
-    Decides, ahead, broken_off, built, crystals, decides, launched, leave, local, numbers, offered,
-    region_things, rock_ore, spun, trade, turns,
+    Decides, ahead, broken_off, built, crystals, decides, last_word, launched, leave, local, numbers,
+    offered, region_things, rock_ore, spun, trade, turns,
 };
 use crate::determinism::attention::region_camera::back_in;
 use crate::determinism::creation::world_created;
@@ -353,8 +355,8 @@ pub(super) fn forget() {
     [&HUNG, &SHARED, &UNHUNG, &STRAIGHT, &WITH_NODES, &NODES_X4S, &CODED, &CODELESS, &SHOT_AT_ENDED]
         .into_iter()
         .for_each(|own| own.store(0, Relaxed));
-    [&HURRIES, &HURRIED, &NO_PLACE, &USED_UP].into_iter().for_each(|own| own.store(0, Relaxed));
-    OWED_COUNT.store(0, Relaxed);
+    [&HURRIES, &HURRIED, &NO_PLACE, &USED_UP, &HUNG_LATE].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&OWED_COUNT, &WITHOUT_COUNT].into_iter().for_each(|own| own.store(0, Relaxed));
     LIST.set(Address::NULL);
     let counts =
         [&OWN, &PUT, &COMMON, &SUM, &ASIDE, &ANEW, &KEPT, &NAMED, &UNNAMED, &THERE, &BACK_AGAIN, &FRESH];
@@ -643,6 +645,75 @@ pub(super) fn owes(rock: (u64, u64)) {
         }
         None => count(&UNHUNG),
     }
+}
+
+/// The rocks of sectors that have opened in the last steps, which had no crystal here then: their runtime IDs and names.
+static WITHOUT: [Cell<(u64, u64)>; 1024] = [const { Cell::new((0, 0)) }; 1024];
+/// How many.
+static WITHOUT_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Until this step they are looked at.
+static WITHOUT_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// So many steps behind an opening a rock near a player has its body on every PC.
+const WITHOUT_STEPS: u64 = 200;
+/// Crystals hung on them.
+static HUNG_LATE: AtomicU64 = AtomicU64::new(0);
+
+/// Every PC, in step `tick`, in which a sector with the `objects` opens: a rock among them that goes by its place and has no crystal
+/// here may have one on another PC (`last_word`). It gets what it is to have by its name as soon as it has a body.
+pub(super) fn opens_without(tick: u64, objects: &[Cell<u64>]) {
+    if !is_ours() || !last_word::is_on() {
+        return;
+    }
+    for runtime in objects.iter().map(Cell::get) {
+        let Some(rock) = registry::find(runtime).map(Address::of).filter(|&own| region_things::is_rock(own))
+        else {
+            continue;
+        };
+        let name = leave::key_by_all(runtime).filter(|&name| world_created::is_by_place(name));
+        let Some(name) = name.filter(|&name| !crystals::is_gone(name)) else { continue };
+        if !lies(rock) || crystals::is_aboard(rock) || crystals::on(rock).is_some() {
+            continue;
+        }
+        let many = WITHOUT_COUNT.load(Relaxed);
+        match WITHOUT.get(many) {
+            Some(free) => {
+                free.set((runtime, name));
+                WITHOUT_COUNT.store(many + 1, Relaxed);
+            }
+            None => count(&UNHUNG),
+        }
+    }
+    WITHOUT_UNTIL.store(tick + WITHOUT_STEPS, Relaxed);
+}
+
+/// Behind step `tick`: those of them that have a body by now get their crystals.
+fn hangs_late(tick: u64) {
+    let many = WITHOUT_COUNT.load(Relaxed);
+    if many == 0 {
+        return;
+    }
+    let before = HUNG.load(Relaxed);
+    let is_over = tick > WITHOUT_UNTIL.load(Relaxed);
+    let left = if is_over { 0 } else { still(&WITHOUT[..many], is_hung) };
+    WITHOUT_COUNT.store(left, Relaxed);
+    HUNG_LATE.fetch_add(HUNG.load(Relaxed) - before, Relaxed);
+}
+
+/// Of `all` those stay that `is_over` does not say are done with, in front: how many.
+pub(super) fn still(all: &[Cell<(u64, u64)>], mut is_over: impl FnMut((u64, u64)) -> bool) -> usize {
+    let mut left = 0;
+    for own in all.iter().map(Cell::get) {
+        if !is_over(own) {
+            all[left].set(own);
+            left += 1;
+        }
+    }
+    left
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_sl_hung", HUNG_LATE.load(Relaxed));
 }
 
 /// Those that `is_over` says are done with are noted no longer.
@@ -1082,6 +1153,9 @@ pub(super) fn go(tick: u64) {
     let looks = looks(tick, HURRIES.load(Relaxed));
     if looks != Looks::AtNone && is_ours() && !LIST.get().is_null() {
         owed(if looks == Looks::AtAll { is_hung } else { is_hung_soon });
+        if looks == Looks::AtAll {
+            hangs_late(tick);
+        }
     }
 }
 

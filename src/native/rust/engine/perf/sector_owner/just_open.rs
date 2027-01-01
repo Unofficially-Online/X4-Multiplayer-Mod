@@ -31,7 +31,9 @@ use super::attention::{self, Kind, NEARBY, chain, here, kind_of, runtime_of};
 use super::events::count;
 use super::pieces::us_since;
 use super::plan::NAMED_MAX;
-use super::{agents, crossed, first_steps, leave, local, pilot, rooms_anew, steered, travel, undocked};
+use super::{
+    agents, crossed, first_steps, handed_near, leave, local, pilot, rooms_anew, steered, travel, undocked,
+};
 
 /// Events raised in one step at most.
 const EVENTS: usize = 1 << 11;
@@ -177,9 +179,10 @@ pub(super) const fn is_held(is_told: bool, has_key: bool) -> bool {
     is_told || !has_key
 }
 
-/// The sector the thing at `own` is in, when X4 has yet to look at it.
+/// The sector the thing at `own` is in, when X4 has yet to look at it, or when it opens just now.
 fn unseen_with(own: Address) -> Option<u64> {
-    is_any().then(|| local::sector_key(own.value())).filter(|&sector| is_unseen(sector))
+    let sector = (is_any() || handed_near::is_any()).then(|| local::sector_key(own.value()));
+    sector.filter(|&sector| is_unseen(sector) || handed_near::is_opening(sector))
 }
 
 /// X4's word that the rooms of the thing at `own` go or that its bay lets go of a ship: heard as ever, and counted.

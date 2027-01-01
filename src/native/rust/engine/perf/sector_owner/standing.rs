@@ -12,6 +12,26 @@
 //! PC alike. And one that is what the pilot thinks as a rule is not told at all: X4 throws it away at the first look
 //! (0x475650) and sets it anew with the next hit. Whoever fights the Xenon did that, twenty steps after the last one
 //! again and again (m67q-host, MEASURED: 1,306 of 1,685 word for word the same).
+//! WHAT X4 SETS WHERE NEITHER A SCRIPT NOR A SECTOR'S MOVE RUNS (row 558) is in nobody's name, so each PC did it at once for itself, and
+//! nobody told it. MEASURED (fight558-0595w11, both logs): the sector opened in 1,745 with two people who thought otherwise on the two
+//! PCs, for the nine minutes such a standing lasts. By the time it had left, a fighter's began in 1,442, in the step it was hit at its
+//! owner, and a destroyer's at 4,667.19 s on the other PC alone, both while the sector had an owner. In 3,107 that destroyer was hit
+//! on both PCs and began to mind on one alone, and the game parted in 3,109. That X4 set those two in this way is INFERENCE: no log
+//! of that game says how. So it is the work of the sector the person is in (`of_whom`): its owner tells it, the others leave it.
+//! Only a hit comes this way (share-audit, READING: X4 sets a standing in four places, two are scripts' and one its menus'). Somebody
+//! without a name for all PCs, whose ship was made under an owner, can not be told of: there every PC does it for itself, as before.
+//! `X4MP_MINDS_TOLD=0`: as before, and counted all the same, for the red twin of a test; the same on every PC. In `PERF_NEXT`, each
+//! PC's own: `sown_mm_told` and `sown_mm_left`, how often that came at the owner and elsewhere. Both 0: X4 never goes this way.
+//! WHOM ONLY THE OWNER HAS IS TOLD OF LATER (row 569). A ship made under an owner has no name for all PCs until they have it, and keeps
+//! a number of each PC's own for good, so `leave::key_of` never knew it: what its pilot thought was set at the owner alone and told by
+//! nobody, not when the others got the ship either. MEASURED (yard554-0595wt3-off, both logs, share-audit): a ship made in 3,393
+//! came to the other PC in 4,063, and at the opening of its sector, 4,565, its pilot had an opinion on its owner's PC alone, to the
+//! end of the game. So a person is named by what all PCs have by now (`known::key_for_all`), and for whom nobody else has yet the
+//! owner keeps the pair (`STRANGE`) and tells it once they have the ship, with what is left of it by then (`tell_named`). In that
+//! record's step every PC, the owner's too, has nothing of it first, quietly, and then sets it as X4 does, so that X4 raises the same
+//! on all of them (`LATE`).
+//! `X4MP_MINDS_LATER=0`: it is not told, and counted all the same, for the red twin of a test; the same on every PC. In `PERF_NEXT`,
+//! each PC's own: `sown_st_caught`, how many came up so, `sown_st_waits`, how many wait, and `sown_st_noroom`, goal 0.
 //! How often a friend has hit a ship, until the pilot minds, only the hit itself asks. The owner counts alone, and when a
 //! ship or its sector is everybody's again, every PC forgets the count (`settle`), as X4 does some seconds later.
 //! So it does with how many attackers a ship has: X4's scripts add to it when they choose the ship, it fades within some
@@ -21,20 +41,20 @@
 //! (MEASURED, s65-fly, step 1,980: three patrols came on one PC only). So when a script outside asks, on every PC, nobody
 //! has attacked the ship (`uncount`), and the owner's scripts go on counting from there.
 use core::ffi::CStr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::component;
 use x4::facts::{CFn, Slot};
-use x4::{Address, Cell, Row, gate, image, lockstep};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, registry};
 
 use super::ahead::{self, Change, STORE};
 use super::events::count;
-use super::known::named;
+use super::known::{Opens, key_for_all, named};
 use super::lacks::{self, CHANGES, Did};
 use super::records::{self, Numbers};
 use super::relations::{is_told, work};
 use super::trade::sites::{self, Site};
-use super::{leave, pilot, values};
+use super::{Decides, craft, decides, leave, local, minds, pilot, values};
 use crate::determinism::attention::view_points;
 use crate::determinism::scripts::md::script_rng::{self, Running};
 
@@ -56,7 +76,7 @@ const THINKER: Slot = Slot(717);
 pub(super) const LEADS: (u32, &CStr) =
     (0x55_aeb0, c"cc42c0bc351fedeea108f928801f827376f07b4839781d742e1666b043fdbed9");
 /// The hits a person has counted, by faction: a store like that of the standings.
-const HITS: usize = STORE + 8;
+pub(super) const HITS: usize = STORE + 8;
 /// How many attackers a ship has, a number that fades: the number,
 const ATTACKERS: usize = 0xc10;
 /// and since when.
@@ -85,6 +105,14 @@ const MORE: u64 = 1 << 33;
 const OVER: u64 = 1 << 34;
 /// and the key is the person's own, for they fly and lead nothing.
 const PERSON: u64 = 1 << 35;
+/// It was so at the owner already, when nobody else had the person: see the head.
+pub(super) const LATE: u64 = 1 << 36;
+/// Which number of a record the marks are.
+pub(super) const MARKS: usize = 4;
+/// So many such pairs wait at once.
+const WAITING: usize = 64;
+/// The switch of that: on, if it does not say 0.
+const LATER: &CStr = c"X4MP_MINDS_LATER";
 
 /// What a record says beside whom and what faction it is about.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,6 +230,22 @@ impl<const N: usize> Told<N> {
     }
 }
 
+/// What is left of such a standing: how it is now, how fast it fades and after how long. None: nothing, and there is nothing to tell.
+pub(super) fn left_of(said: Option<(f32, f32, f64)>) -> Option<Said> {
+    let (value, fades, rest) = said?;
+    let change = Change::Set(value.clamp(-1.0, 1.0), fades, rest.max(0.0));
+    Some(Said { change, reason: 0, is_silent: false, is_more: false })
+}
+
+/// The runtime IDs of people only this PC has, with the names of the factions X4 set something about.
+static STRANGE: Opens<WAITING> = Opens::new();
+/// See `LATER`.
+static IS_LATER: AtomicBool = AtomicBool::new(true);
+/// Such pairs all PCs have the person of by now,
+static CAUGHT: AtomicU64 = AtomicU64::new(0);
+/// and those there was no room for.
+static NO_ROOM: AtomicU64 = AtomicU64::new(0);
+
 /// What this PC told.
 static LATEST: Told<LATELY> = Told::new();
 /// What this PC has done.
@@ -246,6 +290,53 @@ pub(super) fn forget() {
     DID.clear();
     ahead::forget();
     SUM.store(0, Relaxed);
+    STRANGE.clear();
+    let mut text = [0; 4];
+    let length = net::environment_variable(LATER, &mut text);
+    IS_LATER.store(!(length == 1 && text[0] == b'0'), Relaxed);
+}
+
+/// X4 sets or ends here alone what `person` thinks of `faction`, for nobody else has the person. Who flies a ship of the mass traffic
+/// or of a highway's tunnel is not kept: the others never get that one, and the places would be full of them in a long fight.
+fn keep(person: Address, faction: Address) {
+    let is_nobodys =
+        |ship: Address| craft::ends_here(ship) || pilot::is_ship(ship) && craft::is_tunnels(ship);
+    if led_by(person).is_some_and(is_nobodys) {
+        return;
+    }
+    let runtime = person.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
+    let Some(own) = values::name_hash(faction).map(|faction| [runtime, faction]) else { return };
+    if !STRANGE.has(own) && !STRANGE.add(own) {
+        count(&NO_ROOM);
+    }
+}
+
+/// This PC, before its message: what is left of such a standing is told when all PCs have the person, and forgotten when the person
+/// is gone or nothing is left.
+pub(super) fn tell_named() {
+    let mut place = 0;
+    while let Some([runtime, whom]) = STRANGE.at(place) {
+        let person = registry::find(runtime).map(Address::of).filter(|&own| !registry::is_dead(own));
+        let said = person.zip(named(whom)).zip(ahead::now()).and_then(|((person, faction), now)| {
+            left_of(ahead::said(person.offset(STORE).load_plain::<Address>(), faction, now)).zip(Some(person))
+        });
+        if let Some((said, person)) = said {
+            let Some(name) = name_of(person) else {
+                place += 1; // still nobody else's
+                continue;
+            };
+            let mut numbers = said.numbers(name, whom, gate::tick());
+            numbers[MARKS] |= LATE;
+            if IS_LATER.load(Relaxed) {
+                if records::free() <= SPARE || !records::tell(records::STANDING, &numbers) {
+                    break; // in the next step, then
+                }
+                LATEST.add(&numbers);
+            }
+            count(&CAUGHT);
+        }
+        STRANGE.remove([runtime, whom]); // the last one stands at its place now
+    }
 }
 
 /// The function of `object` in the slot `slot` of its class.
@@ -266,12 +357,16 @@ fn thinker(object: Address) -> Option<Address> {
     found(of_class::<ThinkerFn>(object, THINKER), object).filter(|&person| person != object)
 }
 
+/// The ship or station `person` flies or leads; None: nothing.
+fn led_by(person: Address) -> Option<Address> {
+    let leads = image::address(LEADS.0).as_c_fn::<ThinkerFn>().expect("sector_owner: what a person leads");
+    found(leads, person).filter(|&own| thinker(own) == Some(person))
+}
+
 /// How every PC finds `person`: by the key of what they fly or lead, else by their own.
 fn name_of(person: Address) -> Option<(u64, bool)> {
-    let key =
-        |object: Address| leave::key_of(object.offset(component::RUNTIME_ID.offset).load_plain::<u64>());
-    let leads = image::address(LEADS.0).as_c_fn::<ThinkerFn>().expect("sector_owner: what a person leads");
-    match found(leads, person).filter(|&own| thinker(own) == Some(person)) {
+    let key = |object: Address| key_for_all(object).map(|(key, _)| key);
+    match led_by(person) {
         Some(own) => key(own).map(|key| (key, false)),
         None => key(person).map(|key| (key, true)),
     }
@@ -295,15 +390,23 @@ pub(super) extern "C" fn on_set(
         is_more: is_more != 0,
     };
     if !is_held(person, faction, said) {
-        ahead::on_x4s(person, || x4s(person, faction, said));
+        here(person, faction, said);
     }
 }
 
 /// X4 ends it.
 pub(super) extern "C" fn on_over(person: Address, faction: Address) {
     if !is_held(person, faction, Said::OVER) {
-        ahead::on_x4s(person, || x4s(person, faction, Said::OVER));
+        here(person, faction, Said::OVER);
     }
+}
+
+/// X4's own, at once on this PC (`minds`).
+fn here(person: Address, faction: Address, said: Said) {
+    let [_, _, what, rest, marks, ..] = said.numbers((0, false), 0, 0);
+    let asked = lockstep::seed(DOMAIN, what, rest, marks, 0, 0);
+    let does = || ahead::on_x4s(person, || x4s(person, faction, said));
+    minds::around((person, faction), asked, || name_of(person), does);
 }
 
 /// X4's own.
@@ -323,6 +426,37 @@ fn x4s(person: Address, faction: Address, said: Said) {
     }
 }
 
+/// Whose work it is that changes what somebody thinks who is in a sector of `theirs`: `work` says so, but for what X4 does by itself
+/// (`has_script`: none of a ship or a mission runs) outside every sector's Move. No `theirs`: nobody can tell the others who it is.
+pub(super) fn of_whom(
+    work: Option<Decides>,
+    has_script: bool,
+    theirs: impl FnOnce() -> Option<Decides>,
+) -> Option<Decides> {
+    match work {
+        Some(Decides::Everyone) if !has_script => theirs().or(work),
+        _ => work,
+    }
+}
+
+/// The same for `person` and `faction`, now. For whom nobody else has X4 does it here alone, and the pair is kept.
+fn whose_work(person: Address, faction: Address) -> Option<Decides> {
+    let work = work();
+    let theirs = || {
+        let whose = decides(local::sector_key(person.value()));
+        let is_known = name_of(person).is_some();
+        if !is_known && whose == Decides::Here {
+            keep(person, faction);
+        }
+        is_known.then_some(whose)
+    };
+    let whose = of_whom(work, script_rng::running().is_some(), theirs);
+    if whose == work {
+        return work;
+    }
+    if minds::are_told(whose == Some(Decides::Here)) { whose } else { work }
+}
+
 /// True: X4 does nothing now.
 fn is_held(person: Address, faction: Address, said: Said) -> bool {
     if !super::requested() || gate::boot_phase() != 3 || leave::is_everybodys() {
@@ -332,7 +466,7 @@ fn is_held(person: Address, faction: Address, said: Said) -> bool {
         count(&OTHER_THREAD);
         return false;
     }
-    match is_told(work()) {
+    match is_told(whose_work(person, faction)) {
         None => false,
         Some(false) => {
             count(&LEFT);
@@ -361,6 +495,7 @@ fn is_kept(person: Address, faction: Address, said: Said, now: f64) -> bool {
     };
     let Some(name) = name_of(person) else {
         count(&STRANGERS);
+        keep(person, faction);
         return false;
     };
     let numbers = values::name_hash(faction).map(|faction| said.numbers(name, faction, gate::tick()));
@@ -395,7 +530,12 @@ pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
     SUM.store(lockstep::seed(SUM.load(Relaxed) ^ DOMAIN, gate::tick(), what, 0, 0, 0), Relaxed);
     let person = if marks & PERSON != 0 { Some(object) } else { thinker(object) };
     match person.zip(named(faction)) {
-        Some((person, faction)) => x4s(person, faction, Said::of(numbers)),
+        Some((person, faction)) => {
+            if marks & LATE != 0 {
+                ahead::wipe(person, faction);
+            }
+            x4s(person, faction, Said::of(numbers));
+        }
         None => count(&NOBODY),
     }
 }
@@ -452,4 +592,10 @@ pub(super) fn fields(row: &mut Row<'_>) {
         row.u64(name, value.load(Relaxed));
     }
     row.hex_u64("sown_st_sum", SUM.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_st_caught", CAUGHT.load(Relaxed)).u64("sown_st_waits", STRANGE.many());
+    row.u64("sown_st_noroom", NO_ROOM.load(Relaxed));
 }

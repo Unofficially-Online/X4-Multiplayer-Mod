@@ -37,7 +37,7 @@
 //! dead ship as each PC had it. MEASURED in q88-first: a faction's patrol compares the nearest enemy it noted before with
 //! the others, and in four steps from 2,917 to 5,093 that one was another way off on each PC and had not been taken for a
 //! ship here. The owner's next record of the sector says how a wreck drifts, by a formula that goes for every PC, and names
-//! it (`ENDS`): from then on everybody sees it as it is, one on a tug's rope where the tug has it. `sown_tv_dead` counts
+//! it (`ENDS`): from then on everybody sees it as it is, one on a tug's rope as a ship, where it is told (`on_ropes`). `sown_tv_dead` counts
 //! such looks and `sown_tv_ended` the wrecks named, both equal on every PC. Not covered: when a wreck was attacked last
 //! (`struck`), and a record that names one while its end is still on its way to another PC (`sown_tv_new`).
 //!
@@ -98,9 +98,9 @@ use super::lasts::Lasts;
 use super::spent::First;
 use super::values::Reader;
 use super::{
-    Decides, asks, attention, budgets, built, decides, duties, errands, flown, hauls, hurt, jams, kids,
-    laid_out, landed, launched, leave, local, looks, might, newborn, pieces, pilot, promised, props, roads,
-    searched, spaces, spent, stock, struck, supplied, takers, worn, zones,
+    Decides, asks, attention, budgets, built, decides, duties, errands, flown, fronts, hauls, hurt, jams,
+    kids, laid_out, landed, launched, leave, local, looks, might, newborn, on_ropes, pieces, pilot, promised,
+    props, roads, searched, spaces, spent, stock, struck, supplied, takers, tows, worn, zones,
 };
 use crate::determinism::scripts::md::script_rng::{self, Running};
 
@@ -118,6 +118,8 @@ const NESTED: usize = 32;
 const FLIES: u32 = 0x4000;
 /// In a record in the place of a pilot's duty: this was a ship, and from now on everybody sees it as it is.
 const ENDS: u32 = u32::MAX;
+/// The same for a thing that is no ship and hangs on a tug's rope (`on_ropes`).
+const ROPED: u32 = ENDS - 1;
 /// `component::CREATION_MODE` of a wreck.
 const WRECK: u32 = 1;
 /// The random word's domain of `SUM`, "X4LTOLDV".
@@ -166,14 +168,14 @@ pub(super) fn pack(room: &mut [u8], ships: impl Iterator<Item = ([u64; 2], Fligh
     let mut told = 0u32;
     let mut bytes = count.len();
     for (keys, flight) in ships {
-        let has_dock = flight.dock != 0 && flight.duty != ENDS;
+        let has_dock = flight.dock != 0 && flight.duty < ROPED;
         let (own, behind) = rest.split_at_mut_checked(TOLD_BYTES)?;
         let (to_keys, to_words) = own.split_at_mut(size_of_val(&keys));
         for (to, own) in to_keys.chunks_exact_mut(size_of::<u64>()).zip(keys) {
             to.copy_from_slice(&own.to_le_bytes());
         }
         let duty = match flight.duty {
-            ENDS => ENDS,
+            own @ (ENDS | ROPED) => own,
             duty if has_dock => duty | HAS_DOCK,
             duty => duty & !HAS_DOCK, // else the ships behind it would be read from the wrong place
         };
@@ -213,7 +215,7 @@ fn next_ship(from: &mut Reader<'_>) -> Option<([u64; 2], Flight)> {
         *to = f32::from_bits(from.word()?);
     }
     flight.duty = from.word()?;
-    if flight.duty != ENDS && flight.duty & HAS_DOCK != 0 {
+    if flight.duty < ROPED && flight.duty & HAS_DOCK != 0 {
         flight.duty ^= HAS_DOCK;
         flight.dock = from.long()?;
     }
@@ -620,13 +622,19 @@ pub(super) fn flight_of(object: Address) -> Option<Flight> {
     if parent.is_null() {
         return None;
     }
-    let mut flight = Flight { pose: Flight::MIDDLE, parent: runtime_of(parent), ..Flight::NONE };
+    let parent = runtime_of(parent);
     if controller.is_null() {
-        return Some(flight);
+        return Some(Flight { pose: Flight::MIDDLE, parent, ..Flight::NONE });
     }
-    ask(controller.value(), PLACE, flight.pose.as_mut_ptr().expose_provenance(), 1, 0);
-    ask(controller.value(), SPEED, flight.speed.as_mut_ptr().expose_provenance(), 1, 0);
-    Some(flight)
+    Some(moved_by(controller.value(), parent))
+}
+
+/// How something on `parent` (its runtime ID) flies now that the movement controller `controller` moves.
+pub(super) fn moved_by(controller: usize, parent: u64) -> Flight {
+    let mut flight = Flight { pose: Flight::MIDDLE, parent, ..Flight::NONE };
+    ask(controller, PLACE, flight.pose.as_mut_ptr().expose_provenance(), 1, 0);
+    ask(controller, SPEED, flight.speed.as_mut_ptr().expose_provenance(), 1, 0);
+    flight
 }
 
 /// How a ship is told that has just been made: as it is `here`, or at rest in the middle of the one with the runtime ID
@@ -675,8 +683,14 @@ fn read(sector: u64, object: usize) {
     might::read(sector, own);
     let runtime = runtime_of(own);
     if !pilot::is_ship(own) {
-        let was_told = is_left(own) && KEPT.of(runtime, sector).is_some();
-        if let Some(flight) = was_told.then(|| flight_of(own)).flatten() {
+        let told = KEPT.of(runtime, sector);
+        if on_ropes::is_load(own) {
+            // What everybody was told of it, but when this PC alone knows that it is on a rope.
+            let is_news = |flight: &Flight| told != Some(*flight) || on_ropes::is_waiting(runtime);
+            if let Some(flight) = flight_of(own).filter(is_news) {
+                note_read(runtime, Flight { duty: ROPED, ..flight });
+            }
+        } else if let Some(flight) = told.filter(|_| is_left(own)).and_then(|_| flight_of(own)) {
             note_read(runtime, Flight { duty: ENDS, ..flight });
         }
         supplied::read(sector, own);
@@ -760,6 +774,22 @@ fn keep(runtime: u64, sector: u64, flight: Flight) {
     promised::watch(runtime, sector);
 }
 
+/// Every PC in the same step: the thing at `own`, which is no ship and hangs on a tug's rope in the sector `sector` with an owner,
+/// flies so for all scripts from outside from now on.
+fn keep_load(own: Address, sector: u64, flight: Flight) {
+    let (runtime, flight) = (runtime_of(own), Flight { duty: 0, dock: 0, ..flight });
+    if !KEPT.tell(runtime, sector, flight, is_gone) {
+        return count(&FULL);
+    }
+    on_ropes::is_told(own, mark(leave::key_by_all(runtime).unwrap_or(0), &flight));
+}
+
+/// This PC alone has the thing `runtime` in the sector `sector` with an owner on a rope, and nobody was told of it: for the scripts of
+/// every PC it stays as `flight` says (`on_ropes`). False: something is told, or there is no room.
+pub(super) fn waits(runtime: u64, sector: u64, flight: Flight) -> bool {
+    KEPT.of(runtime, sector).is_none() && KEPT.tell(runtime, sector, flight, is_gone)
+}
+
 /// The sector the ship `runtime` was told with, and the runtime ID of the dock it was promised for everybody, 0: none. None:
 /// nothing is told of it.
 pub(super) fn dock_of(runtime: u64) -> Option<(u64, u64)> {
@@ -825,7 +855,12 @@ pub(super) fn tell(sector: u64, [told, modules, attacked, orders, left, trades, 
         let runtime = runtime_of(own);
         if flight.duty == ENDS {
             KEPT.left(runtime);
+            on_ropes::is_free(own, sector);
             count(&ENDED);
+            continue;
+        }
+        if flight.duty == ROPED {
+            keep_load(own, sector, Flight { parent, ..flight });
             continue;
         }
         let (duty, dock) = (flight.duty, leave::runtime_of(flight.dock));
@@ -882,8 +917,9 @@ pub(super) fn enters(ship: Address, space: Address, place: Option<[f32; 16]>) {
     let before = local::sector_key(ship.value());
     if !pilot::is_ship(ship) {
         attention::enters(ship, before, sector);
-        return KEPT.left(runtime); // a wreck on a rope is seen where the rope has it
+        return load_enters(ship, space, sector);
     }
+    fronts::enters(ship);
     struck::enters(ship, before, sector);
     hurt::enters(ship, before, sector);
     might::enters(ship, before, sector);
@@ -905,6 +941,20 @@ pub(super) fn enters(ship: Address, space: Address, place: Option<[f32; 16]>) {
     let dock = stays.map_or(0, |flight| flight.dock);
     let pose = place.unwrap_or(Flight::MIDDLE);
     keep(runtime, sector, Flight { pose, parent: runtime_of(space), duty, dock, ..Flight::NONE });
+}
+
+/// See `enters`: what is no ship comes into the sector `sector`. What hangs on a rope comes behind its tug, which every PC has just put
+/// where it was told: so the load is told to rest there, too, until its owner tells more.
+fn load_enters(load: Address, space: Address, sector: u64) {
+    let runtime = runtime_of(load);
+    KEPT.left(runtime);
+    on_ropes::goes(runtime);
+    if decides(sector) == Decides::Everyone || !on_ropes::is_load(load) {
+        return;
+    }
+    let tug = tows::towed_by(load).and_then(|tug| KEPT.of(tug, sector));
+    let rests = || Flight { pose: Flight::MIDDLE, parent: runtime_of(space), ..Flight::NONE };
+    keep_load(load, sector, tug.unwrap_or_else(rests));
 }
 
 /// How a ship that hangs on `parent` in the dock of one that crosses is told behind the border; `told`: how it was told
@@ -929,7 +979,7 @@ fn takes_along(ship: Address, [before, sector]: [u64; 2]) {
     }
     let found = pieces::under(ship, &FOUND).unwrap_or(0);
     if decides(before) != Decides::Everyone {
-        kids::crosses(&FOUND[..found]);
+        kids::crosses(ship, before, &FOUND[..found]);
     }
     for own in FOUND[..found].iter().filter_map(|own| ship_of(own.get())).filter(|&own| own != ship) {
         let runtime = runtime_of(own);
@@ -1067,9 +1117,10 @@ pub(super) fn ship_of(runtime: u64) -> Option<Address> {
     registry::find(runtime).map(Address::of).filter(|&own| pilot::is_ship(own))
 }
 
-/// The object at `own` is what is left of a ship that was told: X4 says of it that it is none.
+/// The object at `own` is what is left of a ship that was told, or a load on a rope that was: X4 says of it that it is no ship.
 pub(super) fn is_left(own: Address) -> bool {
-    own.offset(component::CREATION_MODE).load_plain::<u32>() == WRECK && KEPT.has(runtime_of(own))
+    let is_wreck = || own.offset(component::CREATION_MODE).load_plain::<u32>() == WRECK;
+    (is_wreck() || on_ropes::has_others() && !pilot::is_ship(own)) && KEPT.has(runtime_of(own))
 }
 
 /// The object at `own` is a ship, or what is left of one that was told.
@@ -1112,6 +1163,7 @@ pub(super) fn is_built(runtime: u64, parent: u64) {
 /// Every PC: from now on somebody decides for the sector `sector`, and it is the same everywhere now.
 pub(super) fn begin(sector: u64) {
     KEPT.forget(sector);
+    on_ropes::ends(sector);
     errands::forget_in(sector);
     worn::begins(sector);
     struck::begins(sector);
@@ -1148,6 +1200,9 @@ pub(super) fn begin(sector: u64) {
                 laps.apart(First::Modules, || worn::begin(sector, key, own));
             }
             stock::settle(own);
+            if let Some(flight) = Some(own).filter(|&own| on_ropes::is_load(own)).and_then(flight_of) {
+                keep_load(own, sector, flight);
+            }
             continue;
         }
         errands::begin(own, runtime, sector);
@@ -1335,6 +1390,10 @@ extern "C" fn seen(object: usize) -> usize {
     }
     let is_kept = IS_ON.load(Relaxed);
     let told = if is_kept { KEPT.of(runtime_of(own), sector) } else { None };
+    // What this PC alone has on a rope is no told thing for the others: nothing is noted of it.
+    if let Some(flight) = told.and_then(|_| on_ropes::without_rope(runtime_of(own))) {
+        return stand_in(own, flight).unwrap_or(object);
+    }
     if SCOPE.get().1 && !UNNOTED.get() && !searched::is_walking() {
         // What X4 is about to read, on every PC.
         if let Some(flight) = told.or_else(|| flight_of(own)) {

@@ -70,6 +70,7 @@
 //! `AGED` steps behind the last reading, all look anew in that step, in the same round, for nothing was put. The mark in flight
 //! has the step of that reading in it, so whoever finds the marks the same finds the same age. Each such look may be twice as old as the
 //! one before: where marks are always late the sector opens all the same. `sown_eq_aged` counts them, the same on every PC.
+//! NOR AS UNLIKE: then all begin with their looks anew, once (`fresh_looks`).
 //! NOR WITH OTHER OCTREES, WHERE ONE LOOK MORE HELPS (`trees_anew`). Each PC says with its mark what it has of the octrees there, and
 //! builds none from then on. Where that was otherwise somewhere the sector opened and all threw them away (`octrees::opens`), but its
 //! ships had flown by them since the last reading, one PC's by a station the others had no octree of. MEASURED (s3-0553h-12-ring3):
@@ -94,9 +95,9 @@ use super::singled::Alone;
 use super::values::Reader;
 use super::{
     PLAN, adrift, again, asks, bays, bends, berths, bodied, books, craft, flies, folk, forts, fought,
-    granted, hangs, known, leave, local, lone, mend, missed, not_compared, octrees, owner_now, parked, pilot,
-    poses, region_things, shots, singled, steered, strewn, sums, timed, touches, travel, turns, wounds,
-    zones,
+    fresh_looks, granted, hangs, holders, known, last_word, leave, left_over, local, lone, mend, missed,
+    not_compared, octrees, owner_now, parked, pilot, poses, region_things, shots, singled, steered, strewn,
+    sums, timed, touches, travel, turns, wounds, zones,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::determinism::creation::runtime_ids::routes_resolve;
@@ -125,7 +126,7 @@ const AGED: u64 = 60;
 const FOR_PLAYERS: u32 = 3;
 /// Sectors that stand at one time, at most: another one opens at once. While nobody is to own a sector every PC hands over
 /// `travel::SIDE_BY_SIDE`, of which few have come this far at the same time.
-const SIDE: usize = 64;
+pub(super) const SIDE: usize = 64;
 /// Readings in a step for one sector that stands, some 4 ms, for so many more sectors one more, and at most: some 15 ms, when
 /// somebody waits for all of them.
 const READINGS: [usize; 3] = [2, 4, 8];
@@ -206,6 +207,8 @@ enum Waits {
     Level,
     /// All are told to look anew, or that it opens.
     Told,
+    /// What the owner has said last of what one PC alone has (`last_word`): then all look anew.
+    Word = 6,
 }
 
 /// In the line of a look (`Stand::note`), behind the last of `Waits`: it was too old to open the sector (`is_aged`), or a player was
@@ -237,6 +240,8 @@ struct Stand {
     behind: u32,
     /// All have looked anew because their octrees were others.
     trees_anew: bool,
+    /// The step its looks began anew in, 0: they did not (`fresh_looks`).
+    anew: u64,
     /// Ships told once more since its hand-over.
     told_anew: usize,
     /// The groups whose ships have a number each in this look, a bit for each; 0: each group has one.
@@ -271,6 +276,10 @@ struct Stand {
     waits: Waits,
     /// the step his patience began in,
     patient: u64,
+    /// how often he has said his last word of it (`last_word`),
+    words: u32,
+    /// and in which step,
+    said: u64,
     /// the slots that have told their lists, bit slot - 1,
     told: u32,
     /// the step he had the last of these in,
@@ -346,6 +355,11 @@ impl Stand {
         if self.flies { self.in_flight } else { self.groups }
     }
 
+    /// So many steps before `tick` was the last reading of this look, or its beginning.
+    fn age(&self, tick: u64) -> u64 {
+        tick.saturating_sub(self.ready.max(self.from))
+    }
+
     /// All groups are read, and its owner has not told his mark.
     fn has_no_mark(&self) -> bool {
         !self.is_close() && !self.is_out && self.waits == Waits::Numbers && self.read[0] == self.read[1]
@@ -386,6 +400,9 @@ struct Doors {
     probes: extern "C" fn() -> u64,
     /// How many times of new offers have been, of ships that never have any.
     offers: extern "C" fn() -> u64,
+    /// For a test's line, and the next one: `left_over`.
+    parts: left_over::PartsFn,
+    shields: left_over::ShieldsFn,
 }
 
 /// See `Doors`; None: nothing is compared, and every sector opens at once.
@@ -553,7 +570,7 @@ pub(super) fn standing() -> impl Iterator<Item = usize> {
 }
 
 /// A player is in the sector `key`. The same on every PC.
-fn is_inside(key: u64) -> bool {
+pub(super) fn is_inside(key: u64) -> bool {
     let mut seats = [(0, 0); PLAYERS_MAX];
     view_points::player_sectors(&mut seats).iter().any(|&(_, seat)| seat == key)
 }
@@ -640,6 +657,7 @@ pub(super) fn begin(place: usize, owner: u32, [objects, ships]: [u32; 2], flies:
         aged: 0,
         behind: 0,
         trees_anew: false,
+        anew: 0,
         told_anew: 0,
         picks: 0,
         things: 0,
@@ -657,6 +675,8 @@ pub(super) fn begin(place: usize, owner: u32, [objects, ships]: [u32; 2], flies:
         is_out: false,
         waits: if is_behind { Waits::Level } else { Waits::Numbers },
         patient: tick,
+        words: 0,
+        said: 0,
         told: 0,
         came: 0,
         ready: 0,
@@ -673,6 +693,7 @@ pub(super) fn begin(place: usize, owner: u32, [objects, ships]: [u32; 2], flies:
     };
     STOOD.fetch_add(1, Relaxed);
     LAIN[at].iter().for_each(|own| own.set(0));
+    holders::begins(key_of(&stand));
     if is_behind {
         STANDS[at].set(Some(stand)); // see `levels`
         return;
@@ -710,6 +731,18 @@ pub(super) fn put(place: usize) {
     }
 }
 
+/// Every PC in the same step: the looks at the sector at `place` begin anew (`fresh_looks`), as behind its hand-over. It gets no whole turn
+/// more for that (`is_whole`).
+fn begins_looks(place: usize) {
+    let Some((at, stand)) = stand_at(place) else { return };
+    let tick = gate::tick();
+    fresh_looks::begun(key_of(&stand), tick);
+    LAIN[at].iter().for_each(|own| own.set(0));
+    let first = Stand { round: 1, aged: 0, behind: 0, trees_anew: false, anew: tick, ..stand };
+    look(at, Stand { patient: tick, words: 0, drifts: 0, ..first }, [0; 2], 0, None);
+    asks_for_bodies(place);
+}
+
 /// Every PC in the same step: the ship with the key `ship`, in the sector at `place`, is told once more (`again`).
 pub(super) fn tells_anew(place: usize, ship: u64) {
     let Some((at, stand)) = stand_at(place) else { return };
@@ -727,7 +760,9 @@ pub(super) fn tells_anew(place: usize, ship: u64) {
 pub(super) fn hears(place: usize, bytes: &[u8]) -> Option<()> {
     let mut from = Reader(bytes);
     let (picks, steps) = ([from.long()?, from.long()?], from.word()?);
-    if picks == [0; 2] {
+    if picks == [0; 2] && steps == fresh_looks::ANEW {
+        begins_looks(place);
+    } else if picks == [0; 2] {
         put(place);
     } else if let Some((at, stand)) = stand_at(place) {
         look(at, stand, picks, steps, None);
@@ -753,6 +788,9 @@ fn look(at: usize, stand: Stand, [picks, things]: [u64; 2], mut steps: u32, met:
         shots::looked(key, gate::tick(), &travel::MET[..met.unwrap_or(0)], is_anew, is_first);
     }
     let [guns, hurt] = [forts::are_in, wounds::are_in].map(|are_in| stand.flies && are_in(stand.round));
+    if stand.flies && !guns {
+        forts::leaves_out(key);
+    }
     let with = [guns, stand.flies && adrift::is_in(), hurt];
     let (ships, made) = list(&ALL[at], &MADE[at], key, [picks, things], met, with);
     CAME[at].iter().for_each(|own| own.set(0));
@@ -761,6 +799,9 @@ fn look(at: usize, stand: Stand, [picks, things]: [u64; 2], mut steps: u32, met:
         touches::begins_anew(&travel::MET[..met.unwrap_or(0)]); // right behind a hand-over or a put
     }
     let are_ships = picks != 0 && things == 0; // what the look before has named holds for one at ships alone
+    if !are_ships {
+        last_word::looks(at);
+    }
     LOOKS.fetch_add(1, Relaxed);
     EACH_ONE.fetch_add((stand.flies && picks | things == 0).into(), Relaxed);
     STANDS[at].set(Some(Stand {
@@ -870,6 +911,9 @@ fn list(
         if !is_ship && strewn::is_shot_at(Address::of(own)) {
             continue; // each PC has those near its own player, and with the opening nobody has any
         }
+        if !is_ship && last_word::leaves_out(Address::of(own), gate::tick()) {
+            continue; // the others hang it as soon as its rock has a body there
+        }
         if with_stations && !is_ship {
             forts::met(&mut stations, Address::of(own));
         }
@@ -969,11 +1013,27 @@ pub(super) const fn at_once(standing: usize, flies: bool) -> usize {
     if own < most { own } else { most }
 }
 
+/// The owner, behind the step a look at all of a sector began in: who holds what there is told in that very step, so it is done
+/// before the look is marked (`travel::may_open`).
+fn tells_holders(tick: u64) {
+    let own = view_points::local_slot_now();
+    let is_new = |stand: &Stand| {
+        stand.owner == own && stand.look != 0 && !stand.is_close() && stand.from == tick && !travel::hurries()
+    };
+    for (_, stand) in stands().filter(|(_, stand)| is_new(stand)) {
+        let key = key_of(&stand);
+        if let Some(count) = under(key) {
+            holders::tells(key, &travel::MET[..count]);
+        }
+    }
+}
+
 /// Every PC after step `tick`: the next ships are read, and the owner does what comes next. Somebody plays in the slots `there`.
 pub(super) fn go(tick: u64, there: u32) {
     if stands().next().is_none() {
         return;
     }
+    tells_holders(tick);
     // One with a player in it first, then in the order they were handed over in.
     let mut lacking = [(true, u64::MAX, 0, 0); SIDE];
     for (at, stand) in stands() {
@@ -1261,6 +1321,10 @@ fn make_one(tick: u64, room: &[Cell<Made>], made: &mut usize, (key, runtime): (u
     }
     GROUP[0].set(runtime);
     make(tick, room, made, key, &GROUP[..1]);
+    if let Some(doors) = DOORS.get().filter(|_| left_over::was_put(key, tick)) {
+        let (halts, _) = fought::with_halts(&GROUP[..1], left_over::NO_HALT, 0);
+        left_over::read(key, halts, doors.parts, doors.shields);
+    }
     folk::note(key, runtime);
 }
 
@@ -1456,7 +1520,7 @@ fn takes(tick: u64, at: usize, slot: u32, bytes: &[u8]) {
     for one in &alone[..named.unwrap_or(0)] {
         stand.named_ends |= helps_alone(&stand, one.key, one.parts, one.is_first);
         stand.named += 1;
-        note_alone(&stand, one.key, one.parts);
+        note_alone(at, &stand, one.key, one.parts);
     }
     let is_no_cell = |own: &Made| !singled::is_cell(own.of);
     let mut are_things = false;
@@ -1478,7 +1542,7 @@ fn takes(tick: u64, at: usize, slot: u32, bytes: &[u8]) {
         stand.ends |= ends;
         if ends || parts >= ZONE && parts != u64::MAX {
             stand.lone += 1;
-            note_alone(&stand, of, parts);
+            note_alone(at, &stand, of, parts);
         } else if ODD[at].iter().take(stand.count).all(|own| own.get() != of) {
             // One with a player in it has room in any case.
             let last = || is_a_players(of).then(|| &ODD[at][MOST_FLYING - 1]);
@@ -1513,10 +1577,13 @@ fn helps_alone(stand: &Stand, of: u64, parts: u64, is_his: bool) -> bool {
     may_come || may_end
 }
 
-/// See `helps_alone`: it is counted, and the log of a test says it.
-fn note_alone(stand: &Stand, of: u64, parts: u64) {
+/// See `helps_alone`, in the sector that stands at `at`: it is counted, and the log of a test says it.
+fn note_alone(at: usize, stand: &Stand, of: u64, parts: u64) {
     let counter = if parts == ZONE { &ZONES } else { &ALONE };
     counter.fetch_add(1, Relaxed);
+    if parts > ZONE {
+        last_word::sees(at, of);
+    }
     LAST_ALONE.store(of, Relaxed);
     if asks::wanted() {
         asks::of_ship(b'~', of, stand.round, parts, u64::from(stand.look));
@@ -1693,13 +1760,20 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
         stand.patient = tick;
         STANDS[at].set(Some(stand));
     }
-    let is_late = is_impatient(tick, stand.patient, stand.flies) || travel::hurries();
+    let are_over = fresh_looks::are_over(tick, stand.anew, stand.words);
+    let is_late = are_over || is_impatient(tick, stand.patient, stand.flies) || travel::hurries();
     let is_drift = stand.tells_each() && only_drifts(&ODD[at], stand.count, key_of(&stand));
     let is_worn = is_drift && stand.drifts >= adrift::ROUNDS;
     let what = match stand.waits {
         Waits::Told => return,
+        Waits::Word if records::are_done_to(stand.said) => {
+            stand.waits = tell(tick, &stand, [0; 2], 0);
+            STANDS[at].set(Some(stand));
+            return;
+        }
+        Waits::Word if !travel::hurries() => return,
         _ if is_late => Do::Open(false),
-        Waits::Puts | Waits::Level => return,
+        Waits::Puts | Waits::Level | Waits::Word => return,
         Waits::Turn if turns::hands_over(stand.place) => {
             stand.waits = tell(tick, &stand, [0; 2], 0);
             STANDS[at].set(Some(stand));
@@ -1733,6 +1807,13 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
             next([others, stand.told], stand.round, is_close, apart, how)
         }
     };
+    let is_otherwise = stand.tells_each() && matches!(what, Do::Put | Do::Closer);
+    let by_test = is_otherwise.then(|| fresh_looks::by_test(stand.age(tick)));
+    let what = match by_test {
+        Some(fresh_looks::Test::Rests) => return,
+        Some(fresh_looks::Test::Opens) => Do::Open(false),
+        _ => what,
+    };
     if what == Do::Open(true) && stand.waits_for_plans(there) {
         return; // its ships are the same, but not yet what people walk by
     }
@@ -1749,8 +1830,9 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
     };
     stand.waits = match what {
         Do::Nothing => return,
-        Do::Open(is_equal) => {
-            let own = open(tick, &stand, is_equal);
+        Do::Open(false) => gives_up(tick, at, &stand),
+        Do::Open(true) => {
+            let own = open(tick, &stand, true);
             if is_worn && matches!(own, Waits::Told) {
                 adrift::leaves();
             }
@@ -1781,8 +1863,13 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
             stand.is_whole = true;
             Waits::Turn
         }
-        Do::Put | Do::Whole => open(tick, &stand, false),
+        Do::Put | Do::Whole => gives_up(tick, at, &stand),
     };
+    if matches!(stand.waits, Waits::Word) && stand.waits != before {
+        let lasts = if stand.flies { PATIENCE_FLYING } else { PATIENCE };
+        let patient = last_word::patient_from(tick, stand.patient, lasts);
+        stand = Stand { words: stand.words + 1, said: tick, patient, ..stand };
+    }
     if stand.waits != before {
         stand.note(tick, stand.waits as u64 + 1);
     }
@@ -1803,10 +1890,30 @@ fn tell(tick: u64, stand: &Stand, [picks, things]: [u64; 2], steps: u32) -> Wait
     Waits::Told
 }
 
+/// The owner finds nothing more that helps the sector of `stand`, which stands at `at`. Is the look he goes by an old one all begin anew,
+/// once (`fresh_looks`). What is out of a field and one PC alone has goes by his last word, and all look once more (`last_word`). When
+/// he has nothing to say the sector opens as it is.
+fn gives_up(tick: u64, at: usize, stand: &Stand) -> Waits {
+    let has_looked = matches!(stand.waits, Waits::Numbers | Waits::Turn) && !travel::hurries();
+    if has_looked
+        && travel::may_open(stand.place, stand.from)
+        && fresh_looks::is_due(stand.age(tick), stand.anew)
+    {
+        return tell(tick, stand, [0; 2], fresh_looks::ANEW);
+    }
+    if has_looked && last_word::says(at, stand.words + 1) != 0 {
+        return Waits::Word;
+    }
+    open(tick, stand, false)
+}
+
 /// The owner opens the sector of `stand`, when nothing told before is on its way still.
 fn open(tick: u64, stand: &Stand, is_equal: bool) -> Waits {
     if !travel::open(stand.place, stand.from, tick, is_equal) {
         return stand.waits;
+    }
+    if !travel::hurries() {
+        fresh_looks::opens(is_equal, stand.age(tick));
     }
     let counter = match (is_equal, stand.round) {
         (false, _) if travel::hurries() => &STALE, // all load one PC's world behind it
@@ -1841,6 +1948,7 @@ pub(super) fn counts_late(place: usize, objects: &[Cell<u64>]) {
 pub(super) fn opens(place: usize) {
     if let Some((at, stand)) = stand_at(place) {
         STEPS_MAX.fetch_max(gate::tick().saturating_sub(stand.since), Relaxed);
+        fresh_looks::opened(gate::tick(), stand.anew);
         plans::opens(&stand.lanes, travel::there());
         STANDS[at].set(None);
     }

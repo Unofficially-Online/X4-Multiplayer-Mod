@@ -127,7 +127,7 @@ def p2p_paths(line, host=1):
 # The split rule's verdict in this client's X4 log (native_gate_syncview.lua M.note_split, 11 Dec): a split that matched
 # again ('healed': the game is in sync) or a real desync ('apart'). The desync report's part 2 (the whole X4 log and the
 # census after the split) waits for 'apart'; a healed split keeps part 1 only (the log window with the parts that differed).
-SYNCVIEW_SPLIT = re.compile(r'SYNCVIEW_SPLIT kind=(checking|healed|apart) start=(\d+) last=(\d+) steps=(\S+)(?: why=(\w+))?')
+SYNCVIEW_SPLIT = re.compile(r'SYNCVIEW_SPLIT kind=(checking|healed|apart|back) start=(\d+) last=(\d+) steps=(\S+)(?: why=(\w+))?')
 
 
 @dataclass
@@ -3884,7 +3884,17 @@ class Flow:
 
     def split_seen(self, kind, start, steps=None, why=None):
         """The split rule's verdict (SYNCVIEW_SPLIT): the page and the chat say a healed split quietly (trouble verdict
-        'healed', split {start, steps}); 'apart' (a real desync) stays. The desync report's part 2 waits for 'apart'."""
+        'healed', split {start, steps}); 'apart' (a real desync) stays. The desync report's part 2 waits for 'apart'.
+        'back' (31 Dec): the split told as apart is equal again: the page and the chat have it as a healed one; its report,
+        the whole of it, is made as of any real desync."""
+        if kind == 'back':
+            with self.lock:
+                self.desync_verdict = 'healed'
+                self.desync_split = {'start': start, 'back': True, **({'steps': steps} if steps is not None else {})}
+            self.log(f'netplay: the split from step {start} is equal again: the game is in sync (its report stays)')
+            if self.desync_tick is not None:
+                self.state.stick(trouble=self.trouble_fields())
+            return
         hold = self.resync_hold
         if hold is not None:
             hold.verdict(kind, start)

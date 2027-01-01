@@ -26,6 +26,17 @@
 //! PC, and the step's word is what it was before. `sown_dc_steers`: how often one threw; `sown_dc_steers_lone`: that for a ship in a
 //! sector with an owner while every PC did what X4 did, so that nothing else would have put the word back. Each PC's own.
 //! `X4MP_SECTOR_STEERS=0` leaves X4 the step's word and counts all the same.
+//!
+//! WHOSE SCRIPT RAN, for the log of a split. X4's scripts that drew stand in a list of the last ones, which every PC writes down when
+//! a game splits (x4lan-script-ring.txt). Since the word is laid anew no steps lead from its first value to its last, so none
+//! counted as drawn, and the list ended with the step in which sectors got owners. MEASURED why that is missed (row 547,
+//! vm2-day0595w4-1, both PCs' lists): the pilot of a laser tower in everybody's sector began his work anew 2.7 seconds early on one PC
+//! alone, and the newest row of a script was 18,000 steps old. So scripts that every PC runs are kept there again: each run in
+//! which X4 drew, and each of their handlers that ran, also without a draw, for it may break off what the pilot is at. The word
+//! `detail` says where in the script it was. The scripts of an owner's sector are left out: they run on one PC.
+//! In `PERF_NEXT`, the same on every PC as far as `sown_dc_all` is: `sown_dc_rows`, rows kept so, above 0 this stands, and
+//! `sown_dc_rows_sum`, made of whose each was, in which step, and where in the script. Those of somebody without a name are not in them.
+//! It changes nothing in the game.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -62,10 +73,18 @@ static STEERS: AtomicU64 = AtomicU64::new(0);
 static STEERS_LONE: AtomicU64 = AtomicU64::new(0);
 /// See `SWITCH`.
 static IS_ON: AtomicBool = AtomicBool::new(true);
+/// So many scopes of scripts within one another are known by their depth; deeper ones leave no row.
+const DEEP: usize = 64;
+/// By the depth of a scope that runs: one more than `ALL` was when it began, 0: not every PC runs its script.
+static BEGAN: [AtomicU64; DEEP] = [const { AtomicU64::new(0) }; DEEP];
+/// Rows kept of scripts every PC runs,
+static ROWS: AtomicU64 = AtomicU64::new(0);
+/// and a number made of them, in no order.
+static ROWS_SUM: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
-    let all = [&LAID, &DREW, &ALL, &SUM, &COURSES, &MODELS, &STEERS, &STEERS_LONE];
+    let all = [&LAID, &DREW, &ALL, &SUM, &COURSES, &MODELS, &STEERS, &STEERS_LONE, &ROWS, &ROWS_SUM];
     all.iter().for_each(|own| own.store(0, Relaxed));
     let mut text = [0u8; 2];
     let length = net::environment_variable(SWITCH, &mut text) as usize;
@@ -94,6 +113,29 @@ pub(crate) fn one_action(run: impl FnOnce()) {
             SUM.fetch_add(lockstep::mix(before.rotate_left(32) ^ after), Relaxed);
         }
     }
+}
+
+/// The scope of a script begins, the one in `depth` others: see `drawn_in`.
+pub(crate) fn scope_begins(depth: u32) {
+    if let Some(own) = BEGAN.get(depth as usize) {
+        let is_all = are_laid() && commands::runs() == Runs::Everyone;
+        own.store(if is_all { ALL.load(Relaxed).wrapping_add(1) } else { 0 }, Relaxed);
+    }
+}
+
+/// In how many actions X4 has drawn since the scope in `depth` others began, None: not every PC runs its script.
+pub(crate) fn drawn_in(depth: u32) -> Option<u32> {
+    let began = BEGAN.get(depth as usize)?.load(Relaxed).checked_sub(1)?;
+    u32::try_from(ALL.load(Relaxed).saturating_sub(began)).ok()
+}
+
+/// The list for a split has a row of `owner`'s script, which ran at `detail` in it.
+pub(crate) fn note_row(owner: u64, detail: u64) {
+    if owner == script_rng::UNMAPPED_OWNER {
+        return; // somebody without a name on every PC: one PC alone can have them (MEASURED, tugs564-0595w14, 2,227 on)
+    }
+    count(&ROWS);
+    ROWS_SUM.fetch_add(lockstep::mix(lockstep::mix(owner ^ gate::tick().rotate_left(40)) ^ detail), Relaxed);
 }
 
 /// The script that runs now is X4's of a course on a player's map.
@@ -191,6 +233,11 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.hex_u64("sown_dc_sum", SUM.load(Relaxed));
     row.u64("sown_dc_courses", COURSES.load(Relaxed));
     row.u64("sown_dc_models", MODELS.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_dc_rows", ROWS.load(Relaxed)).hex_u64("sown_dc_rows_sum", ROWS_SUM.load(Relaxed));
 }
 
 /// The part of the `PERF_NOW` row.

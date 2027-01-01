@@ -178,6 +178,25 @@ class ServerPackage(unittest.TestCase):
         self.assertEqual(self.run_script(package, 'server-mac.command', **there)[0].returncode, 13)
         self.assertEqual(self.run_script(package, 'server-mac.command', '--bottle', 'Two', **there)[1][1], 'Two')
 
+    @unittest.skipIf(os.name == 'nt', 'shell scripts of Linux and macOS')
+    def test_a_mac_stays_awake_while_the_server_runs(self):
+        package, _ = self.build()
+        app, bottles, tools = self.root / 'CrossOver.app', self.root / 'Bottles', self.root / 'bin'
+        self.program(app / 'Contents/SharedSupport/CrossOver/bin/wine')
+        steam = bottles / 'One/drive_c/Program Files (x86)/Steam/steamapps/common/X4 Foundations'
+        steam.mkdir(parents=True)
+        (steam / 'X4.exe').write_bytes(b'MZ')
+        tools.mkdir()
+        (tools / 'caffeinate').write_text(f'#!/bin/sh\necho "$1,$X4MP_SERVER_AWAKE" >> "{self.root}/awake"\nshift\nexec "$@"\n')   # as the Mac's own
+        (tools / 'caffeinate').chmod(0o755)
+        there = {'X4ONLINE_CROSSOVER': str(app), 'X4ONLINE_BOTTLES': str(bottles), 'PATH': f'{tools}:{os.environ["PATH"]}'}
+        for words, more, asked in (('start', {}, 1), ('fresh', {}, 2), ('stop', {}, 2), ('start', {'X4MP_SERVER_AWAKE': '0'}, 2)):
+            with self.subTest(words=words, more=more):
+                done, said = self.run_script(package, 'server-mac.command', words, **there, **more)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn('server-start', said)
+                self.assertEqual((self.root / 'awake').read_text().split(), ['-i,outside'] * asked)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -191,6 +191,20 @@ class FeedTests(unittest.TestCase):
     def written(self):
         return json.loads((Path(self.tmp.name) / 'progress-1.json').read_text(encoding='utf-8'))
 
+    def test_a_server_that_was_stopped_leaves_no_window_behind(self):
+        """STOP SERVER saves by a Resync's steps: the window said for 15 minutes that X4 Online stopped before the game was back."""
+        for stopped, state in ((False, 'failed'), (True, 'closed')):
+            with self.subTest(stopped):
+                self.feed = feed_in(self.tmp.name, self.clock)
+                self.feed.rejoin('host', {'phase': 'saving'}, HOST_INFO)
+                self.clock.go(10, self.feed)
+                self.feed.rejoin('host', {'phase': 'restarting'}, HOST_INFO)
+                self.assertTrue(self.written()['show'])
+                if stopped:
+                    self.feed.event('stopped')
+                self.feed.end({'outcome': 'played', 'ended': 'the game ended'})
+                self.assertEqual(self.written()['state'], state)
+
     def test_the_hosts_restart_from_its_events(self):
         f, c = self.feed, self.clock
         f.rejoin('host', {'phase': 'saving'}, HOST_INFO)

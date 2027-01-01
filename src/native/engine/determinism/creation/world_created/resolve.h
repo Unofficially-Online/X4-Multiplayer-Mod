@@ -123,8 +123,11 @@ static void created_row(unsigned kind, uint32_t tick, uint64_t id, uint64_t pare
     }
     LONG64 index = InterlockedCompareExchange64(&created_row_cursor, 0, 0);
     created_row_t *r = &created_ring[(uint64_t)index % CREATED_LOG];
-    uint64_t ignored;
-    *r = (created_row_t){id, parent, kind, tick, type, ordinal, thread, {0}};
+    uint64_t ignored, number = 0;
+    if (kind != CREATED_ROW_ASSIGN || !object || !created_read(object + 8, &number, 8)) {
+        number = 0;
+    }
+    *r = (created_row_t){id, parent, number, kind, tick, type, ordinal, thread, {0}};
     if (object && created_macro(object, r->macro, &ignored) < 0) {
         strcpy(r->macro, "?");
     }

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,21 @@ class BundledPython(unittest.TestCase):
                 self.assertIn('if exist "%~dp0python\\python.exe" set PY="%~dp0python\\python.exe"', text, name)
                 self.assertNotIn('\r\npython repo', text, name)
                 self.assertIn('%PY% repo\\tools\\', text, name)
+
+
+class Picture(unittest.TestCase):
+    def test_the_icon_holds_every_size_windows_asks_for(self):
+        data = msi.ICON_FILE.read_bytes()
+        kind, count = struct.unpack_from('<2xHH', data)
+        rows = [struct.unpack_from('<BBBBHHII', data, 6 + 16 * i) for i in range(count)]
+        self.assertEqual((kind, [row[0] or 256 for row in rows]), (1, [16, 24, 32, 48, 64, 128, 256]))
+        end = 6 + 16 * count
+        for width, height, _colours, _zero, _planes, bits, size, start in rows:   # one behind the other, to the file's end
+            self.assertEqual((width, bits, start), (height, 32, end))
+            whole = data[start:start + 8] == b'\x89PNG\r\n\x1a\n' if not width else struct.unpack_from('<Iii', data, start) == (40, width, 2 * width)
+            self.assertTrue(whole, width)
+            end += size
+        self.assertEqual(end, len(data))
 
 
 @unittest.skipUnless(msilib and sys.platform == 'win32', 'needs msilib (Windows, Python 3.12 or older)')
@@ -521,6 +537,22 @@ class Installer(unittest.TestCase):
                         process.kill()
                         process.wait(10)
 
+    def test_shortcuts_and_the_list_of_apps_show_our_own_picture(self):
+        for make in (fake_release_kit, fake_kit):
+            with self.subTest(make.__name__), tempfile.TemporaryDirectory() as tmp:
+                make(Path(tmp) / 'kit')
+                made = msi.build(Path(tmp) / 'kit', Path(tmp) / 'o.msi')
+                db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
+                self.assertEqual(self.rows(db, 'SELECT `Name` FROM `Icon`'), [(msi.ICON,)])
+                self.assertEqual(self.rows(db, "SELECT `Value` FROM `Property` WHERE `Property` = 'ARPPRODUCTICON'"), [(msi.ICON,)])
+                shortcuts = self.rows(db, 'SELECT `Target`, `Icon_`, `IconIndex` FROM `Shortcut`')
+                del db
+                remove = [row for row in shortcuts if row[0].endswith('msiexec.exe')]
+                self.assertEqual([row[1] for row in remove], [''])   # Windows Installer's own, which it starts
+                ours = [row[1:] for row in shortcuts if row not in remove]
+                self.assertTrue(ours)
+                self.assertEqual(set(ours), {(msi.ICON, '0')}, shortcuts)
+
     def test_a_release_kit_becomes_x4_online(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -553,10 +585,12 @@ class Installer(unittest.TestCase):
             pythonw = '[INSTALLDIR]python\\pythonw.exe'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Directory_`, `Name`, `Target`, `Arguments` FROM `Shortcut`')),
                              [('DesktopFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),   # zero restarts
+                              ('INSTALLDIR', 'X4HELP|X4 Online (helper)', pythonw, '"[INSTALLDIR]helper.pyw" --quiet'),
                               ('INSTALLDIR', 'X4INST|X4 Online (installed)', pythonw,
                                '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'),
                               ('ProgramMenuFolder', 'X4ONFIX|X4 Online (repair Steam Play)', pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam'),
-                              ('ProgramMenuFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw"'),
+                              # 31 Dec: this one started the helper alone, which runs already: a click on it did nothing
+                              ('ProgramMenuFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
                               ('ProgramMenuFolder', 'X4ONPLAY|X4 Online (play)', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
                               ('ProgramMenuFolder', 'X4ONREM|Remove X4 Online', '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
                               ('ProgramMenuFolder', 'X4ONSEC|X4 Online (second window)', pythonw, '"[INSTALLDIR]second.pyw"')])
@@ -575,7 +609,7 @@ class Installer(unittest.TestCase):
                               ('SetKitPythonDefault', '[KITPYTHON_DEFAULT]'),
                               ('SetKitPythonSaved', '[KITPYTHON_SAVED]'),
                               ('ShowInstalled', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (installed).lnk"'),
-                              ('StartHelper', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]X4 Online.lnk"'),
+                              ('StartHelper', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (helper).lnk"'),
                               ('StopHelper', run + ' --remove'),
                               ('UninstallHelper', run + ' --remove --uninstall --ui [UILevel]')])
             # RestoreInstallDir restores SAVED_INSTALLDIR unless CLI INSTALLDIR=... was explicitly passed
@@ -721,7 +755,7 @@ class Installer(unittest.TestCase):
                     # PlayOnlineDesktop shortcut uses the Permanent component; Start menu shortcuts stay in INSTALLDIR
                     shortcut_comps = dict(self.rows(db, 'SELECT `Shortcut`, `Component_` FROM `Shortcut`'))
                     self.assertEqual(shortcut_comps['PlayOnlineDesktop'], msi.DESKTOP_SHORTCUT_COMPONENT)
-                    for other_key in ('PlayProfileMenu', 'HelperMenu', 'RemoveMenu', 'FixSteamMenu', 'InstalledWindow'):
+                    for other_key in ('PlayProfileMenu', 'HelperMenu', 'HelperOnly', 'RemoveMenu', 'FixSteamMenu', 'InstalledWindow'):
                         self.assertEqual(shortcut_comps[other_key], 'INSTALLDIR', other_key)
                     # AppSearch runs before CostFinalize and RemoveExistingProducts so DESKTOP_SHORTCUT_EXISTS is known first
                     seq = numbers_of(db)

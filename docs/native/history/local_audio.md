@@ -65,3 +65,30 @@ cluster data lookup 0x7aeaa0, 0x9f9250's first bytes, the sound start (shared wi
 text. Each patched site lies inside one 16-byte block, so one compare-and-swap writes it. The patches are installed
 by `gate.local_audio(1)` before the first tick on the frame thread, checked every gate frame (stop 256) and restored
 at the stop. A fault in the cluster walk ends the walk on this client (walk_faults), not the session.
+
+## 31 Dec 2026: a gate's sound again and again
+
+A player heard the sound of the gate many times at one jump (0.29.9.2, sectors shared out between the PCs).
+
+READ in X4 9.00: the gate's pass 0x5ce690 posts the crossing (WarpEvent), flashes the player's cockpit and starts
+`gate_flythrough` at the passing ship (the sound start 0x14e94f0, called at 0x5cf2f2), for any ship, while the entry gate
+is fully simulated. Nothing in it remembers a ship it has taken, for the ship is gone in the next step. It is asked in
+every step in which the ship touches the gate's disc (Gate slot 1068), and in every step in which a player's ship is at the
+end of a highway that ends at a gate (0xd85700). X4's sound system refuses a repeat only within 0.01 s.
+
+With shared sectors a crossing out of a sector that one PC works out waits until every PC has its record
+(`perf/sector_owner/leave.rs`), and the ship stays at the gate for so long. MEASURED in that player's log: 2, 3, 1, 2, 31, 21
+and 13 passes of his ship at seven jumps (`transit=`), the last three from a highway, about 1.1 s of steps for the 31; the
+cockpit's flash was started as often. NOT MEASURED: that each pass started the sound; no row named it.
+
+`p2_sensory/gate_sound.rs`: the call at 0x5cf2f2 is ours on every PC, and starts the sound for a ship's first pass only. A
+pass less than 2 s of game time behind the ship's last one is the same again, so the wait may be of any length, for this
+or another reason. `pilot_transit` goes by the same rule for the flash of players 2 to 8. 16 ships are remembered; one
+more, or one whose ID or time cannot be read, is heard at each pass as before. Each PC decides for itself; nothing of the
+simulation is written. X4MP_GATE_SOUND=0: as before, still counted.
+
+LOCAL_AUDIO, each PC's own: `gate_sound=<switch>/<passes>/<heard>/<kept silent>/<the longest run of passes of one ship>`,
+`gate_sound_own=<passes of the ship this PC's player is in>/<heard>`; `sense=1023/0`: all ten hooks stand.
+
+Left as they are: player 1's own flash (X4's branch, 0x5cf033), the gate's own effect and the event of an entered gate,
+all of them once a pass.

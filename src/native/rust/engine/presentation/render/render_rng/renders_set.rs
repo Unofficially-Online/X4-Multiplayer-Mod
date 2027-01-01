@@ -219,15 +219,14 @@ pub fn move_wrapped(object: Opaque) {
         }
         let slot10_end = os::performance_counter();
         if slot10_end >= slot10_start {
-            crate::perf::step_breakdown::record_phase_qpc(
-                crate::perf::step_breakdown::Phase::Render,
-                (slot10_end - slot10_start) as u64,
-            );
+            crate::perf::step_breakdown::record_picture((slot10_end - slot10_start) as u64);
         }
+        crate::perf::step_parts::picture_ends();
         return;
     }
     let map = Address::new(image::load_value::<usize>(&universe_id::global::MAP));
     let inserts =
         if map.is_null() { None } else { Word::at(map.offset(universe_id_map::proposed::INSERT_COUNT)) };
     execute(original, object, word, inserts);
+    crate::perf::step_parts::picture_ends();
 }

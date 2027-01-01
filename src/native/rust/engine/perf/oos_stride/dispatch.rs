@@ -9,6 +9,7 @@ use x4::{Address, Cell, Component, Row, gate, net, os, tls};
 
 use crate::perf::sector_owner::{self, Decides};
 
+use super::given_back;
 use super::sites::{
     self, Eco4Fn, IDX_BODY_PASS, IDX_CLUSTER_MOVE, IDX_CONV_MOVE, IDX_DUE_EVENTS, IDX_ECO1, IDX_ECO2,
     IDX_ECO3, IDX_ECO4, IDX_END_UFU, IDX_PHYS_STEP, IDX_POST_BC, IDX_POST_PC, IDX_RELEASE_LIST,
@@ -772,6 +773,7 @@ fn move_sector(sector_ptr: usize) {
                 && !sector_owner::full_pace::moves(sector_key, sector_rid)
             {
                 OOSH_S_SKIP.fetch_add(1, Relaxed);
+                sector_owner::triggers::left_out(sector_key, sector_rid, false);
                 return;
             }
             decides = sector_owner::decides(sector_key);
@@ -799,6 +801,9 @@ fn move_sector(sector_ptr: usize) {
                 sector_owner::flies::moves(sector_key);
             }
             if stands || somebody_dies {
+                if decides == Decides::Here && !is_so {
+                    sector_owner::triggers::left_out(sector_key, sector_rid, true);
+                }
                 return;
             }
             owned_key = sector_key;
@@ -863,15 +868,19 @@ extern "C" fn cluster_move_hook(cluster_ptr: usize) {
     SLOT_NS[SLOT_CL].fetch_add(os::now_ns().saturating_sub(t0), Relaxed);
 }
 
-/// Detour for `ReleaseList` (`s3_rel`): runs `X4MP_AI_BUDGET` pre-AI pass and marks `REL_END_NS`.
+/// Detour for `ReleaseList` (`s3_rel`): X4's walk under its own lock (`given_back`); runs `X4MP_AI_BUDGET` pre-AI pass and marks
+/// `REL_END_NS`.
 extern "C" fn release_list_hook(list_ptr: usize) {
+    let walk = || {
+        given_back::walk_alone(Address::new(list_ptr), || sites::original_unary(IDX_RELEASE_LIST)(list_ptr));
+    };
     if !gate::on_frame_thread() {
-        sites::original_unary(IDX_RELEASE_LIST)(list_ptr);
+        walk();
         return;
     }
     let spike_on = super::spike_threshold_now() != 0;
     let t0 = if spike_on { os::now_ns() } else { 0 };
-    sites::original_unary(IDX_RELEASE_LIST)(list_ptr);
+    walk();
     if sector_owner::requested() {
         sector_owner::clock::count(sector_owner::clock::Part::Hold, sector_owner::hold::before_scripts);
     }

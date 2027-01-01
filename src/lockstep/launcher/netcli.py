@@ -298,12 +298,12 @@ SERVER_STATE = Path('.local') / 'server'   # below the kit's repository folder: 
 def run_server(args, width, height, request):
     """x4ls server: goes on with this lane's last game from its newest save, else (or with --new, --continue) a new one, and keeps
     it (serverkeep.py). --stop and --restart speak to the server that runs in this lane."""
-    from . import serverkeep
+    from . import serverkeep, stayawake
     state = session.ROOT / SERVER_STATE
     if args.stop or args.restart:
         word, asked_at = ('STOP' if args.stop else 'RESTART'), time.time()
         serverkeep.ask(state, args.lane, word)
-        answer = serverkeep.wait_answer(state, args.lane, asked_at)
+        answer = serverkeep.wait_answer(state, args.lane, asked_at, word=word)
         if answer is None:
             serverkeep.request_path(state, args.lane).unlink(missing_ok=True)
         print(json.dumps(answer or {'word': word, 'what': 'no answer'}), flush=True)
@@ -313,7 +313,8 @@ def run_server(args, width, height, request):
     shape = {'slots': args.slots, 'public': bool(args.public), **({'name': args.name} if args.name else {})}
     keep = serverkeep.ServerKeep(state, args.lane, shape=shape)
     own = bool(args.new or getattr(args, 'continue_save', None) or getattr(args, 'milestone', None))
-    result = serverkeep.run(lobby_options(args, width, height, request), keep, first=not own)
+    with stayawake.held(lambda text: print(text, flush=True)):   # a PC that sleeps ends the game for everybody in it
+        result = serverkeep.run(lobby_options(args, width, height, request), keep, first=not own)
     # only this of the result: the rest names the game's code, its secret at the lobby server and addresses, and people send this log
     print(json.dumps({k: result[k] for k in ('outcome', 'ended', 'error') if result.get(k)}, indent=2, default=str))
     return 0 if result.get('outcome') in ('played', 'closed') else 1

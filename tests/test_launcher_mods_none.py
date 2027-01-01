@@ -75,6 +75,8 @@ class NoModPicked(unittest.TestCase):
             for key in base:
                 if isinstance(mine.get(key), str) and isinstance(base[key], str) and not dlc_rows.search(base[key]):
                     mine[key] = dlc_rows.sub('', mine[key])
+            # a third one (26 Dec): a start that needs a DLC names it, for the Host form keeps that DLC on
+            self.assertEqual([row.pop('dlc', None) for row in mine['host_starts']], [None, None, None, 'ego_dlc_split'])
             for key in sorted(base):
                 with self.subTest(part=key):
                     self.assertEqual(mine[key], base[key])

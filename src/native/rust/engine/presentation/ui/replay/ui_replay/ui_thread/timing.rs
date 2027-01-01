@@ -3,6 +3,8 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::{Row, os, thread};
 
+use crate::perf::step_parts::{self, Part};
+
 /// Launch time charged to the step.
 static LAUNCH: AtomicU64 = AtomicU64::new(0);
 /// Tail spent at the fixed rendezvous.
@@ -131,6 +133,7 @@ pub(super) fn joined(span: Span, start: u64, sent: u64, join: u64, early: bool, 
     let launch = sent.saturating_sub(start);
     LAUNCH.fetch_add(launch, Relaxed);
     WAIT.fetch_add(wait, Relaxed);
+    step_parts::add(Part::MenusWait, wait);
     WORK.fetch_add(span.end.saturating_sub(span.start), Relaxed);
     OVERLAP.fetch_add(overlap(span, sent, join), Relaxed);
     EARLY.fetch_add(u64::from(early), Relaxed);

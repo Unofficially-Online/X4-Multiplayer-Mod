@@ -604,7 +604,7 @@ function UI.report_notices(state)
     local words = steps <= 1 and ('One step differed at step ' .. tostring(split.start or trouble.tick) .. ' and matched again')
       or (steps .. ' steps differed from step ' .. tostring(split.start or trouble.tick) .. ' and matched again')
     local code = trouble.report == 'sent' and type(trouble.code) == 'string' and trouble.code ~= '' and
-      (' A small record went to the developers (code ' .. trouble.code .. ').') or ''
+      ((split.back and ' A report' or ' A small record') .. ' went to the developers (code ' .. trouble.code .. ').') or ''
     out[#out + 1] = {words .. ': the game is in sync.' .. code, 'text_normal'}
   elseif type(trouble) == 'table' and trouble.kind == 'desync' then
     local step = tostring(trouble.verdict == 'apart' and type(trouble.split) == 'table' and trouble.split.start or trouble.tick)
@@ -956,6 +956,11 @@ function UI.resync_text(s, host, asked)
     return 'Resync running...', 'text_warning'
   end
   if s.flagged then
+    if s.by_itself then   -- the host's launcher does it (rejoin.py)
+      return 'Out of sync: the game resyncs by itself after ' .. tostring(s.by_itself) .. ' minutes, ' .. (host and 'or now when you press Resync'
+        or s.server and 'or now when a player types /resync in the chat' or 'or sooner when the host does it')
+        .. ' (it is saved and loaded again for everyone, about 2 minutes).', 'text_warning'
+    end
     -- nothing restarts by itself (rejoin.py): the host presses Resync when ready, the others ask the host
     return host and 'Out of sync: press Resync when you are ready (the game is saved and loaded again for everyone, about 2 minutes).'
       or 'Out of sync: only the host can resync. Ask the host to resync when ready (about 2 minutes for everyone).', 'text_warning'
@@ -1076,7 +1081,7 @@ end
 -- like last time where the game breaks"): every player back in the newest save of the session, no save of now. On the
 -- session page (the host) it asks first: the second press within the probe's RESYNC_ASK_S restarts. On the ended page
 -- (UI.restart_ended) every player reads who can restart, and the host's one press restarts (the session is over already).
-UI.RESTART_TIP = 'Every player comes back in the newest save of this game: about 3 minutes, X4 closes and comes back by itself'
+UI.RESTART_TIP = 'Every player comes back in the newest save of this game: X4 closes and comes back by itself'
 function UI.restart_save(s)
   return s.when and ('the save of ' .. tostring(s.when)) or 'the last save'
 end

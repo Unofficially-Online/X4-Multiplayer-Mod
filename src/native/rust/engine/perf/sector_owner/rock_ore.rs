@@ -214,9 +214,9 @@ fn notes(key: u64, much: u32) {
 
 /// Do a record: every PC in the same step, the owner too.
 pub(super) fn go(_: u32, _: u8, numbers: &Numbers) {
-    let &[key, much, _, what, ..] = numbers;
+    let &[key, much, _, what, end, look, falls, _] = numbers;
     if what == broken_ore::PIECE {
-        return broken_ore::has(key, much as u32);
+        return broken_ore::has(key, much as u32, [end, look, falls]);
     }
     notes(key, much as u32);
     if let Some(rock) = leave::here(key) {

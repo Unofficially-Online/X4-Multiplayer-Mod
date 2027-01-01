@@ -22,7 +22,23 @@
 //! was to have it made. It ends on every PC that has it, in the same step, when it is empty there; if not, once more behind
 //! the next look. This is a net, too: `sown_lone_zones` counts the records, the same on every PC, and above 0 a turn has left
 //! a zone out, which is a fault of ours.
-//! Not covered: a zone that is not empty behind both. The sector opens out of step then, as before, and says so.
+//! A SHIP IN SUCH A ZONE GOES OUT OF IT FIRST (row 616). MEASURED (r60on-dayBr-0595w26-1, both logs): a sector was PC 1's
+//! from 20,643 to 26,290. X4 let an empty zone of it go there in 23,702; the others keep theirs until the owner's next turn
+//! says so, and that came in 25,778. In 25,445 player 1 asked for a new ship, which hung in that zone on PC 2 and in another
+//! one on PC 1. Three turns and a piece put it into the right one on PC 2, and it was back in the old one each time, behind
+//! the piece two steps later, by X4. Both looks found the zone, its end was told twice, and it stayed for that ship: the
+//! sector opened loud, and the game parted in that step. So in the step such a zone is to end each ship in it goes into the
+//! zone its owner told for it, where it is in the world, and then the zone ends: on every PC that has it, in one step. X4 can
+//! take none of them back into a zone that is gone. What is otherwise of the ship by then the next look finds, as of any
+//! other; what drifts in it goes out by the list of its round (`adrift`), and the zone ends when that is told once more. AND
+//! SO IT IS WHEN A TURN SAYS THAT A ZONE IS GONE (`zones::gone`), some 500 steps sooner in that game: the ship of a player is
+//! told all the time where it is (`flown`). `sown_lone_zones_out`: ships that went out so behind a look;
+//! `sown_lone_zones_turned`: behind a turn; `sown_lone_zones_held`: how often one could not, for nothing was told of it by
+//! then, or just that zone: each PC's own. `X4MP_LONE_ZONES_CLEAR=0`, the same on every PC: such a zone stays, as before.
+//! `X4MP_TEST_LONE_ZONE=1`, for a test only: in the step a sector is handed over every PC but its owner's makes a zone around each
+//! player's ship in it, which nobody else has, and the ship hangs in that. `sown_lone_zones_test`: how many.
+//! Not covered: a zone in which something else is behind both looks, or a ship of `_held`. The sector opens out of step then,
+//! as before, and says so.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -31,16 +47,24 @@ use x4::data::{
     collectable_ammo, collectable_blueprints, collectable_data, collectable_shield_restore,
     collectable_wares, component, mine, nav_beacon, resource_probe, satellite, ship, ship_macro_data, zone,
 };
-use x4::{Address, Cell, Row, guard, image, net};
+use x4::{Address, Cell, Row, gate, guard, image, net};
 
 use super::ahead::now;
 use super::events::count;
 use super::records::{self, Numbers};
-use super::{jumps, leave, local, pilot, zones};
+use super::{bays, built, flown, hangs, jumps, leave, local, open_zones, pieces, pilot, put_down, told, zones};
+use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::players::factions::faction_present;
+use crate::players::missions::mission_owners;
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SECTOR_LONE";
+/// The other one, for the ships in a zone that is to end.
+const CLEARS: &CStr = c"X4MP_LONE_ZONES_CLEAR";
+/// See the head.
+const TEST: &CStr = c"X4MP_TEST_LONE_ZONE";
+/// Ships that go out of one zone, at most; where more are in it, it stays.
+const SHIPS: usize = 64;
 /// What the record of a death has in the place of 'it is a ship' when it is about such a thing.
 pub(super) const ALONE: u64 = 3;
 /// The same for a zone, and
@@ -133,6 +157,18 @@ static ZONES_HERE: AtomicU64 = AtomicU64::new(0);
 static ZONES_LEFT: AtomicU64 = AtomicU64::new(0);
 /// The last one, the same on every PC.
 static LAST_ZONE: AtomicU64 = AtomicU64::new(0);
+/// See `CLEARS`.
+static IS_CLEARED: AtomicBool = AtomicBool::new(true);
+/// Ships that went out of such a zone before it ended,
+static OUT: AtomicU64 = AtomicU64::new(0);
+/// those that did behind a turn,
+static TURNED: AtomicU64 = AtomicU64::new(0);
+/// and how often one could not: each PC's own.
+static HELD: AtomicU64 = AtomicU64::new(0);
+/// See `TEST`.
+static IS_TEST: AtomicBool = AtomicBool::new(false);
+/// Zones that were made for the test.
+static TESTED: AtomicU64 = AtomicU64::new(0);
 /// Ends that were told: the same on every PC. MUST STAY 0.
 static ENDED: AtomicU64 = AtomicU64::new(0);
 /// Those of them this PC had, which ended here,
@@ -151,8 +187,12 @@ pub(super) fn forget() {
     let mut text = [0u8; 4];
     let length = net::environment_variable(SWITCH, &mut text) as usize;
     IS_ON.store(text.get(..length) == Some(b"1"), Relaxed);
+    let length = net::environment_variable(CLEARS, &mut text) as usize;
+    IS_CLEARED.store(text.get(..length) != Some(b"0"), Relaxed);
+    let length = net::environment_variable(TEST, &mut text) as usize;
+    IS_TEST.store(text.get(..length) == Some(b"1"), Relaxed);
     SEEN.iter().for_each(|own| own.set(None));
-    let zones = [&ZONES, &ZONES_HERE, &ZONES_LEFT, &LAST_ZONE];
+    let zones = [&ZONES, &ZONES_HERE, &ZONES_LEFT, &LAST_ZONE, &OUT, &TURNED, &HELD, &TESTED];
     [&ENDED, &HERE, &STAYED, &LAST].into_iter().chain(zones).for_each(|own| own.store(0, Relaxed));
     LAST_SORT.store(0, Relaxed);
 }
@@ -255,7 +295,70 @@ pub(super) fn zone_ends(key: u64, numbers: &Numbers) {
             && local::sector_key(own.value()) == numbers[SECTOR]
     };
     if let Some(own) = leave::here(key).filter(is_there) {
+        clear(own, key, numbers[SECTOR], &OUT);
         count(if zones::end_alone(own) { &ZONES_HERE } else { &ZONES_LEFT });
+    }
+}
+
+/// Where a ship goes that is in the zone `own` and was `told` in something: into that, when it is another zone that `is_here`.
+pub(super) fn goes_to(own: u64, told: Option<u64>, is_here: impl Fn(u64) -> bool) -> Option<u64> {
+    told.filter(|&told| told != own && is_here(told))
+}
+
+/// Every PC but the owner's, in the step of his turn: he has the zone at `own` no longer, and something is in it here.
+pub(super) fn turned(own: Address) {
+    if let Some(key) = leave::key_by_all(hangs::runtime_of(own)) {
+        clear(own, key, local::sector_key(own.value()), &TURNED);
+    }
+}
+
+/// The live zone at `own` with the key `key`, in the sector with the key `sector`, is to end in this step: see the head. Each
+/// ship that goes counts in `out`.
+fn clear(own: Address, key: u64, sector: u64, out: &AtomicU64) {
+    if !IS_CLEARED.load(Relaxed) {
+        return;
+    }
+    let mut ships = [Address::NULL; SHIPS]; // X4's list changes with each that goes
+    let inside = built::children(own).filter(|&own| pilot::is_ship(own));
+    let many = ships.iter_mut().zip(inside).map(|(to, ship)| *to = ship).count();
+    let name = |own: Address| leave::key_by_all(hangs::runtime_of(own));
+    for &ship in &ships[..many] {
+        let told = told::parent_told(ship, sector).flatten().and_then(name);
+        let keys = name(ship).zip(goes_to(key, told, bays::is_zone)).map(|(ship, zone)| [ship, zone]);
+        count(if keys.is_some_and(|keys| goes(ship, keys)) { out } else { &HELD });
+    }
+}
+
+/// The live `ship` goes into a zone, both by their keys, where it is in the world. False: it can not.
+fn goes(ship: Address, [key, zone]: [u64; 2]) -> bool {
+    let is_ours = view_points::player_ship_addr(view_points::local_slot_now()) == Some(ship);
+    let put = || {
+        if is_ours {
+            // No piece moves that one; and X4 asks for its player's ship then, as in `moors`.
+            mission_owners::as_player(1, || pieces::moors(key, zone)).flatten()
+        } else {
+            pieces::into_place(key, zone)
+        }
+    };
+    let before = local::is_written(); // a turn is being taken in, or not
+    guard::finally(put, || local::written(before)) == Some(1)
+}
+
+/// Every PC in the step the sector `sector` is handed over in, which `slot` works out: see `TEST`.
+pub(super) fn handed(sector: u64, slot: u32) {
+    if !IS_TEST.load(Relaxed) || slot == view_points::local_slot_now() {
+        return;
+    }
+    let Some(space) = leave::here(sector) else { return };
+    let ships = (1..=PLAYERS_MAX as u32).filter_map(view_points::player_ship_addr);
+    for ship in ships.filter(|own| local::sector_key(own.value()) == sector) {
+        let key = leave::key_by_all(hangs::runtime_of(ship));
+        if let Some((key, flight)) = key.zip(flown::flight_in_space(ship, space)) {
+            let at = [flight.pose[0], flight.pose[1], flight.pose[2]];
+            let zone = put_down::name_at(gate::tick(), sector, at);
+            open_zones::make(zone, sector, at);
+            TESTED.fetch_add(goes(ship, [key, zone]).into(), Relaxed);
+        }
     }
 }
 
@@ -273,6 +376,12 @@ pub(super) fn newer_fields(row: &mut Row<'_>) {
     row.u64("sown_lone_zones_here", ZONES_HERE.load(Relaxed));
     row.u64("sown_lone_zones_left", ZONES_LEFT.load(Relaxed));
     row.hex_u64("sown_lone_zone", LAST_ZONE.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_lone_zones_out", OUT.load(Relaxed)).u64("sown_lone_zones_held", HELD.load(Relaxed));
+    row.u64("sown_lone_zones_turned", TURNED.load(Relaxed)).u64("sown_lone_zones_test", TESTED.load(Relaxed));
 }
 
 /// The part of the `PERF_UNLIKE` row.

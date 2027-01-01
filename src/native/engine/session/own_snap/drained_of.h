@@ -18,6 +18,16 @@
  * groups alone through a put and a whole turn, 12,080 to 12,408, and 2ab43 opened loud. Every part with a group has its value in
  * `health`, which was alike, so no part had this one (by that rule, not seen in the log). Nobody can hit it any more, so it fills
  * up. A put writes it down as full, as X4 does, on every PC, for a player's ship as well: nothing shows it.
+ * A PART WITHOUT A NAME FOR ALL PCs has no record. If one points to such a group it can be hit, and a put fills it all the same:
+ * nobody tells its value, so each PC would go on with its own. That is a gift to whoever flies the ship, the same on every PC.
+ * MEASURED (volley438b-0595v-touch0): of 10 and 9 groups filled the last was in player 1's own ship; whether there are such
+ * parts no log said. sown_dz_untold counts them (x4sown_shield_looks); above 0 the value has to be told under the group's
+ * name (share-audit).
+ * FULL WHATEVER THIS PC HAD IN IT: until 1 January one that nothing recharges was written down as empty where it was worn and stayed
+ * full where it was full, so the put itself left it unlike. MEASURED (aimed526-0595w9, lines r and ', six looks from 3,411 to
+ * 3,622): of player 1's own ship 92dab two groups had 0 of 31,200 and 0 of 24,000 on PC 1 and were full on PC 2, nothing else of it
+ * was unlike, and 98fcb opened loud; the put had written down four such groups on PC 1 and one on PC 2. What PC 1 had in the two
+ * before it no log says (INFERENCE).
  * X4MP_LOOSE_SHIELDS=0 (unset: 1): such a group stays as it is, for a counter-proof. Every client needs the same. */
 
 /* The shield groups of one container, at most: as the join reads them. */
@@ -45,6 +55,21 @@ static int own_snap_is_drained(uint64_t most) {
     return room < OWN_SNAP_DRAINED_LEAST && room > -OWN_SNAP_DRAINED_LEAST;
 }
 
+/* What `group`, which may have `most`, has when it is full, as X4 works it out (shield_full_at); 0: it has room for nothing. */
+static uint64_t own_snap_group_full(const unsigned char *group, uint64_t most) {
+    const unsigned char *modifiers = NULL;
+    float more = 1.0f;
+    double room = 0.0;
+    uint64_t is = 0;
+    if (!join_read(group + JOIN_SHIELD_MODS, &modifiers, 8) || (modifiers && !join_read(modifiers + 0x18, &more, 4))) {
+        return 0;
+    }
+    memcpy(&room, &most, 8);
+    room = (double)more * room;
+    memcpy(&is, &room, 8);
+    return own_snap_is_drained(is) ? 0 : is;
+}
+
 /* No part of the state points to `group`, nor does one of its own generators, which may have no name. */
 static int own_snap_is_loose(const unsigned char *group, const own_snap_groups *held) {
     uintptr_t generators[2] = {0, 0};
@@ -67,10 +92,11 @@ static int own_snap_is_loose(const unsigned char *group, const own_snap_groups *
     return 1;
 }
 
-/* Of the list from `first` to `end`: nothing is in a group without a generator that works, but if it is a player's ship and a part
- * still points to it; and one that is loose is full, or empty where nothing comes back. How many were otherwise: the first of
- * `put` those without a generator, the second the others. */
-static void own_snap_drains(uintptr_t first, uintptr_t end, const own_snap_groups *held, int is_players, uint64_t put[2]) {
+/* Of the list from `first` to `end`, which `ship` has: nothing is in a group without a generator that works, but if it is a
+ * player's ship and a part still points to it; and one that is loose is full, whatever it had and whether anything comes back. How
+ * many were otherwise: the first of `put` those without a generator, the second the others. */
+static void own_snap_drains(const unsigned char *ship, uintptr_t first, uintptr_t end, const own_snap_groups *held, int is_players,
+                            uint64_t put[2]) {
     const double some_day = 1e300;
     for (uintptr_t at = first; at < end; at += 8u) {
         unsigned char *group = NULL;
@@ -85,14 +111,19 @@ static void own_snap_drains(uintptr_t first, uintptr_t end, const own_snap_group
             continue;
         }
         const int is_drained = own_snap_is_drained(most);
-        if (!(is_drained && !is_players) &&
-            !(own_snap_env_flag("X4MP_LOOSE_SHIELDS", &own_snap_loose_want, 1) && own_snap_is_loose(group, held))) {
+        if (!full) {
+            to[0] = is_drained ? 0 : own_snap_group_full(group, most);
+            to[1] = 0;
+        }
+        if (has[0] == to[0] && has[1] == to[1]) {
             continue;
         }
-        if (!full) {
-            to[0] = to[1] = 0;
+        const int is_loose =
+            own_snap_env_flag("X4MP_LOOSE_SHIELDS", &own_snap_loose_want, 1) && own_snap_is_loose(group, held);
+        if (is_loose) {
+            x4sown_shield_looks((uintptr_t)ship, (uintptr_t)group);
         }
-        if (has[0] != to[0] || has[1] != to[1]) {
+        if ((is_drained && !is_players) || is_loose) {
             memcpy(group + JOIN_SHIELD_VALUE, &to[0], 8);
             memcpy(group + JOIN_SHIELD_CHANGED, &to[1], 8);
             put[!is_drained]++;
@@ -125,7 +156,7 @@ static void own_snap_drained_rest(const join_tables *t) {
         uintptr_t all[2] = {0, 0};
         if (own_snap_shield_list(object, all)) {
             const uint64_t before = put[0] + put[1];
-            own_snap_drains(all[0], all[1], &held, own_snap_is_players(object), put);
+            own_snap_drains(object, all[0], all[1], &held, own_snap_is_players(object), put);
             last = put[0] + put[1] > before ? t->health[i].portable : last;
         }
     }

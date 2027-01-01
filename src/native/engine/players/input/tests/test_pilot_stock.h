@@ -263,6 +263,21 @@ static void test_pstk_codec(void) {
     assert(pstk_decode(b, n, &d) && d.count == 3 && d.capture16 == 0x0102 && d.cursor[0] == 0.5f &&
            d.cursor[2] == -1.0f && d.events[1].kind == PSTK_STATE && d.events[1].id == 0x11 &&
            d.events[1].value == 1 && d.events[2].value == test_pstk_bits(0.75f));
+    /* A menu's edge with the answer of its player's own PC beside it: slots 2..N; nothing above it, and no other kind. */
+    for (unsigned v = 0; v < 5; v++) {
+        r.events[0].value = v;
+        n = pstk_encode(&r, b);
+        assert(pstk_decode(b, n, &d) == (v <= (1u | PSTK_SPACE_HELD)));
+        if (v <= (1u | PSTK_SPACE_HELD)) {
+            d.count = 1;
+            d.flags = 0;
+            assert(d.events[0].value == v && pstk_slot_record_ok(&d, 2) && pstk_slot_record_ok(&d, 1) == (v < 2));
+        }
+    }
+    r.events[0].value = 1;
+    r.events[1].value = PSTK_SPACE_HELD;
+    n = pstk_encode(&r, b);
+    assert(!pstk_decode(b, n, &d));
     /* The wire test vector of tests/test_native_gate_inputs.py (STOCK). */
     memset(&r, 0, sizeof(r));
     r.flags = PSTK_FLAG_ACTIVE;
@@ -1983,15 +1998,36 @@ static void test_pilot_stock(void) {
         *(uint64_t *)(region + PNAT_AUTOPILOT) = 0;
         region[PNAT_STOP_IN_MENU] = 0;
         static const unsigned slots[] = {2, 3, 8};
+        /* the player's own PC says so beside the edge (row 519), slots 2..N; player 1's has nothing beside it */
+        for (unsigned k = 1; k <= 3; k++) {
+            for (test_pstk_travel = 0; test_pstk_travel < 2; test_pstk_travel++) {
+                pstk_record own;
+                memset(&own, 0, sizeof(own));
+                own.count = 3;
+                own.events[0] = (pstk_event){PSTK_SPACE, 8, 0};
+                own.events[1] = (pstk_event){PSTK_STATE, 0x11, 1};
+                own.events[2] = (pstk_event){PSTK_SPACE, 8, 1};
+                pstk_menu_answer(&own, k);
+                const uint32_t beside = k >= 2 && test_pstk_travel ? PSTK_SPACE_HELD : 0u;
+                assert(own.events[0].value == beside && own.events[1].value == 1 &&
+                       own.events[2].value == (1u | beside));
+            }
+        }
+        /* and every client does what it said, whatever its own copy of the ship does (test_pstk_travel) */
+        test_pstk_travel = 1;
+        *flight = 1;
+        test_pstk_call_count = 0;
+        pstk_space_replay_slot(2, 0, 1.0);
+        assert(!*flight && test_pstk_count('L') == 1 && test_pstk_count('-') == 1 && pstk_menu_holds == holds);
         for (unsigned i = 0; i < 3; i++) {
             const unsigned k = slots[i];
-            test_pstk_travel = 1;
+            test_pstk_travel = (int)(i & 1u);
             *flight = 1;
             test_pstk_call_count = 0;
-            pstk_space_replay_slot(k, 0, 1.0);
+            pstk_space_replay_slot(k, PSTK_SPACE_HELD, 1.0);
             assert(*flight == 1 && !test_pstk_count('L') && !test_pstk_count('-') &&
                    pstk_slot_frames[k - 1].flight == 1 && pstk_slot_frames[k - 1].flight_known);
-            pstk_space_replay_slot(k, 1, 2.0);
+            pstk_space_replay_slot(k, 1u | PSTK_SPACE_HELD, 2.0);
             assert(*flight == 1 && !test_pstk_count('H') && !test_pstk_count('+') &&
                    pstk_slot_frames[k - 1].flight == 1);
         }
@@ -2070,7 +2106,7 @@ static void test_pilot_stock(void) {
         test_pstk_travel = 1;
         region[PNAT_STOP_IN_MENU] = 1;
         test_pstk_call_count = 0;
-        pstk_space_replay_slot(2, 0, 1.0);
+        pstk_space_replay_slot(2, PSTK_SPACE_HELD, 1.0);
         assert(!*flight && test_pstk_count('L') == 1);
         region[PNAT_STOP_IN_MENU] = 0;
         *flight = 1;
@@ -2084,7 +2120,7 @@ static void test_pilot_stock(void) {
         pstk_menu_hold_on = 0;
         *flight = 1;
         test_pstk_call_count = 0;
-        pstk_space_replay_slot(2, 0, 1.0);
+        pstk_space_replay_slot(2, PSTK_SPACE_HELD, 1.0);
         assert(!*flight && test_pstk_count('L') == 1);
         pstk_menu_hold_on = 1;
         assert(pstk_menu_holds == holds + 3);

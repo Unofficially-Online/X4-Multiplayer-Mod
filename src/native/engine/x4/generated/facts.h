@@ -1868,7 +1868,7 @@ static const x4_function x4_fn_controllable_remove_orders = {0x463d10u, 0x1d7u, 
 static const x4_function x4_fn_controllable_remove_order = {0x463a70u, 0x29au, "33049e6230ca8b340d64b4a8531462dbf9c1877e89c0e1945f6c4b034d4bba59", "controllable.remove_order"};
 /* unverified: a default order that is being planned in a menu; create_order puts a new default order here */
 #define X4_OFF_CONTROLLABLE_PLANNED_DEFAULT_ORDER 0x500u
-/* unverified: orders before this one are done again and again; ~0: none */
+/* unverified: the first order of those that are done again and again, to the last of the queue; ~0: none */
 #define X4_OFF_CONTROLLABLE_ORDERS_LOOP_END 0x4e8u
 /* unverified: (ship, person, 1: whatever its room): one more aboard; 0: no room */
 #define X4_RVA_CONTROLLABLE_ADD_PERSON 0x457a10u
@@ -2827,6 +2827,13 @@ static const x4_function x4_fn_room_on_airlock_cycled = {0x773340u, 0x0u, "", "r
 /* U::WalkableModule: a module with walkable interiors */
 #define X4_RVA_WALKABLE_MODULE_COMPUTE_ATTENTION 0x80e590u /* its slot 703 */
 static const x4_function x4_fn_walkable_module_compute_attention = {0x80e590u, 0x209u, "4c05a45b34784429976b691519fca6929d80a458de0955c54a3a89c878fb2893", "walkable_module.compute_attention"};
+/* unverified: slot 662 of it, a dock area and a build module: its second box */
+#define X4_RVA_WALKABLE_MODULE_GET_BOUNDS 0x354470u
+/* unverified: four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x810860) */
+#define X4_OFF_WALKABLE_MODULE_BOXES 0x360u
+/* unverified: slot 978 of it, a dock area and a build module: their size from what hangs in them (READING) */
+#define X4_RVA_WALKABLE_MODULE_WORK_OUT_SIZE 0x810860u
+static const x4_function x4_fn_walkable_module_work_out_size = {0x810860u, 0x0u, "", "walkable_module.work_out_size"};
 #define X4_RVA_WALKABLE_MODULE_VTABLE 0x2b6a740u /* checked: vtable of U::WalkableModule */
 
 /* ---- cutscene_anchor ---- */
@@ -8417,6 +8424,8 @@ static const x4_function x4_pin_destructible_create_body_whole = {0x51b730u, 0x4
 /* unverified: (thing): one sensor for each area its macro has, into the list of the zone it is in; its slot 701 calls it when the thing gets near */
 #define X4_RVA_DESTRUCTIBLE_MAKE_SENSORS 0x5230d0u
 static const x4_function x4_fn_destructible_make_sensors = {0x5230d0u, 0x0u, "", "destructible.make_sensors"};
+/* unverified: vtable byte offset 0x1e90: works the size out of a thing that is as big as what hangs in it; nothing for the others (READING) */
+#define X4_SLOT_DESTRUCTIBLE_WORK_OUT_SIZE 978u
 /* unverified: SHA-256 pin of its 32 bytes (924d84d3...) */
 #define X4_RVA_DESTRUCTIBLE_SET_MOVEMENT_CONTROLLER 0x51b710u
 static const x4_function x4_fn_destructible_set_movement_controller = {0x51b710u, 0x20u, "924d84d3ca43cfd32ed104d4ea7a7545f9b593bd1ee240f4aa96227aa4250bd5", "destructible.set_movement_controller"};
@@ -10498,6 +10507,8 @@ static const x4_function x4_fn_linear_deceleration_controller_rebase = {0xe28a00
 
 /* ---- station ---- */
 
+#define X4_RVA_STATION_WORK_OUT_SIZE 0x8013f0u /* unverified: slot 978: its size from its modules (READING) */
+static const x4_function x4_fn_station_work_out_size = {0x8013f0u, 0x0u, "", "station.work_out_size"};
 #define X4_RVA_STATION_HACK_MODULE 0x443850u /* unverified: the station's module hacked (comment only) */
 static const x4_function x4_fn_station_hack_module = {0x443850u, 0x0u, "", "station.hack_module"};
 /* unverified: U::Station vfunc 662: the bounds getter (lea rax,[rcx+0xc90]) */
@@ -16203,6 +16214,12 @@ static const x4_function x4_fn_nav_beacon_on_touch = {0x6b6600u, 0x0u, "", "nav_
 
 /* ---- nav_context ---- */
 
+#define X4_RVA_NAV_CONTEXT_GET_BOUNDS 0x6b7100u /* unverified: slot 662: its second box */
+/* unverified: four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x6b79d0) */
+#define X4_OFF_NAV_CONTEXT_BOXES 0x2e0u
+/* unverified: slot 978: its size from all that hangs in it, where it stands now (READING) */
+#define X4_RVA_NAV_CONTEXT_WORK_OUT_SIZE 0x6b79d0u
+static const x4_function x4_fn_nav_context_work_out_size = {0x6b79d0u, 0x0u, "", "nav_context.work_out_size"};
 /* unverified: NavContext vfunc 454: posts NPCSlotsValidatedEvent to the interior and its station (comment) */
 #define X4_RVA_NAV_CONTEXT_ON_NAV_HELPER 0x6b8550u
 static const x4_function x4_fn_nav_context_on_nav_helper = {0x6b8550u, 0x0u, "", "nav_context.on_nav_helper"};
@@ -17198,6 +17215,11 @@ static const x4_function x4_fn_physics_system_update = {0x13d3460u, 0x0u, "", "p
 
 #define X4_OFF_SHAPE_HOLDER_BODY 0x10u /* unverified: the holder's body (its shape at +8) */
 #define X4_OFF_SHAPE_HOLDER_DUE_TIME 0x28u /* unverified: the next refresh time, double */
+/* unverified: half the size of its shape (three floats), its middle (three, 0x10 on) and half its diagonal (a float, 0x20 on); what stands between and behind them is never written */
+#define X4_OFF_SHAPE_HOLDER_BOX 0xb0u
+/* unverified: (shape holder): works that box out of the shape's own bounds; X4 calls it as the shape is made and as a part is added or taken out, never as its parts turn */
+#define X4_RVA_SHAPE_HOLDER_BOX_ANEW 0xc2f90u
+static const x4_function x4_fn_shape_holder_box_anew = {0xc2f90u, 0x0u, "", "shape_holder.box_anew"};
 
 /* ---- turret ---- */
 
@@ -21218,6 +21240,12 @@ static const x4_site x4_site_navigation_controller_probe_far = {0xea7c21u, 0u, N
 /* unverified: rsqrtss + copy in NavigationController::vfunc33 +0x70f */
 #define X4_RVA_NAVIGATION_CONTROLLER_EXACT_RECIPROCAL_WINDOW_EA7EFF_SITE 0xea7effu
 static const x4_site x4_site_navigation_controller_exact_reciprocal_window_ea7eff_site = {0xea7effu, 0u, NULL, &x4_fn_navigation_controller_update, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: call CastRayClosest for each of the 18 rays of the look ahead: group 1, filter 0x1e or 0x1f (READING) */
+#define X4_RVA_NAVIGATION_CONTROLLER_LOOK_AHEAD_CAST 0xea8084u
+static const x4_site x4_site_navigation_controller_look_ahead_cast = {0xea8084u, 0u, NULL, &x4_fn_navigation_controller_update, 0xbc4d0u, X4_SITE_CALL, 0x00};
+/* unverified: the same for a ray ahead that met nothing: filter 0x21, group 14 alone (READING) */
+#define X4_RVA_NAVIGATION_CONTROLLER_LOOK_AHEAD_CAST_FAR 0xea815bu
+static const x4_site x4_site_navigation_controller_look_ahead_cast_far = {0xea815bu, 0u, NULL, &x4_fn_navigation_controller_update, 0xbc4d0u, X4_SITE_CALL, 0x00};
 /* unverified: bytes=48 8b c4 48 89 58 18; entry prologue copied into thunk 3264 (7 bytes) */
 #define X4_RVA_NAVIGATION_CONTROLLER_CREATE_EA8CF0 0xea8cf0u
 static const x4_site x4_site_navigation_controller_create_ea8cf0 = {0xea8cf0u, 0u, NULL, &x4_fn_navigation_controller_create, 0x0u, X4_SITE_OTHER, 0x00};
@@ -21356,6 +21384,8 @@ static inline void *x4_walkable_module_pointer(x4_walkable_module walkable_modul
 static inline int x4_walkable_module_is_handle(x4_walkable_module handle) {
     return handle.raw != 0;
 }
+#define x4_walkable_module_read_boxes(handle, out, size) ((void)sizeof(x4_walkable_module_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_WALKABLE_MODULE_BOXES), (out), (size)))
+#define x4_walkable_module_read_boxes_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_WALKABLE_MODULE_BOXES, (out), (size))
 
 /* ---- cutscene_anchor: sites, tables and accessors ---- */
 
@@ -49026,6 +49056,8 @@ static inline void *x4_nav_context_pointer(x4_nav_context nav_context) {
 static inline int x4_nav_context_is_handle(x4_nav_context handle) {
     return handle.raw != 0;
 }
+#define x4_nav_context_read_boxes(handle, out, size) ((void)sizeof(x4_nav_context_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_NAV_CONTEXT_BOXES), (out), (size)))
+#define x4_nav_context_read_boxes_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_NAV_CONTEXT_BOXES, (out), (size))
 
 /* ---- nav_graph: sites, tables and accessors ---- */
 
@@ -50305,6 +50337,12 @@ static inline int x4_collision_file_cache_node_is_handle(x4_collision_file_cache
 
 /* ---- collision_group_filter: sites, tables and accessors ---- */
 
+/* unverified: XCollisionGroupFilter::CanCollide(filter, the asked body's group word, the other's): the filter's bit for the other's group, then the list of pairs */
+#define X4_RVA_COLLISION_GROUP_FILTER_CAN_TOUCH 0xb71d0u
+static const x4_site x4_site_collision_group_filter_can_touch = {0xb71d0u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: the entry of its virtual table (0x2a2aab8, slot 3) that does so, swapped by a data compare-and-swap */
+#define X4_RVA_COLLISION_GROUP_FILTER_CAN_TOUCH_SLOT 0x2a2aad0u
+static const x4_site x4_site_collision_group_filter_can_touch_slot = {0x2a2aad0u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
 static inline x4_collision_group_filter x4_collision_group_filter_none(void) {
     x4_collision_group_filter none = {0};
     return none;
@@ -51427,6 +51465,8 @@ static inline int x4_shape_holder_is_handle(x4_shape_holder handle) {
 #define x4_shape_holder_read_body_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_SHAPE_HOLDER_BODY, (out), (size))
 #define x4_shape_holder_read_due_time(handle, out, size) ((void)sizeof(x4_shape_holder_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_SHAPE_HOLDER_DUE_TIME), (out), (size)))
 #define x4_shape_holder_read_due_time_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_SHAPE_HOLDER_DUE_TIME, (out), (size))
+#define x4_shape_holder_read_box(handle, out, size) ((void)sizeof(x4_shape_holder_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_SHAPE_HOLDER_BOX), (out), (size)))
+#define x4_shape_holder_read_box_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_SHAPE_HOLDER_BOX, (out), (size))
 
 /* ---- turret: sites, tables and accessors ---- */
 

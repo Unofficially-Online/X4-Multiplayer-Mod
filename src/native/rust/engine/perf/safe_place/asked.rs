@@ -13,13 +13,13 @@ use x4::{Address, Global, Row, os, tls};
 use super::boxes::{self, Block, FLOATS};
 use super::lists::{self, MADE};
 use super::sites::{Search, X4};
-use super::{COMPARED, COUNTED, CUT, add, both, now};
+use super::{COMPARED, COUNTED, CUT, QUICK, QUICK_COMPARED, add, both, now, quick};
 use crate::perf::sector_owner::safe::on_one_side;
 
 /// `Question::more`: a second place the thing comes from (0: none).
 const COMES_FROM: usize = 0;
 /// The asker's size.
-const SIZE: usize = 1;
+pub(super) const SIZE: usize = 1;
 /// The asker (0: nobody).
 pub(super) const ASKER: usize = 2;
 /// The direction to push to (0: drawn).
@@ -75,7 +75,7 @@ impl Question {
     }
 
     /// One the lists can serve: X4 gathers everything itself, at the step's own things, with the thread's own word.
-    fn is_plain(&self) -> bool {
+    pub(super) fn is_plain(&self) -> bool {
         self.listed == 0
             && [COMES_FROM, FILTER, WORD].iter().all(|&at| self.more[at] == 0)
             && !self.flag(VIEW)
@@ -109,6 +109,9 @@ static LEFT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 static DIFFER: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// The largest distance between them on one axis, mm; answers after which the random word was not X4's (must be 0).
 static APART: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Compared, and left to X4: it moved the place, so an answer of ours would have been wrong; it left it as it was.
+static HELD_BACK: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Ours: the answer's place and whether the list was made for this question; `None`: nothing was done, X4's.
 fn ours(x4: &X4, question: &Question) -> Option<(usize, bool)> {
@@ -154,17 +157,33 @@ fn ours(x4: &X4, question: &Question) -> Option<(usize, bool)> {
     Some((Question { listed: HANDED.as_ptr() as usize, ..*question }.put(x4.search), fresh))
 }
 
-/// Our answer beside X4's: the random word goes back in between; X4's answer counts.
-fn compare(x4: &X4, question: &Question) -> usize {
+/// X4's answer to `question` when nothing reaches its place: its solver gets an empty list, and its dice are thrown as ever.
+pub(super) fn untouched(x4: &X4, question: &Question) -> usize {
+    VECTOR.set([0; 3]);
+    HANDED.set([VECTOR.as_ptr() as usize, 0]);
+    Question { listed: HANDED.as_ptr() as usize, ..*question }.put(x4.search)
+}
+
+/// Our answer beside X4's, `ours`: the random word goes back in between; X4's answer counts.
+fn compare(
+    x4: &X4,
+    question: &Question,
+    ours: impl FnOnce(&X4, &Question) -> Option<(usize, bool)>,
+) -> usize {
     let Some(random) = Word::<u64>::at(tls::random_word_address()) else { return question.put(x4.search) };
     let word = random.get();
+    let from = Address::new(question.from).load_plain::<[f32; 4]>(); // the answer may go to the same place
     let mine = timed(1, || ours(x4, &Question { out: BESIDE.as_ptr() as usize, ..*question }))
         .map(|(_, fresh)| fresh);
     let after = random.get();
     random.set(word);
     let answer = timed(0, || question.put(x4.search));
+    let x4s = Address::new(question.out).load_plain::<[f32; 4]>();
+    if mine.is_none() {
+        let stayed = (0..3).all(|axis| x4s[axis].to_bits() == from[axis].to_bits());
+        add(&HELD_BACK[usize::from(stayed)], 1);
+    }
     if let Some(fresh) = mine {
-        let x4s = Address::new(question.out).load_plain::<[f32; 4]>();
         let beside = BESIDE.get();
         if (0..3).any(|axis| x4s[axis].to_bits() != beside[axis].to_bits()) {
             add(&DIFFER[usize::from(!fresh)], 1);
@@ -196,7 +215,11 @@ pub(super) fn answer(x4: &X4, question: &Question) -> usize {
     let answer = match now() {
         COUNTED => timed(0, || question.put(x4.search)),
         CUT => timed(1, || ours(x4, question).map_or_else(|| question.put(x4.search), |(answer, _)| answer)),
-        COMPARED => compare(x4, question),
+        COMPARED => compare(x4, question, ours),
+        QUICK => timed(1, || quick::answer(x4, question).unwrap_or_else(|| question.put(x4.search))),
+        QUICK_COMPARED => {
+            compare(x4, question, |x4, question| quick::answer(x4, question).map(|answer| (answer, true)))
+        }
         _ => question.put(x4.search),
     };
     BUSY.store(0, Relaxed);
@@ -219,4 +242,5 @@ pub(super) fn fields(row: &mut Row<'_>) {
     all(&["sfp_odd", "sfp_kept", "sfp_alone", "sfp_large", "sfp_border"], &LEFT);
     all(&["sfp_differ_new", "sfp_differ_again"], &DIFFER);
     all(&["sfp_apart_mm", "sfp_dice"], &APART);
+    all(&["sfp_left_moved", "sfp_left_stayed"], &HELD_BACK);
 }

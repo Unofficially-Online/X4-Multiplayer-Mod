@@ -91,8 +91,20 @@ pub fn row(
         return;
     }
     let index = STATE.row_cursor.load(Ordering::SeqCst);
-    let mut record =
-        RowRecord { id, parent, kind, tick, r#type, ordinal, thread, r#macro: [0; MACRO_NAME], pad: [0; 4] };
+    let number = if kind == ROW_ASSIGN && !object.is_null() { read_u64(object.offset(8)) } else { None };
+    let number = number.unwrap_or(0);
+    let mut record = RowRecord {
+        id,
+        parent,
+        number,
+        kind,
+        tick,
+        r#type,
+        ordinal,
+        thread,
+        r#macro: [0; MACRO_NAME],
+        pad: [0; 4],
+    };
     let mut ignored = 0;
     if !object.is_null() && macro_of(object, &mut record.r#macro, &mut ignored) < 0 {
         record.r#macro[..2].copy_from_slice(b"?\0");

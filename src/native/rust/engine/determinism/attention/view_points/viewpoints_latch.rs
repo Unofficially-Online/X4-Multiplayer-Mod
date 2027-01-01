@@ -13,6 +13,7 @@ use super::neighbours::neighbours_refresh;
 use super::phantoms_arm;
 use super::state::STATE;
 use super::types::*;
+use crate::perf::sector_owner::views_apart;
 use crate::players::slots::pilot_places;
 use x4::data::Universe;
 
@@ -72,6 +73,13 @@ pub(crate) fn is_player_sector_rid(sector_rid: u64) -> bool {
         return false;
     }
     PLAYER_SECTOR_RIDS.iter().any(|slot| slot.load(Ordering::Relaxed) == sector_rid)
+}
+
+/// The latched players' slots whose current `U::Sector` has the runtime ID `sector_rid`.
+pub(crate) fn slots_in(sector_rid: u64) -> impl Iterator<Item = u32> {
+    let players = PLAYER_SECTOR_RIDS.iter().zip(&PLAYER_SECTOR_SLOTS);
+    let own = move |rid: &AtomicU64| sector_rid != 0 && rid.load(Ordering::Relaxed) == sector_rid;
+    players.filter(move |(rid, _)| own(rid)).map(|(_, slot)| slot.load(Ordering::Relaxed))
 }
 
 /// Return the cached local player slot (`1..=POINTS_MAX`, or `0` if not yet latched).
@@ -627,31 +635,46 @@ fn player_latch(set: &mut LatchSet) {
 
 /// Each point's zone, and the zone it left when it is the same point in another sector than at the last latch
 /// (and that zone still lives), and the zone it came into. True when a point or its zone differs from the last latch.
-fn zones_latch(set: &mut LatchSet) -> bool {
+/// `apart`: a point is known again by its slot, not by its place (`sector_owner/views_apart`).
+fn zones_latch(set: &mut LatchSet, apart: bool) -> bool {
     let mut changed = false;
+    let latched = STATE.count.get() as usize;
+    let slots = STATE.slots.get();
     for index in 0..set.count as usize {
         let (zone, zone_id) = cached_zone_find(index, set.points[index], set.ids[index]);
         set.zones[index] = zone;
         set.zone_ids[index] = zone_id;
-        let old = STATE.before.zones.at(index);
+        let was = if apart { views_apart::place_of(&slots, latched, set.slots[index]) } else { Some(index) };
+        let Some(was) = was else {
+            set.entered[index] = zone;
+            changed = true;
+            continue;
+        };
+        let old = STATE.before.zones.at(was);
         if STATE.latched.get() != 0
-            && index < STATE.count.get() as usize
-            && set.points[index] == STATE.points.at(index)
-            && set.ids[index] == STATE.ids.at(index)
+            && was < latched
+            && set.points[index] == STATE.points.at(was)
+            && set.ids[index] == STATE.ids.at(was)
             && set.zones[index].is_some()
             && old.is_some()
             && set.zones[index] != old
         {
-            let was = old.and_then(Component::runtime_id);
-            if was.is_some_and(|was| was != 0 && was == STATE.before.zone_ids.at(index))
+            let old_id = old.and_then(Component::runtime_id);
+            if old_id.is_some_and(|old_id| old_id != 0 && old_id == STATE.before.zone_ids.at(was))
                 && sector_find(old) != sector_find(set.zones[index])
             {
                 set.left[index] = old;
             }
         }
-        if set.points[index] != STATE.points.at(index) || set.zones[index] != STATE.before.zones.at(index) {
+        if set.points[index] != STATE.points.at(was)
+            || set.zones[index] != old
+            || apart && set.ids[index] != STATE.ids.at(was)
+        {
             set.entered[index] = set.zones[index];
             changed = true;
+        } else if apart {
+            set.stay |= 1 << index;
+            set.stood |= 1 << was;
         }
     }
     changed
@@ -685,7 +708,8 @@ fn points_store(set: &LatchSet, changed: bool) {
 
 /// Recomputes the chains a changed set touches: zones points left for another sector, the live player at the first
 /// latch when slots are masked, the former points that still live, the new points (in that order); then the
-/// neighbours of the zones points came into (of every point's zone when the refresh was owed).
+/// neighbours of the zones points came into (of every point's zone when the refresh was owed). The points that stay as they
+/// were are left alone where each view is worked out for itself (`set.stay`), unless the refresh was owed.
 fn chains_refresh(tick: u64, set: &LatchSet, first: bool, owed: u32) {
     if let Some(before_refresh) = STATE.before_refresh.get() {
         before_refresh(tick);
@@ -700,14 +724,16 @@ fn chains_refresh(tick: u64, set: &LatchSet, first: bool, owed: u32) {
             chain_refresh(live);
         }
     }
-    for index in 0..STATE.before.count.get() as usize {
+    let (stay, stood) = if owed == 0 { (set.stay, set.stood) } else { (0, 0) };
+    views_apart::kept(stay);
+    for index in (0..STATE.before.count.get() as usize).filter(|&index| stood >> index & 1 == 0) {
         let former = STATE.before.points.at(index);
         if former.and_then(Component::runtime_id) == Some(STATE.before.ids.at(index)) {
             chain_refresh(former);
         }
     }
-    for &point in &set.points[..set.count as usize] {
-        chain_refresh(point);
+    for index in (0..set.count as usize).filter(|&index| stay >> index & 1 == 0) {
+        chain_refresh(set.points[index]);
     }
     neighbours_refresh(if owed != 0 { &set.zones } else { &set.entered });
 }
@@ -739,7 +765,7 @@ pub fn viewpoints_latch(tick: u64, refresh: bool) -> bool {
     }
     split_attention_apply(tick, &mut set);
     let mut changed = STATE.latched.get() == 0 || set.count != STATE.count.get();
-    if zones_latch(&mut set) {
+    if zones_latch(&mut set, views_apart::is_so()) {
         changed = true;
     }
     points_store(&set, changed);
@@ -778,7 +804,10 @@ pub fn frame_latch(tick: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LatchSet, fold_sector_id, needs_point, split_attention_filter, zone_cache_valid};
+    use super::{
+        LatchSet, fold_sector_id, needs_point, points_store, split_attention_filter, zone_cache_valid,
+        zones_latch,
+    };
 
     /// Build a 4-player synthetic `LatchSet` for split-attention filtering unit tests.
     fn four_player_set() -> LatchSet {
@@ -789,6 +818,31 @@ mod tests {
         }
         set.count = 4;
         set
+    }
+
+    /// The views of the players in `slots`, with the numbers `ids`.
+    fn views(slots: &[u8], ids: &[u64]) -> LatchSet {
+        let mut set = LatchSet::EMPTY;
+        set.slots[..slots.len()].copy_from_slice(slots);
+        set.ids[..ids.len()].copy_from_slice(ids);
+        set.count = slots.len() as u32;
+        set
+    }
+
+    /// Where each view is worked out for itself those that stay are known by their slots, whatever place they move up to: when
+    /// one goes, comes back or has another ship, the others are left alone.
+    #[test]
+    fn a_view_that_goes_moves_no_other() {
+        let latch = |slots: &[u8], ids: &[u64]| {
+            let mut set = views(slots, ids);
+            let changed = zones_latch(&mut set, true);
+            points_store(&set, true);
+            (changed, set.stay, set.stood)
+        };
+        assert_eq!(latch(&[1, 3, 4], &[10, 30, 40]), (true, 0, 0), "all of them come");
+        assert_eq!(latch(&[3, 4], &[30, 40]), (false, 0b11, 0b110), "the first one goes");
+        assert_eq!(latch(&[1, 3, 4], &[10, 30, 40]), (true, 0b110, 0b11), "it is back");
+        assert_eq!(latch(&[1, 3, 4], &[10, 31, 40]), (true, 0b101, 0b101), "another ship");
     }
 
     /// An unknown destination is none; in a shared zone the point stays on the ship only while the place carries it.

@@ -5,6 +5,15 @@ again after a crash of X4, of this launcher or of the PC.
   session reads it, session.monitor_play). Both are the host's bare /restart (rejoin.Watch.request): every PC saves the game at
   one step and leaves. RESTART: the game goes on at once, as this launcher's next round. STOP: this launcher ends, its X4 with
   it; the next `x4ls server` goes on from that save. A game that cannot be saved is not ended: the server says so and runs on.
+- **A player's word in the chat** (`resync` or `/resync` alone in a line; owner, 31 Dec 2026): nobody sits here to press Resync, so
+  a player of the running game may ask for it, and the server does what RESTART does (ServerKeep.hear). Every X4 of a game writes
+  the chat lines it applies into its log, the server's too (CHAT_ROW). Out of sync: at once, rejoin.BY_ITSELF_MAX times in
+  BY_ITSELF_WITHIN_S: a game that parts again and again is not mended by more of them. In sync: once in CHAT_AGAIN_S for the whole game. What is not done is a line of the server's log and no more (why_not). Without a player's word nothing is resynced.
+- **Nobody's word**: a game that stays out of sync is resynced by itself (rejoin.Watch.by_itself_due), as in a player's game, and as
+  a player's word does it. The two count together (rejoin.UNASKED).
+- **A word from outside while a restart is under way** (any player can have begun one: ServerKeep.meanwhile). A STOP takes that
+  restart's save, and the server ends behind it; once the players know where the game goes on, the next round obeys it. A RESTART
+  is the one under way. Each command takes only the answer to its own word (wait_answer).
 - **The server's X4 is gone** (it crashed, its gate stopped, its log stood still for HUNG_S: nobody is there to close a crash
   window): the host's restart from the newest save (rejoin.Watch.restart). It tells the players' launchers where the game goes on
   and keeps its code at the lobby server. A gate that stopped (a lost line) has X4 save the game once more: its word of that save
@@ -21,9 +30,10 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+import re
 import time
 
-from . import serverfiles
+from . import chatlog, progress, resynchold, serverfiles
 
 AGAIN_MAX, AGAIN_WITHIN_S, AGAIN_PAUSE_S = 3, 1800.0, 15.0
 HUNG_S = 600.0       # X4 writes rows at least every few seconds of play; its longest stands are a join's pause (170 s) and a save
@@ -33,6 +43,12 @@ STOP_WAIT_S = 600.0  # x4ls server --stop: the save, the end of every client's s
 JOIN_PATIENCE_S = 600.0   # a word waits so long for a player on the way in: one who still catches up hears nothing of the end
 SAVE_AT_STOP_S = 60.0     # from the gate's STOP row to the row of X4's ended page, which comes behind X4's word that it saves
 BEGUN_STEPS = 300    # and until the server's own game is this far: an X4 asked for a save in its first step loses it (27 Dec)
+CHAT_AGAIN_S = 600.0      # a game in sync is resynced for a player's word this long after the last word at the earliest,
+CHAT_CAME_S = 120.0       # and not for one who came in less than this long ago: a public game takes strangers in
+# A line of a player, and a player who came into the running game, as X4's log has them (native_gate_chat_core.lua). The slot is
+# the relay's, never the message's. A text is percent-encoded there, and the row begins the log's line.
+CHAT_ROW = re.compile(r'(?:\[[^\]]*\] +(?:[\d.]+ +)?)?\[X4LAN\] NATIVE_GATE (?:CHAT tick=\d+ slot=(\d+) kind=say name=\S* text=(\S+)\s*$|'
+                      r'CHAT_EVENT tick=\d+ kind=joined slot=(\d+) )')
 WORDS = ('STOP', 'RESTART')
 FORMAT = 'x4ls-server-game-1'
 
@@ -71,12 +87,15 @@ def ask(state, lane, word):
     write_atomic(request_path(state, lane), word + '\n')
 
 
-def wait_answer(state, lane, asked_at, limit=STOP_WAIT_S, clock=time.time, sleep=time.sleep):
-    """The server's answer to a word asked at asked_at (its record's {word, what, at, save}), or None within limit seconds."""
+def wait_answer(state, lane, asked_at, limit=STOP_WAIT_S, clock=time.time, sleep=time.sleep, word=None):
+    """The server's answer to a word asked at asked_at (its record's {word, what, at, save}), or None within limit seconds. word:
+    the one that was asked; an answer to another one (a player's resync that ran just then) is none, but a stopped server's is
+    everybody's: nothing comes after it. None: any answer."""
     until, longer = clock() + limit, JOIN_PATIENCE_S
     while clock() < until:
         answer = (read_record(state, lane) or {}).get('answer')
-        if isinstance(answer, dict) and float(answer.get('at') or 0) >= asked_at:
+        if (isinstance(answer, dict) and float(answer.get('at') or 0) >= asked_at
+                and (word in (None, answer.get('word')) or answer.get('what') == 'stopped')):
             if answer.get('what') != 'waits':
                 return answer
             until, longer = until + longer, 0
@@ -102,8 +121,13 @@ class ServerKeep:
         self.record = None
         self.log_path, self.pid, self.grew, self.looked = None, None, None, None
         self.room = None         # () -> who holds the join code while the game runs (note_room)
+        self.calls = []          # the slots whose players asked for a Resync in the chat since the last look (chat_line)
+        self.begun, self.came = None, {}   # when this round's steps began here; slot -> when its player came into it
+        self.resynced = None     # when a word was last acted on: from outside, or a player's
+        self.restarted = False   # the last session ended with its restart, and the next one has not begun yet
         self.runs = list((read_record(state, lane) or {}).get('runs') or [])   # its rounds' folders, oldest first
         self.parts = serverfiles.LogParts()
+        self.parted = None       # the round noted as one whose games parted (note_split)
 
     # ---- the running session ----
     def began(self, watch, info, run_dir, snapshot, log_path=None, pid=None, room=None):
@@ -119,6 +143,7 @@ class ServerKeep:
         self.asked = None        # (a word that waits outlives a crash: the next session acts on it)
         self.fell = self.fell_counted = False
         self.stop_seen = None
+        self.calls, self.begun, self.came = [], None, {}
         self.room = room
         self.log_path, self.pid, self.grew, self.looked = log_path, pid, (None, self.clock()), None
         self.parts.began(log_path, pid)
@@ -128,6 +153,11 @@ class ServerKeep:
         self.record = {'format': FORMAT, 'info': {k: v for k, v in info.items() if not callable(v)}, 'run_dir': str(run_dir),
                        'snapshot': str(snapshot or ''), 'ended': '', 'at': self.clock(), 'runs': self.runs}
         self.write()
+        if self.restarted and self.word(('RESTART',)):   # asked between the two rounds: this is that restart
+            self.asked = 'RESTART'
+            self.answer('restarts', Path(str(snapshot or '')).name)
+            self.asked = None
+        self.restarted = False
 
     def note_room(self):
         """While a game runs its waiting room has the join code, not the game: a start behind a cut line takes the code over from
@@ -137,16 +167,26 @@ class ServerKeep:
             self.record['info']['code_holder'] = held
             self.write()
 
+    def room_closed(self, info):
+        """The session and its waiting room are over (netlobby.out_of_the_room). Does the next round fall before its session begins, it
+        is this record that the server goes on with: it has to know the reload that was just made for friends (letin.Door)."""
+        if self.record and isinstance(info, dict) and info.get('let_in') != self.record['info'].get('let_in'):
+            self.record['info']['let_in'] = info.get('let_in') or []
+            self.write()
+
     def write(self):
         try:
             write_atomic(record_path(self.state, self.lane), json.dumps(self.record, indent=1, default=str) + '\n')
         except OSError as error:   # the game is worth more than its record
             self.log(f'server: the record of this game could not be written: {error}')
 
-    def word(self):
+    def word(self, of=WORDS):
+        """The word from outside, taken out of its file, or None. One that is not heard now (of) stays there."""
         path = request_path(self.state, self.lane)
         try:
             text = path.read_text(encoding='ascii', errors='replace').strip().upper()
+            if text in WORDS and text not in of:
+                return None
             path.unlink()
         except OSError:
             return None
@@ -177,6 +217,95 @@ class ServerKeep:
         self.waits = None
         return word
 
+    def meanwhile(self, watch):
+        """A word from outside while a restart is under way, a player's or one from outside. A STOP that waited for the next round
+        ended the server minutes after its asker had been told something else, and nobody started it again."""
+        word = self.word(WORDS if watch.phase in ('play', 'saving') else ('RESTART',))
+        if word == 'STOP':
+            self.asked = word
+            self.log('server: asked from outside: stop; the save that is under way is the one it ends with')
+        elif word:
+            self.log(f'server: asked from outside: {word}; the restart that is under way is that one')
+
+    def save_now(self, watch):
+        """Every PC saves the game at one step and leaves (self.asked says what comes after it)."""
+        self.resynced = self.clock()
+        watch.request(True, restart=True)   # (a plain Resync may send the players back into the running game: no save)
+        watch.save_again(watch.clock())     # nobody pressed the button in X4 that asks for the save: X4 is asked here
+
+    # ---- a player's word in the chat ----
+    def chat_line(self, line):
+        """A line of this X4's log (rejoin.Watch.client_line). Slot 1 is the server itself."""
+        found = CHAT_ROW.match(line) if 'NATIVE_GATE CHAT' in line else None
+        if found is None:
+            return
+        slot, said, came = found.groups()
+        if came:
+            self.came[int(came)] = self.clock()
+        elif slot != '1' and ''.join(chatlog.text(said).split()).lower() in ('resync', '/resync'):
+            self.calls.append(int(slot))
+
+    def hear(self, watch, gone):
+        """The players who asked for a Resync in the chat since the last look: done as RESTART is, or why not."""
+        from . import rejoin
+        calls, self.calls = self.calls, []
+        for slot in calls:
+            why = 'the session is over' if gone else self.why_not(slot, watch)
+            if why:
+                self.log(f'server: player {slot} asked for a Resync in the chat: not done, {why}')
+                continue
+            self.log(f'server: player {slot} asked for a Resync in the chat: the game is saved and started again')
+            if self.out_of_sync(watch):
+                rejoin.UNASKED.append(self.clock())
+            self.asked = 'RESTART'
+            self.save_now(watch)
+
+    def out_of_sync(self, watch):
+        return watch.desync is not None and watch.heal_verdict(self.clock()) == 'apart'
+
+    def note_split(self, watch):
+        """A round whose players' games parted keeps its logs (serverfiles.tidy). Over the lobby server's relay nothing on this PC writes
+        desyncs.log, and the next rounds deleted the log of a real desync (1 Jan)."""
+        if self.record and self.parted != self.record['run_dir'] and self.out_of_sync(watch):
+            self.parted = self.record['run_dir']
+            serverfiles.note_fault(self.parted, f'the games parted at step {(watch.apart or {}).get("start") or watch.desync}')
+
+    def by_itself(self, watch):
+        """A game that has been out of sync for long enough, and nobody said a word."""
+        from . import rejoin
+        if self.asked or self.waits or not watch.by_itself_due(self.clock()):
+            return
+        rejoin.UNASKED.append(self.clock())
+        self.log(f'server: out of sync for {int(rejoin.BY_ITSELF_S / 60)} minutes: the game is saved and started again')
+        self.asked = 'RESTART'
+        self.save_now(watch)
+
+    def why_not(self, slot, watch):
+        """Why the server does not resync for this player now, or ''."""
+        from . import rejoin
+        now = self.clock()
+        if (self.asked or self.waits or watch.phase not in ('play', 'off', 'failed', 'cancelled')
+                or watch.phase == 'play' and watch.manual):
+            return 'a Resync or a stop is under way already'
+        coming = sorted(k for k, since in watch.on_way.items() if now - since < JOIN_PATIENCE_S)
+        if coming:
+            return f'player {coming[0]} is just joining'
+        if watch.own_step < resynchold.HOLD_STEPS:
+            return f'this round is at step {watch.own_step}: not before step {resynchold.HOLD_STEPS}'
+        if self.out_of_sync(watch):
+            lately = rejoin.unasked(now)
+            if len(lately) < rejoin.BY_ITSELF_MAX:
+                return ''
+            left = int((lately[-rejoin.BY_ITSELF_MAX] + rejoin.BY_ITSELF_WITHIN_S - now) / 60) + 1
+            return (f'the game is out of sync, and it was resynced {len(lately)} times within {int(rejoin.BY_ITSELF_WITHIN_S / 60)} '
+                    f'minutes: again in {left} minutes')
+        if now - self.came.get(slot, self.begun or now) < CHAT_CAME_S:
+            return f'the game is in sync, and they are in it for less than {int(CHAT_CAME_S / 60)} minutes'
+        if self.resynced is not None and now - self.resynced < CHAT_AGAIN_S:
+            return (f'the game is in sync, and the last Resync was asked for {int((now - self.resynced) / 60)} minutes ago '
+                    f'(one in {int(CHAT_AGAIN_S / 60)} minutes)')
+        return ''
+
     def hung(self):
         """X4 lives and its log has not grown for HUNG_S (a crash reporter that waits for a click, a step without an end).
         Only time in which this launcher looked counts: behind a PC's sleep the log of a healthy X4 is hours old."""
@@ -206,6 +335,8 @@ class ServerKeep:
         """monitor_play's look at the session, every two seconds. stopped, ended, exited: its clients' ends (one client)."""
         self.note_room()
         gone = bool(exited) or any(cause != 'resync' for cause in ended.values()) or any(type(r) is int for r in stopped.values())
+        if self.begun is None and watch.own_step > 0:
+            self.begun = self.clock()
         if self.asked and not gone and watch.phase in ('failed', 'off', 'cancelled'):
             self.answer('not saved')
             self.log('server: the game could not be saved, so it is not ended: it runs on')
@@ -215,8 +346,13 @@ class ServerKeep:
             if self.asked:
                 self.log('server: asked from outside: ' + ('stop, with the game saved' if self.asked == 'STOP' else
                                                            'the game is saved and started again'))
-                watch.request(True, restart=True)   # (a plain Resync may send the players back into the running game: no save)
-                watch.save_again(watch.clock())     # nobody pressed the button in X4 that asks for the save: X4 is asked here
+                self.save_now(watch)
+        elif self.asked == 'RESTART' and not gone:
+            self.meanwhile(watch)
+        self.hear(watch, gone)
+        self.note_split(watch)
+        if not gone:
+            self.by_itself(watch)
         if not gone and callable(kill) and self.hung():
             self.log(f'server: X4 has written nothing for {int(HUNG_S)} s: it is closed as one that hangs')
             self.grew = None
@@ -247,9 +383,11 @@ class ServerKeep:
         if self.asked and saved.get('save_id'):
             self.record['ended'] = 'stopped' if self.asked == 'STOP' else ''
             self.answer('stopped' if self.asked == 'STOP' else 'restarts', Path(str(saved.get('save') or '')).name)
+            self.restarted = self.asked == 'RESTART'
         if self.asked == 'STOP':
             result.pop('rejoin', None)
             self.done = True
+            progress.event('stopped')   # else its window said for 15 minutes that X4 Online stopped before the game was back
             name = Path(str(saved.get('save') or '-')).name
             self.log(f'server: stopped as asked; the game goes on from {name} at the next start')
         return result
@@ -322,9 +460,10 @@ class ServerKeep:
         self.fell_counted = False
         return (self.options(o) or dataclasses.replace(o, rejoin=None)) if not counted or self.may_again(why) else None
 
-    def stopped_between(self):
-        """A stop asked while no session runs (the server waits for its line): the last save is already the newest one."""
-        if self.word() != 'STOP':   # RESTART: it starts again anyway
+    def stopped_between(self, of=WORDS):
+        """A stop asked while no session runs (the server waits for its line, or a round for its players: netlobby.wait_for_start): the
+        last save is already the newest one."""
+        if self.word(of) != 'STOP':   # RESTART: it starts again anyway
             return False
         self.asked, self.done = 'STOP', True
         if self.record is not None:

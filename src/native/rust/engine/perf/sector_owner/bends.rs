@@ -5,6 +5,11 @@
 //! THE LOOKS BEFORE A SECTOR OPENS COMPARE IT, TOO (row 408; the fault is told there). A ship whose way is otherwise is put again as
 //! the others are, and its record has the way. `sown_bd_looked`, each PC's own: ways that were others here when a look had their ship
 //! put. `X4MP_LOOK_WAYS=0`: no look compares them, as before; the same on every PC, for a counter-proof.
+//! SO HAS THE SHIP OF A PLAYER ON AUTOPILOT (row 605; the fault is told there): its way goes with it when it crosses or is put once
+//! more, on every PC, its player's too, and the looks compare it. In `PERF_NEXT`, the same on every PC: `sown_bd_pilots`, such
+//! ways taken in, above 0 this stands; `sown_bd_pilots_sum`, whose and when. Each PC's own: `sown_bd_pilots_other`, those that were
+//! others here: above 0 on one PC THIS WAS NEEDED; `_last`, the key of the last of these. `X4MP_PILOT_WAYS=0`: they are left out,
+//! the red.
 //! `X4MP_TEST_WAYS_GAP=1` (test only, on one PC): in the step a sector is handed over, before the first look, the way of every ship in
 //! it that flies a spline and is no player's lies 3 cm aside here from its second piece on, as if that had been asked for with other
 //! numbers, which was the fault. `sown_bd_gap`: how many ships that were; one that has a single piece is none.
@@ -46,6 +51,13 @@ const SWITCH: &CStr = c"X4MP_LOOK_WAYS";
 static LOOKS: AtomicBool = AtomicBool::new(true);
 
 /// See the head.
+const PILOT_SWITCH: &CStr = c"X4MP_PILOT_WAYS";
+/// See `PILOT_SWITCH`.
+static HAS_PILOTS: AtomicBool = AtomicBool::new(true);
+/// See the head: `sown_bd_pilots`, `_sum`, `_other` and `_last`.
+static PILOTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// See the head.
 const TEST: &CStr = c"X4MP_TEST_WAYS_GAP";
 /// See `TEST`: `AT_HAND_OVER`, `IN_A_LOOK` or neither,
 static TESTS: AtomicU8 = AtomicU8::new(b'0');
@@ -77,6 +89,8 @@ pub(super) fn forget() {
         if net::environment_variable(switch, &mut text) == 1 { text[0] } else { 0 }
     };
     LOOKS.store(says(SWITCH) != b'0', Relaxed);
+    HAS_PILOTS.store(says(PILOT_SWITCH) != b'0', Relaxed);
+    PILOTS.iter().for_each(|own| own.store(0, Relaxed));
     TESTS.store(says(TEST), Relaxed);
     GAP.store(0, Relaxed);
     [&TAKEN, &OTHER, &ASKED, &REFUSED, &SUM, &TURNS, &TURNS_REFUSED, &LOOKED]
@@ -102,6 +116,17 @@ fn put(crosses: bool, taken: u64, other: u64, asked: u64, refused: u64, told: u6
     ASKED.fetch_add(asked, Relaxed);
     REFUSED.fetch_add(refused, Relaxed);
     SUM.store(sum(SUM.load(Relaxed), told, gate::tick()), Relaxed);
+}
+
+/// The way of the ship `key`, which a player flies, was taken in; it `was_other` here.
+fn pilot_has(key: u64, was_other: bool) {
+    let [ways, all, others, last] = &PILOTS;
+    count(ways);
+    all.store(sum(all.load(Relaxed), key, gate::tick()), Relaxed);
+    if was_other {
+        count(others);
+        last.store(key, Relaxed);
+    }
 }
 
 /// So many ways were others here so far, for `looked`.
@@ -150,6 +175,13 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_bd_looked", LOOKED.load(Relaxed)).u64("sown_bd_gap", GAP.load(Relaxed));
 }
 
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    let [ways, all, others, last] = PILOTS.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_bd_pilots", ways).hex_u64("sown_bd_pilots_sum", all);
+    row.u64("sown_bd_pilots_other", others).hex_u64("sown_bd_pilots_last", last);
+}
+
 /// The part of the `PERF_NEWER` row.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_bd_taken", TAKEN.load(Relaxed));
@@ -166,6 +198,8 @@ mod to_c {
     x4::c_api_function! { [] x4sown bends_by(doors: *const super::Doors) =
     super::DOORS.set(x4::c::slice(doors, 1).first().copied()) }
     x4::c_api_function! { [] x4sown bends_look() -> i32 = i32::from(super::LOOKS.load(super::Relaxed)) }
+    x4::c_api_function! { [] x4sown bends_pilots() -> i32 = i32::from(super::HAS_PILOTS.load(super::Relaxed)) }
+    x4::c_api_function! { [] x4sown bends_pilot(key: u64, other: i32) = super::pilot_has(key, other != 0) }
     x4::c_api_function! {
         [] x4sown bends_put(crosses: i32, taken: u64, other: u64, asked: u64, refused: u64, sum: u64) =
             super::put(crosses != 0, taken, other, asked, refused, sum)

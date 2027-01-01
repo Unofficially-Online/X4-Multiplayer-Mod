@@ -26,6 +26,12 @@
  *   rested=  asked for again in such a sector while it was looked at: it waited for the others (this PC's own)
  *   moved=   the parts were as in the copy, but not all of them where they were then (this PC's own)
  *   look_us= what collecting the parts once more has cost the main thread : the longest one (this PC's own)
+ *   copies=  a number made of the names of the parts in the copies of all that are shown. Where now= is the same on
+ *            two PCs this has to be, too, or the next look gives a station new numbers on one of them alone: every later
+ *            octree then shows at other steps there, and a PC waits for ever for a number nobody else has (MEASURED,
+ *            walk543-0595w7)
+ *   other=   the last look in everybody's sector that found other parts: key.flag : step : parts in the copy : parts now :
+ *            what one of the two has alone, + the station, - the copy, with the end of its name; ~ more than one part
  * Where one PC works a sector out it renews its stations' octrees alone, and tells them like its others (told.h).
  * X4 asks at other times on each PC there, so a moment after such a sector was opened all look at all its stations
  * (noct_told_look).
@@ -34,6 +40,13 @@
  * sector, X4 asked for its octrees again, and behind his word player 2's PC found other parts and renewed them alone. The
  * sector opened in 8,410: one PC found the old octree, the other a hidden one of its own, and in 8,421 X4 began the station's
  * small traffic on the first PC alone, 41 ships with everybody's numbers.
+ * THAT LOOK GIVES EVERY STATION A NUMBER, ON EVERY PC (row 546), also where the parts are as in the copy. One PC's copy can be
+ * of other parts than the others': it alone worked that octree out anew and gave it a number, and from then on each number
+ * meant another octree on that PC than on the rest (MEASURED: walk543-0595w7, and r60on-dayCr-0595w22-1, where the two of one
+ * station then showed 20 steps apart, the other way round on each PC, and three police ships flew off on one of them alone).
+ * The number of one that stays as it is has nothing to wait for: it is done here at once (agreed.h noct_index_done), and
+ * nothing is worked out or hidden for it. Who did find other parts works its octree out, and all change over in the step in
+ * which everybody has it, as ever.
  * While no far sector is another PC's, now=, renewed= and all of shapes= but the last three are the same on every PC in
  * the same step. The last three are this PC's own: an octree its builder thread made twice takes the place of its twin;
  * the middle one is 0 while the PCs agree on their octrees. BEHIND A LATE JOIN COMPARE now= ONLY: the counts of the PC
@@ -66,9 +79,16 @@ typedef struct {
     uint8_t anew, gone;   /* anew: its new octree is still to come; gone: and nobody finds the old one any more */
     uint8_t all_had;      /* while this PC's own new one is built: the one before was everybody's, the others have it still */
     uint8_t rested;       /* asked for while its sector is looked at, and counted */
+    uint8_t all_look;     /* every PC looks at it in this step: it gets a number whatever comes out */
 } noct_shape;
 static noct_shape noct_shapes[NOCT_SHAPES];
 static unsigned noct_shape_count, noct_shape_asks, noct_shape_held; /* held: how many have an old one */
+/* Under noct_lock: the looked at ones that stay as they are, until the next join gives each its number (agreed.h). How many
+ * there were, and how many were worked out anew behind such a look: together the same on every PC. */
+#define NOCT_STAYS 2u /* noct_fresh_entry told */
+static noct_fresh_entry noct_stays_as[NOCT_SHAPES];
+static unsigned noct_stays_count;
+static uint64_t noct_stays_all, noct_looks_renewed;
 static uint64_t noct_shape_renewed, noct_shape_in_force, noct_shape_left, noct_shape_without, noct_shape_alone,
         noct_shape_rested;
 static uint64_t noct_shape_again, noct_shape_same, noct_shape_changed, noct_shape_swaps, noct_shape_unlike,
@@ -104,21 +124,27 @@ static uint64_t noct_mark_vectors(uint64_t mark, const unsigned char *at, unsign
     }
     return mark;
 }
-/* A number made of a geometry's name: its length and its last 64 letters, for many begin alike. */
-static uint64_t noct_mark_name(const unsigned char *geometry) {
+/* A geometry's name: its last 64 letters, for many begin alike, and its length. */
+static uint64_t noct_name_end(const unsigned char *geometry, uint64_t name[8]) {
     const unsigned char *text = geometry + NOCT_GEOMETRY_NAME;
-    uint64_t length[2] = {0, 0}, name[8] = {0};
+    uint64_t length[2] = {0, 0};
+    memset(name, 0, 8 * sizeof(*name));
 #ifdef NPC_STRING_LIBSTDCXX /* native Linux: the address first, then the length */
     if (created_read(text + 8, length, 8) && created_read(text, &text, 8)) {
 #else
     if (created_read(text + 0x10, length, sizeof(length)) && (length[1] <= 15 || created_read(text, &text, 8))) {
 #endif
-        const size_t bytes = length[0] < sizeof(name) ? (size_t)length[0] : sizeof(name);
+        const size_t bytes = length[0] < 8 * sizeof(*name) ? (size_t)length[0] : 8 * sizeof(*name);
         if (!created_read(text + (length[0] - bytes), name, bytes)) {
-            memset(name, 0, sizeof(name));
+            memset(name, 0, 8 * sizeof(*name));
         }
     }
-    uint64_t mark = lockstep_mix(length[0]);
+    return length[0];
+}
+/* A number made of both. */
+static uint64_t noct_mark_name(const unsigned char *geometry) {
+    uint64_t name[8];
+    uint64_t mark = lockstep_mix(noct_name_end(geometry, name));
     for (unsigned k = 0; k < 8; k++) {
         mark = lockstep_mix(mark ^ name[k]);
     }
@@ -137,6 +163,49 @@ static noct_mark noct_parts_mark(const noct_parts *now) {
     }
     return mark;
 }
+#define NOCT_NAME_SHOWN 40u
+/* What the last look in everybody's sector found otherwise, for the row alone (other=). */
+typedef struct {
+    uint64_t key, tick;
+    uint32_t was, now;
+    char side, name[NOCT_NAME_SHOWN + 1];
+} noct_otherwise;
+static noct_otherwise noct_shape_other;
+/* The end of the name of the one of these parts whose number is `mark`; 0: there is none. */
+static int noct_part_named(const unsigned char *parts, uint32_t count, uint64_t mark, char *out) {
+    for (uint32_t i = 0; i < count; i++) {
+        const unsigned char *geometry = NULL;
+        memcpy(&geometry, parts + (size_t)i * NOCT_SNAP_ENTRY, 8);
+        if (noct_mark_name(geometry) != mark) {
+            continue;
+        }
+        uint64_t name[8];
+        const uint64_t length = noct_name_end(geometry, name);
+        const size_t has = length < sizeof(name) ? (size_t)length : sizeof(name);
+        const size_t shown = has < NOCT_NAME_SHOWN ? has : NOCT_NAME_SHOWN;
+        memcpy(out, (const char *)name + (has - shown), shown);
+        out[shown] = 0;
+        for (size_t k = 0; k < shown; k++) { /* one word of a row */
+            out[k] = (char)(out[k] > ' ' && out[k] < 127 && out[k] != ':' ? out[k] : '_');
+        }
+        return 1;
+    }
+    return 0;
+}
+/* Under the lock, before the copy goes. names: of the copy and of the station, each the count of its parts and the sum
+ * of their numbers, so one part more or less is the difference. */
+static void noct_shape_note_other(uint64_t key, uint64_t tick, const noct_parts *now, const noct_snap *copy,
+                                  const uint64_t names[2]) {
+    noct_otherwise *o = &noct_shape_other;
+    const uint32_t was = copy && copy->parts ? copy->count : 0;
+    *o = (noct_otherwise){.key = key, .tick = tick, .was = was, .now = now->count, .side = '~'};
+    const uint64_t came = names[1] - names[0] - 1u, went = names[0] - names[1] - 1u;
+    if (now->count == was + 1u && noct_part_named(now->parts, now->count, came, o->name)) {
+        o->side = '+';
+    } else if (was == now->count + 1u && noct_part_named(copy->parts, was, went, o->name)) {
+        o->side = '-';
+    }
+}
 /* The parts of a station are copied for its first request, in the same join on every PC. */
 static void noct_shape_captured(uint64_t key, noct_mark mark) {
     if (!noct_deadline() || noct_shape_find(key)) {
@@ -154,6 +223,16 @@ static int noct_shape_named(noct_shape *s) {
         s->portable = world_identity_key(s->key >> 1, &s->klass);
     }
     return s->klass != WORLD_KEY_NONE;
+}
+/* All look at this one, and here it stays as it is: a number for it all the same. Under the lock. */
+static void noct_shape_stays(uint64_t key) {
+    unsigned klass = WORLD_KEY_NONE;
+    const uint64_t portable = world_identity_key(key >> 1, &klass);
+    if (klass != WORLD_KEY_NONE && noct_stays_count < NOCT_SHAPES) {
+        noct_stays_as[noct_stays_count++] =
+                (noct_fresh_entry){.key = key, .portable = portable, .klass = klass, .told = NOCT_STAYS};
+        ++noct_stays_all;
+    }
 }
 /* The old octree is not needed any more. */
 static void noct_shape_release(noct_shape *s) {
@@ -178,7 +257,9 @@ static void noct_shapes_clear(void) { /* the old ones may be another session's, 
     noct_shape_renewed = noct_shape_in_force = noct_shape_left = noct_shape_without = noct_shape_alone = 0;
     noct_shape_again = noct_shape_same = noct_shape_changed = noct_shape_swaps = noct_shape_unlike = 0;
     noct_shape_swap_tick = noct_shape_left_out = noct_shape_look_us = noct_shape_look_max = noct_shape_moved = 0;
-    noct_shape_rested = 0;
+    noct_shape_rested = noct_stays_all = noct_looks_renewed = 0;
+    noct_stays_count = 0;
+    noct_shape_other = (noct_otherwise){0};
 }
 static int noct_shapes_agreed(void) {
     return noct_mode == NOCT_AGREED && !noct_apart;
@@ -234,8 +315,8 @@ static void noct_shape_put(uint64_t key, uint64_t content) {
 /* Main thread, without the lock: the station's parts are others than the copy's. They are copied, and its octree is asked
  * for like a first one. The same on every PC but for old, which one that has not built it yet does not have.
  * is_own: this PC works the sector out. It gets no number: it is this PC's own until it is told (told.h), and this PC finds the
- * old one until X4 puts the new one in its place. */
-static void noct_shape_renew(unsigned char *cache, void *object, uint64_t key, const noct_parts *now, noct_mark mark,
+ * old one until X4 puts the new one in its place. 1: it gets a number at this join. */
+static int noct_shape_renew(unsigned char *cache, void *object, uint64_t key, const noct_parts *now, noct_mark mark,
                              uint64_t tick, int is_own) {
     const noct_get_fn get = noct_join_get_test ? noct_join_get_test : NOCT_GET_NATIVE;
     const noct_request_fn request = noct_join_request_test ? noct_join_request_test : NOCT_REQUEST_NATIVE;
@@ -243,8 +324,7 @@ static void noct_shape_renew(unsigned char *cache, void *object, uint64_t key, c
     unsigned char *parts = bytes ? malloc(bytes) : NULL;
     void *old = NULL;
     if (bytes && !parts) {
-        noct_fail("snapshot_memory");
-        return;
+        return noct_fail("snapshot_memory");
     }
     if (bytes) {
         memcpy(parts, now->parts, bytes);
@@ -310,13 +390,14 @@ static void noct_shape_renew(unsigned char *cache, void *object, uint64_t key, c
     if (can) {
         request(cache, key >> 1, (uint32_t)(key & 1u));
     }
+    return can && !is_own;
 }
-/* Main thread, without the lock: the station's parts against its copy. */
-static void noct_shape_compare(unsigned char *cache, uint64_t key, uint64_t tick) {
+/* Main thread, without the lock: the station's parts against its copy. 1: others, and it gets a number at this join. */
+static int noct_shape_compare(unsigned char *cache, uint64_t key, uint64_t tick) {
     void *object = NULL;
     noct_lookup_original(&object, key >> 1);
     if (!object) {
-        return;
+        return 0;
     }
     noct_parts now;
     const int whole = noct_collect(object, (unsigned)(key & 1u), &now);
@@ -332,16 +413,20 @@ static void noct_shape_compare(unsigned char *cache, uint64_t key, uint64_t tick
     if (whole && s && !whose) {
         ++*(other ? &noct_shape_changed : &noct_shape_same);
         noct_shape_moved += !other && s->mark.places != mark.places;
+        if (other) {
+            const noct_snap *e = noct_snap_find(key), *copy = e && e->state == NOCT_S_CAPTURED ? e : NULL;
+            const uint64_t names[2] = {s->mark.names, mark.names};
+            noct_shape_note_other(key, tick, &now, copy, names);
+        }
     }
     if (whole) {
         noct_shape_look_us += now.us;
         noct_shape_look_max = now.us > noct_shape_look_max ? now.us : noct_shape_look_max;
     }
     LeaveCriticalSection(&noct_lock);
-    if (renew) {
-        noct_shape_renew(cache, object, key, &now, mark, tick, whose == 1);
-    }
+    const int numbered = renew && noct_shape_renew(cache, object, key, &now, mark, tick, whose == 1);
     noct_object_release(object);
+    return numbered;
 }
 /* The station was asked for again and is not to be looked at yet: see noct_shapes_look. Main thread, without the lock. */
 static int noct_shape_waits(noct_shape *s) {
@@ -360,6 +445,11 @@ static int noct_shape_waits(noct_shape *s) {
  * PC's, or whose sector is looked at or was opened a moment ago, waits until all PCs have it in the physics. */
 static void noct_shapes_look(unsigned char *cache, uint64_t tick) {
     for (unsigned at = 0; noct_shape_asks && at < noct_shape_count; at++) {
+        /* Its octree was still to come, and the sector has an owner meanwhile, or settles once more: in this step the look of
+         * all is over on every PC, or the owner alone would give a number later. The next opening asks for one anew. */
+        if (noct_shapes[at].all_look && noct_shapes_agreed() && noct_whose(NULL, noct_shapes[at].key >> 1)) {
+            noct_shapes[at].all_look = 0;
+        }
         if (!noct_shapes[at].asked || noct_shape_waits(&noct_shapes[at])) {
             continue;
         }
@@ -368,13 +458,25 @@ static void noct_shapes_look(unsigned char *cache, uint64_t tick) {
         const int is_built = r && noct_is_own(r) && noct_finished(r);
         const int look = noct_shapes[at].asked && (is_built || !(r && noct_is_live(r)));
         const uint64_t key = noct_shapes[at].key;
-        if (look) {
+        /* One that shows when it is there, without a number, is this PC's alone: the others look now, and a look of its own
+         * later would give it a number nobody else has. */
+        const int all_look = noct_shapes[at].all_look && (look || (r && r->index == NOCT_LATE));
+        if (look || all_look) {
             noct_shapes[at].asked = noct_shapes[at].rested = 0;
             --noct_shape_asks;
         }
+        if (all_look) {
+            noct_shapes[at].all_look = 0;
+        }
         LeaveCriticalSection(&noct_lock);
-        if (look) {
-            noct_shape_compare(cache, key, tick);
+        const int numbered = look && noct_shape_compare(cache, key, tick);
+        if (all_look && noct_shapes_agreed()) {
+            EnterCriticalSection(&noct_lock);
+            noct_looks_renewed += numbered != 0;
+            if (!numbered) {
+                noct_shape_stays(key);
+            }
+            LeaveCriticalSection(&noct_lock);
         }
     }
 }
@@ -391,9 +493,9 @@ static void noct_shapes_leave(unsigned char *cache) {
         EnterCriticalSection(&noct_lock);
         const uint64_t key = noct_shapes[at].key;
         noct_shape_asks -= noct_shapes[at].asked;
-        noct_shapes[at].asked = 0;
+        noct_shapes[at].asked = noct_shapes[at].all_look = 0;
         LeaveCriticalSection(&noct_lock);
-        noct_shape_compare(cache, key, tick);
+        (void)noct_shape_compare(cache, key, tick);
     }
     EnterCriticalSection(&noct_lock);
     for (unsigned at = 0; at < noct_shape_count; at++) {
@@ -408,12 +510,33 @@ static void noct_shapes_leave(unsigned char *cache) {
     }
     LeaveCriticalSection(&noct_lock);
 }
+/* copies= and other=, both or neither. */
+static void noct_shapes_status_copies(status_row *row, uint64_t copies) {
+    const noct_otherwise *o = &noct_shape_other;
+    const status_mark mark = status_mark_here(row);
+    status_hex64(row, "copies", copies);
+    if (o->key) {
+        unsigned klass = WORLD_KEY_NONE;
+        status_key(row, "other");
+        status_append_hex64(row, world_identity_key(o->key >> 1, &klass));
+        status_append_text(row, o->key & 1u ? ".1:" : ".0:");
+        status_append_u64(row, o->tick);
+        status_append_text(row, ":");
+        status_append_u64(row, o->was);
+        status_append_text(row, ":");
+        status_append_u64(row, o->now);
+        status_append_text(row, ":");
+        status_append_char(row, o->side);
+        status_append_text(row, o->name);
+    }
+    status_keep_whole(row, mark, 0);
+}
 /* See the head of this file. */
 static void noct_shapes_status(status_row *row) {
     if (!noct_shape_count && !noct_shape_again) {
         return;
     }
-    uint64_t now = 0;
+    uint64_t now = 0, copies = 0;
     unsigned named = 0, shown = 0;
     for (unsigned i = 0; i < noct_shape_count; i++) {
         noct_shape *s = &noct_shapes[i];
@@ -422,6 +545,7 @@ static void noct_shapes_status(status_row *row) {
         if (has_name && s->shown) {
             ++shown;
             now += lockstep_mix(lockstep_mix(s->portable ^ (s->key & 1u)) ^ s->content);
+            copies += lockstep_mix(lockstep_mix(s->portable ^ (s->key & 1u)) ^ s->mark.names);
         }
     }
     const uint64_t counts[] = {named,              shown,            noct_shape_again,  noct_shape_same,
@@ -454,4 +578,7 @@ static void noct_shapes_status(status_row *row) {
         status_u64(row, "shapes_left_out", noct_shape_left_out);
     }
     status_keep_whole(row, mark, 0);
+    if (status_fits(row)) {
+        noct_shapes_status_copies(row, copies);
+    }
 }

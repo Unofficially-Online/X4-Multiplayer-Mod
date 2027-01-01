@@ -105,8 +105,8 @@ class RoomOver(netplay.JobFailed):
 
 
 NOT_LET_IN = ('The host did not let you in, or the game has no place left.', 'Ask the host, then press Try again.')
-NOT_NOW = ("This server does not let you in now: your game did not match the others' twice, or no place is left.",
-           'The others play on. Close X4, wait ten minutes, then press Try again.')   # (failedjoin.py)
+NOT_NOW = ("This server does not let you in now: everybody had waited for your PC, your game did not match the others' twice, or "
+           'no place is left.', 'The others play on. Close X4, wait ten to thirty minutes, then press Try again.')   # (failedjoin.py; again_line)
 
 
 MADE_AGAIN_S = 180   # so long a session the host is just making again is waited for (made_again)
@@ -418,14 +418,16 @@ class JoinJob(netplay.Job):
                 what.stop()
 
     def join_master_game(self, code, game_id, listed, hint):
-        began = time.monotonic()
+        began, pressed = time.monotonic(), (game_id, listed)
         while True:
             try:
                 master, game, files = self.master_files(code, game_id, listed)
                 break
             except NotNow as no:
-                if not self.asked_anew(code, *no.lines):
+                room = None if code else self.room_in_the_list(*pressed)
+                if room is None and not self.asked_anew(code or pressed[0], *no.lines):
                     raise
+                game_id, listed = room or pressed
             except PlaceTaken as taken:   # a new player on a returning player's place: wait for a new place
                 self.asks_since = None
                 waited = time.monotonic() - began
@@ -459,6 +461,33 @@ class JoinJob(netplay.Job):
         self.flow.session_info['rejoin'] = self.rejoin_info(start, game, files)   # a restart after a desync (rejoin.py)
         self.flow.begin_session(start)
         self.in_session(start, game)
+
+    def room_in_the_list(self, game_id, listed):
+        """A game out of the public list began without this new friend: he pressed Join while its host just reloaded it, and its
+        places were kept for its players. With a code he asks for the code again and comes into the waiting room of the running
+        game; out of the list he was sent away for good (1 Jan 2027, the public server). (id, row) of the waiting room that
+        stands in the list now under the game's name, or None. Another host's game may have the same name: what the room says
+        of the game it belongs to decides, once he is in it; whatever does not say so is left (his_room)."""
+        joining = getattr(self, 'joining', None) or {}
+        name = (listed or joining.get('info') or {}).get('name')   # (no row: the Steam helper's launcher, find_listed)
+        if not name or not joining.get('master'):
+            return None
+        self.room_of, others = game_id, self.__dict__.setdefault('other_rooms', set())
+        try:
+            rows = joining['master'].games(self.config.release)
+        except netplay.master_error_types(self.net):
+            return None   # (asked again with the next question)
+        for row in rows:
+            if waitroom.is_room(row) and row.get('name') == name and str(row.get('game_id') or '') not in others:
+                self.flow.log('netplay: the game runs by now: this PC goes into its waiting room')
+                self.led_to = str(row['game_id'])
+                return self.led_to, row
+        return None
+
+    def his_room(self, joined):
+        """Whether the lobby that the list showed as a waiting room is one, and the one of the game whose Join he pressed."""
+        manifest = joined.get('manifest')
+        return waitroom.is_room_manifest(manifest) and manifest.get('running') == self.room_of
 
     def rejoin_info(self, start, game, files=None):
         """What this PC's next round needs to join the game again after a restart after a desync (rejoin.next_round): the
@@ -494,7 +523,7 @@ class JoinJob(netplay.Job):
                                     note or 'This kit names no master server: join with an invite code or an address.')
         info = self.look_up(master, code, game_id, listed)
         self.check_release(info)
-        self.joining = {'master': master, 'game_id': info['game_id']}
+        self.joining = {'master': master, 'game_id': info['game_id'], 'info': info}
         joined = self.master_join(master, info['game_id'], code, lobby=info.get('state') == 'lobby')
         game = {'master': master, 'game_id': info['game_id'], 'ticket': joined['ticket'], 'slot': joined['slot'],
                 'name': netplay.clean_name(info.get('name') or 'the game'), 'code': code or '', 'info': info,
@@ -850,6 +879,10 @@ class JoinJob(netplay.Job):
             files = (joined or {}).get('files')
             if not netplay.HEX32.fullmatch(ticket) or not isinstance(slot, int) or not isinstance(files, dict):
                 raise netplay.JobFailed('The master server\'s answer to the join is not one this launcher understands.')
+            if not code and game_id == getattr(self, 'led_to', None) and not self.his_room(joined):
+                self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
+                self.other_rooms.add(game_id)
+                raise NotNow(*started_lines())
             if self.place_of_another(joined):
                 self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})   # free again at once for its player
                 raise PlaceKept('The game was not back within half an hour.', 'Press Try again, or ask the host.')
@@ -1870,6 +1903,9 @@ class JoinJob(netplay.Job):
             if game.get('room'):
                 says = waitroom.host_says(answer)
                 game['says'] = says
+                again = again_line(says, game['slot'])
+                if again:
+                    raise netplay.JobFailed(again)
                 running = waitroom.by_himself(says, game)
                 if running:
                     raise ByHimself(running)
@@ -2141,6 +2177,9 @@ class JoinJob(netplay.Job):
             self.flow.log('netplay: the game runs: this PC waits in its waiting room (its mods and expansions fit)')
         says = waitroom.says_of(room.get('says'))
         slot = room.get('slot') if isinstance(room.get('slot'), int) else 0
+        if again_line(says, slot):
+            self.followed = None
+            raise netplay.JobFailed(again_line(says, slot))
         was, new = getattr(self, 'followed', None), self.next_of({'says': says, 'slot': slot})
         if was is None or not over or (was['ready'], was['saves']) != (new['ready'], new['saves']):
             self.followed = new
@@ -2697,6 +2736,14 @@ def new_player_lines(game, flow):
         start = start_label(flow, own.get('start'))
         lines.append('You are a new player of this game' + (f', starting with {start}.' if start else '.'))
     return lines
+
+
+def again_line(says, slot):
+    """The one line of a friend whom a server keeps out for a while (waitroom.out_for), with the time of this PC's clock, else ''."""
+    from . import failedjoin
+    minutes = waitroom.out_for(says, slot)
+    return minutes and (f'This server lets you in again at {failedjoin.clock_time(time.time() + 60 * minutes)}: everybody had waited for '
+                        "your PC, or your game did not match the others'. Press Try again then.")
 
 
 def room_lines(game, players, says):

@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chatkeys, console, dlcs, extension, game, instance, nothere, priority, profile, session, shop, steam, timelines
+from . import chatkeys, console, dlcs, extension, game, instance, nothere, priority, profile, rejoin, session, shop, steam, timelines
 
 LOBBY_LUA = session.ROOT / 'tools/dev/native_gate_lobby.lua'
 LOBBY_UI = 'ui/native_gate_lobby.lua'
@@ -179,6 +179,8 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
     name += chat_keys or ''
     if type(host_slot) is int and 2 <= host_slot <= clients:
         name += f'X4LAN_CONFIG.native_gate_host_slot = {host_slot}\n'
+    if slot == (host_slot or 1) and not rejoin.by_itself_on():
+        name += 'X4LAN_CONFIG.native_gate_resync_by_itself = false\n'
     name += nothere.config_line(not_here)
     dynamic = None
     if adaptive:

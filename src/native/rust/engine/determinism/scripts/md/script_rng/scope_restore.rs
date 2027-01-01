@@ -9,7 +9,7 @@ use super::c_api;
 use super::memory_read::read_word;
 use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
-use super::tallies_count::{count_keyed, count_row, count_unkeyed, draw_entry, draws_of};
+use super::tallies_count::{count_keyed, count_row, count_unkeyed, draws_of, ring_draws};
 use super::types::*;
 use crate::perf::sector_owner;
 
@@ -54,8 +54,9 @@ pub fn restore_scope(f: &Frame, at: Opaque, entered: bool, rng: Address, abnorma
         let trace = STATE.rows.get() != 0 && options & OPTION_TRACE != 0;
         if trace || (STATE.draw_ring.get() != 0 && f.source.get() == SOURCE_RANGE) {
             let draws = draws_of(f, exit);
-            if trace || draw_entry(draws, SOURCE_RANGE, STATE_SAME, f.id.kind.get()) {
-                count_row(f, exit, draws);
+            let kept = ring_draws(f, draws);
+            if trace || kept.is_some() {
+                count_row(f, exit, kept.unwrap_or(draws));
             }
         }
     }

@@ -27,6 +27,9 @@
 //! `X4MP_TEST_HIT_GAP=1` (test only): just before a sector opens so, each PC but its owner's notes such a hit on every ship there
 //! that never was attacked and is no player's: attacked now, by nobody named, and kept from travelling for `KEPT_S`. So the case
 //! comes at every such opening, and not by chance. `sown_zw_gap`: how many ships that were.
+//! A SHIP THAT CROSSES, TOO (row 528): who was hit for the first time between the step its owner wrote it in and the crossing goes
+//! back to `never`, on every PC; what was written has no record that says so (own_snap/drives_of.h). `sown_zx_unsaid` in the row
+//! `PERF_NEXT`: such ships, the owner's PC's own number; above 0 somewhere says that it was needed. The same switch.
 //! Not covered: a halt a script laid on a ship that nobody hit: it ends at the opening, on every PC (`sown_zw_early`, on the owner's
 //! PC, counts those); a halt of this PC alone that began before the owner's ship was hit last, for some seconds.
 use core::ffi::CStr;
@@ -62,6 +65,7 @@ static OWNER: AtomicU64 = AtomicU64::new(0);
 static EARLY: AtomicU64 = AtomicU64::new(0);
 static MAX_US: AtomicU64 = AtomicU64::new(0);
 static GAP: AtomicU64 = AtomicU64::new(0);
+static UNSAID: AtomicU64 = AtomicU64::new(0);
 /// See `SWITCH`,
 static IS_ON: AtomicBool = AtomicBool::new(true);
 /// and `TEST`.
@@ -69,7 +73,7 @@ static TESTS: AtomicBool = AtomicBool::new(false);
 
 /// Another session begins.
 pub(super) fn forget() {
-    let all = [&OPENS, &TOLD, &SUM, &BACK, &HALTS, &PARTS, &OWNER, &EARLY, &MAX_US, &GAP];
+    let all = [&OPENS, &TOLD, &SUM, &BACK, &HALTS, &PARTS, &OWNER, &EARLY, &MAX_US, &GAP, &UNSAID];
     all.into_iter().for_each(|own| own.store(0, Relaxed));
     LAST.clear();
     let says = |switch, own: &[u8]| {
@@ -154,6 +158,22 @@ pub(super) fn goes_back(own: Address, time: f64) {
 /// A halt that `began` then, `struck::NEVER` for none, can be of a hit on a ship that was attacked last when everybody was `told`.
 pub(super) fn is_of_a_hit(began: f64, told: f64) -> bool {
     began == struck::NEVER || told != struck::NEVER && began <= told + TELLS_AGAIN
+}
+
+/// A ship that crosses was hit here and had never been when it was written: whether it goes back.
+fn unsaid() -> bool {
+    count(&UNSAID);
+    IS_ON.load(Relaxed)
+}
+
+/// What C asks (own_snap/drives_of.h).
+mod to_c {
+    x4::c_api_function! { [] x4sown hit_unsaid() -> i32 = super::unsaid().into() }
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_zx_unsaid", UNSAID.load(Relaxed));
 }
 
 /// The part of the `PERF_NOW` row.

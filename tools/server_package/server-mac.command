@@ -51,6 +51,12 @@ fi
 [ "$word" = start ] && word='' || word="--$word"
 export WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}vulkan-1=n,b"
 echo 'Keep this window open: on a Mac the server may end with it.'
+awake=''   # a Mac that goes to sleep ends the game for everybody in it; X4MP_SERVER_AWAKE=0 leaves this out
+case "$word" in ''|--fresh|--new)
+    if [ "${X4MP_SERVER_AWAKE:-}" != 0 ] && command -v caffeinate >/dev/null 2>&1; then
+        awake='caffeinate -i'; export X4MP_SERVER_AWAKE=outside   # the server's log says who does it
+    fi ;;
+esac
 # shellcheck disable=SC2086
-exec "$wine" --bottle "$bottle_name" 'C:\X4-Online-Server\app\python\python.exe' -s \
+exec $awake "$wine" --bottle "$bottle_name" 'C:\X4-Online-Server\app\python\python.exe' -s \
     'C:\X4-Online-Server\app\repo\tools\x4ls.py' server-start $word

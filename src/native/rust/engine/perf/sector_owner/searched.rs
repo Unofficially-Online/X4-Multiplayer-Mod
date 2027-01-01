@@ -46,7 +46,7 @@ use x4::{Address, Cell, Row, gate, guard, lockstep};
 use super::events::count;
 use super::hangs::parent_of;
 use super::trade::sites::{self, Site};
-use super::{Decides, decides, gives, hangs, leave, local, pilot, told};
+use super::{Decides, decides, gives, hangs, leave, local, on_ropes, pilot, told};
 
 /// X4 goes through a zone: it, the list to fill, what the script looks for.
 pub(super) type WalkFn = extern "C" fn(Address, Address, Address);
@@ -96,7 +96,7 @@ impl Asked {
         };
         let answer = fits(filter, own);
         self.otherwise.fetch_add(u64::from(own != object), Relaxed);
-        if told::is_common() && is_everybodys(Address::new(object)) {
+        if told::is_common() && is_everybodys(Address::new(object)) && !is_waiting(Address::new(object)) {
             let key = gives::key_at(Address::new(object)).unwrap_or(0);
             self.sum.fetch_add(lockstep::seed(0, gate::tick(), key, u64::from(answer), 0, 0), Relaxed);
             count(&self.times);
@@ -144,6 +144,11 @@ pub(super) fn is_walking() -> bool {
 /// (`looks::leaves_out`).
 fn is_lone(ship: Address) -> bool {
     leave::only_here(ship.offset(component::RUNTIME_ID.offset).load_plain::<u64>())
+}
+
+/// This PC alone has the live `thing` on a rope: for the others nothing is told of it, and they count nothing (`on_ropes`).
+fn is_waiting(thing: Address) -> bool {
+    on_ropes::is_waiting(thing.offset(component::RUNTIME_ID.offset).load_plain::<u64>())
 }
 
 /// Every PC's search asks the live `object`, of a sector with an owner, here and now: it is no ship that only this PC has, or
@@ -272,6 +277,9 @@ fn note(zone: Address, sector: u64, found: Address, before: usize) {
     let place = gives::key_at(zone).unwrap_or(0);
     for i in before..length(found) {
         let ship = first.offset(i * 8).load_plain::<Address>();
+        if is_waiting(ship) {
+            continue;
+        }
         if is_lone(ship) {
             count(&LONE);
         } else if told::parent_id(ship, sector).is_some() {

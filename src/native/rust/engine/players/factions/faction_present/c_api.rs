@@ -50,8 +50,8 @@ type IsClassFn = extern "C" fn(*mut void, c_int) -> u8;
 /// X4's SetKnown through a space's vtable: (space, faction, 1).
 type SetKnownSlotFn = extern "C" fn(*mut void, *mut void, u8);
 
-/// The status method's buffer (`char out[1024]`).
-pub const STATUS_BYTES: usize = 1024;
+/// The status methods' buffer: the widest row, COMPANY_VISION, with every number at its longest.
+pub const STATUS_BYTES: usize = 1536;
 
 /// C's hash_ok(X4B(base, rva), size, sha) on a pinned function.
 pub fn pin_holds_in(base: Address, pin: &Function) -> bool {

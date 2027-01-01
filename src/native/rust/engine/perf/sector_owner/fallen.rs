@@ -40,10 +40,13 @@ use super::attention::chain;
 use super::events::{VALUES, count};
 use super::wrote::{self, Things};
 use super::{
-    Decides, asks, broken_ore, chipped, decides, known, laid_out, leave, let_fall, local, region_things,
+    Decides, asks, broken_ore, broken_since, chipped, decides, known, laid_out, leave, let_fall, local,
+    region_things,
 };
 use crate::determinism::scripts::md::script_rng::{self, Running};
 
+/// Why something falls: the thing ends.
+const ENDS: u32 = 1;
 /// X4 rolls what falls out of a thing, and makes it: the thing, what for (1: it ends, 2: it was hit, 5: a script says so), who
 /// did it, and whether something falls even where nothing may (`MAY_FALL`).
 type FallsFn = extern "C" fn(Address, u32, Address, u8);
@@ -52,7 +55,7 @@ const FALLS: u32 = 0x52_36b0;
 /// `mov [rsp+8], rbx`: what it begins with.
 const HEAD: [u8; 5] = [0x48, 0x89, 0x5c, 0x24, 0x08];
 /// In a thing: whether something may fall out of it.
-const MAY_FALL: usize = 0x2d0;
+pub(super) const MAY_FALL: usize = 0x2d0;
 /// X4's class of a cluster.
 pub(super) const CLUSTER: i32 = class_id::proposed::CLUSTER as i32;
 /// Our place in X4.
@@ -161,6 +164,9 @@ extern "C" fn falls(victim: Address, why: u32, whom: Address, forced: u8) {
             count(&COMMON);
             let sum = lockstep::seed(SUM.load(Relaxed), gate::tick(), name_of(victim), why.into(), sector, 0);
             SUM.store(sum, Relaxed);
+            if why == ENDS {
+                broken_since::notes(victim);
+            }
             broken_ore::breaks(victim, why, false, run);
         }
         How::Own => {

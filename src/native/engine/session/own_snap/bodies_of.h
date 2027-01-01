@@ -20,12 +20,38 @@ enum {
     OWN_SNAP_BODY_STEP,  /* where the last step found it and how far it came */
     OWN_SNAP_BODY_PIECES
 };
-enum { OWN_SNAP_BODY_MARKS = 64 };
+enum { OWN_SNAP_BODY_MARKS = 64, OWN_SNAP_BODY_RESTS = 24 };
 typedef struct {
     uint64_t sums[OWN_SNAP_BODY_PIECES];
     uint64_t marks[OWN_SNAP_BODY_MARKS]; /* of all but the scene, by the rest of the thing's key */
     uint32_t all, moving;
+    /* THE BODY THAT KEEPS A SPEED OR A PUSH. MEASURED (row 484; tells94-0594, find470-94-w): from an opening
+     * on `bodv` alone was unlike, for thousands of steps, one or two bodies of 480, and no row named them. So
+     * marks of how they move and what pushes them alone, by the rest of the key and by the rest of a 64th of
+     * it: two rests name the thing. */
+    uint64_t speeds[2][OWN_SNAP_BODY_MARKS];
+    /* And by name those that came nowhere in the last step and have a speed or a push all the same: how many,
+     * and the first ones. In the row " bodr=<how many>", then for each ",<key>.<which of its bodies>", "m" if
+     * it is one that moves, ":<a number of its speeds>:<one of its pushes>". */
+    uint32_t rests;
+    struct {
+        uint64_t key;
+        uint32_t which, moves, speed, push;
+    } rest[OWN_SNAP_BODY_RESTS];
 } own_snap_body_sums;
+
+/* A number for `n` words, three of four; 0: each is a zero, whatever its sign. */
+static uint32_t own_snap_body_words(const uint32_t *words, unsigned n, unsigned step) {
+    uint64_t sum = 0;
+    uint32_t any = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (step != 4u || i % 4u != 3u) {
+            any |= words[i] << 1;
+            sum = sum * 1099511628211ull + (words[i] << 1 ? words[i] : 0u) + 1u;
+        }
+    }
+    return any ? (uint32_t)own_snap_fold(sum) | 1u : 0u;
+}
 
 /* The words of a body's motion (session/join/join/records.h): two speeds, the two that say how hard it is to turn, two
  * pushes of three words, and its mass. */
@@ -55,6 +81,21 @@ static void own_snap_body_add(const join_body_rec *r, uint64_t zone, own_snap_bo
     }
     out->all++;
     out->moving += b.pad != 0;
+    out->speeds[0][b.portable % OWN_SNAP_BODY_MARKS] += pieces[OWN_SNAP_BODY_SPEED];
+    out->speeds[1][b.portable / OWN_SNAP_BODY_MARKS % OWN_SNAP_BODY_MARKS] += pieces[OWN_SNAP_BODY_SPEED];
+    const uint32_t speed = own_snap_body_words(b.motion, OWN_SNAP_BODY_TURNS_AT, 4),
+                   push = own_snap_body_words(b.motion + OWN_SNAP_BODY_PUSHED_AT,
+                                              OWN_SNAP_BODY_WEIGHS_AT - OWN_SNAP_BODY_PUSHED_AT, 1);
+    if ((speed || push) && !own_snap_body_words(b.delta, 3, 4)) {
+        const uint32_t n = out->rests++;
+        if (n < OWN_SNAP_BODY_RESTS) {
+            out->rest[n].key = b.portable;
+            out->rest[n].which = b.which;
+            out->rest[n].moves = b.pad != 0;
+            out->rest[n].speed = speed;
+            out->rest[n].push = push;
+        }
+    }
 }
 
 /* The key of the zone in the middle of the scene that holds the body `which` of `object`; 0: none, or no shared key. */
@@ -91,7 +132,8 @@ static int own_snap_bodies_of(const join_tables *t, own_snap_body_sums *out) {
     return ok;
 }
 
-/* " bodies=<all>/<moving> bodz= bodp= bodv= bodi= bodt=<sums> bods=<a digit for each rest>" to the end of `row`. */
+/* " bodies=<all>/<moving> bodz= bodp= bodv= bodi= bodt=<sums> bods=<a digit for each rest>", " bodw0= bodw1="
+ * with three digits of the speeds alone, and " bodr=" those that came nowhere, to the end of `row`. */
 static void own_snap_bodies_put(const join_tables *t, char *row, size_t size) {
     static const char *const names[OWN_SNAP_BODY_PIECES] = {"bodz", "bodp", "bodv", "bodi", "bodt"};
     own_snap_body_sums all;
@@ -108,6 +150,21 @@ static void own_snap_bodies_put(const join_tables *t, char *row, size_t size) {
     for (unsigned i = 0; i < OWN_SNAP_BODY_MARKS; i++) {
         used = strlen(row);
         snprintf(row + used, size - used, "%x", (unsigned)(own_snap_fold(all.marks[i]) & 15u));
+    }
+    for (unsigned by = 0; by < 2u; by++) { /* three digits for each rest */
+        used = strlen(row);
+        snprintf(row + used, size - used, " bodw%u=", by);
+        for (unsigned i = 0; i < OWN_SNAP_BODY_MARKS; i++) {
+            used = strlen(row);
+            snprintf(row + used, size - used, "%03x", (unsigned)(own_snap_fold(all.speeds[by][i]) & 0xfffu));
+        }
+    }
+    used = strlen(row);
+    snprintf(row + used, size - used, " bodr=%u", all.rests);
+    for (uint32_t i = 0; i < all.rests && i < OWN_SNAP_BODY_RESTS; i++) {
+        used = strlen(row);
+        snprintf(row + used, size - used, ",%llx.%u%s:%x:%x", (unsigned long long)all.rest[i].key,
+                 all.rest[i].which, all.rest[i].moves ? "m" : "", all.rest[i].speed, all.rest[i].push);
     }
 }
 #endif

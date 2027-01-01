@@ -12,7 +12,9 @@
  * INFERENCE: `sown_bx_unlike` says whether they are unlike.
  * So they go with a turn that closes the sector, among the records of the engines (drives_of.h), six for a station. They are
  * put when all parts of the turn are in and what is gone has gone: X4 adds them up once more for that.
- * Not covered: the boxes of a station's own parts, from which X4 adds up the next ones.
+ * AND OF WHAT IS AS BIG AS WHAT HANGS IN IT: a nav context, which a big ship is as big as, and a module that can be walked in, from
+ * which X4 adds up a station's boxes the next time. Four boxes each; their counters and the switch are in hung_sizes.rs, which
+ * has the measurements. They are put as a station's are, and nobody is told.
  * Included by drives_of.h. */
 
 /* In the place of an engine's record (own_snap_drive_rec). */
@@ -33,6 +35,12 @@ _Static_assert(sizeof(own_snap_box_rec) == sizeof(own_snap_drive_rec) &&
                "own_snap_box_rec: the same place in a piece, and known by its mark");
 #define OWN_SNAP_BOX_GETTER 0x14b0u /* X4's question for the size of a thing, in its table; a station has its own */
 #define OWN_SNAP_BOX_LENGTHS 6u
+/* Of a nav context and a module: `which` is 16 and 32 and the box's number. */
+#define OWN_SNAP_HUNG_BOXES 4u
+#define OWN_SNAP_HUNG_BOX_BYTES 48u
+#define OWN_SNAP_HUNG_KIND 16u
+#define OWN_SNAP_HUNG_KINDS 2u
+#define OWN_SNAP_NO_BOXES UINT32_MAX
 
 /* The boxes of a turn whose last part is not here yet. */
 typedef struct {
@@ -42,33 +50,51 @@ typedef struct {
 static own_snap_boxes_list own_snap_boxes_kept[9]; /* by the slot they come from */
 static own_snap_boxes_list *own_snap_boxes_now;    /* those of the turn that is taken in now; NULL: none is */
 
-/* Where box `which` of a station stands, and how many numbers it has; 0: there is no such box. */
+/* Where box `which` stands in its thing, and how many numbers it has; 0: there is no such box. */
 static uint32_t own_snap_box_at(uint32_t which, uint32_t *words) {
+    static const uint32_t first[OWN_SNAP_HUNG_KINDS] = {X4_OFF_NAV_CONTEXT_BOXES,
+                                                        X4_OFF_WALKABLE_MODULE_BOXES};
+    const uint32_t kind = which / OWN_SNAP_HUNG_KIND, box = which % OWN_SNAP_HUNG_KIND;
+    if (kind) {
+        *words = OWN_SNAP_BOX_WORDS;
+        return kind <= OWN_SNAP_HUNG_KINDS && box < OWN_SNAP_HUNG_BOXES
+                       ? first[kind - 1u] + box * OWN_SNAP_HUNG_BOX_BYTES
+                       : 0u;
+    }
     *words = which < X4_STATION_BOUNDS_STRUCTS ? OWN_SNAP_BOX_WORDS : OWN_SNAP_BOX_LENGTHS;
     return which < X4_STATION_BOUNDS_STRUCTS    ? x4_station_bounds_structs[which]
            : which == X4_STATION_BOUNDS_STRUCTS ? X4_OFF_STATION_BOUNDS_TAIL
                                                 : 0u;
 }
-/* `object` is a station: X4 asks it for its size as it asks no other thing. */
-static int own_snap_has_boxes(const unsigned char *object) {
+/* What keeps its boxes as `object` does, for X4 asks each of them for its size in a way of its own: 0 a station, 1 a nav context,
+ * 2 a module that can be walked in, OWN_SNAP_NO_BOXES any other thing. */
+static uint32_t own_snap_box_kind(const unsigned char *object) {
     uintptr_t table = 0, getter = 0;
-    return object && join_read(object, &table, 8) && table &&
-           join_read((const void *)(table + OWN_SNAP_BOX_GETTER), &getter, 8) &&
-           getter == (uintptr_t)X4P(X4_RVA_STATION_GET_BOUNDS);
-}
-/* The boxes of `object`, with the key `key`, into `out` (OWN_SNAP_BOXES of them); 0: it is no station. */
-static int own_snap_boxes_of(uint64_t key, const unsigned char *object, own_snap_box_rec *out) {
-    int is_read = key && own_snap_has_boxes(object);
-    memset(out, 0, OWN_SNAP_BOXES * sizeof(*out));
-    for (uint32_t which = 0; is_read && which < OWN_SNAP_BOXES; which++) {
-        uint32_t words;
-        const uint32_t at = own_snap_box_at(which, &words);
-        out[which].key = key;
-        out[which].mark = OWN_SNAP_BOX_MARK;
-        out[which].which = which;
-        is_read = join_read(object + at, out[which].words, words * 4u);
+    if (!object || !join_read(object, &table, 8) || !table ||
+        !join_read((const void *)(table + OWN_SNAP_BOX_GETTER), &getter, 8)) {
+        return OWN_SNAP_NO_BOXES;
     }
-    return is_read;
+    return getter == (uintptr_t)X4P(X4_RVA_STATION_GET_BOUNDS)           ? 0u
+           : getter == (uintptr_t)X4P(X4_RVA_NAV_CONTEXT_GET_BOUNDS)     ? 1u
+           : getter == (uintptr_t)X4P(X4_RVA_WALKABLE_MODULE_GET_BOUNDS) ? 2u
+                                                                         : OWN_SNAP_NO_BOXES;
+}
+/* The boxes of `object`, with the key `key`, into `out` (room for OWN_SNAP_BOXES); how many, 0: it has none. */
+static uint32_t own_snap_boxes_of(uint64_t key, const unsigned char *object, own_snap_box_rec *out) {
+    const uint32_t kind = key ? own_snap_box_kind(object) : OWN_SNAP_NO_BOXES;
+    const uint32_t n = kind == OWN_SNAP_NO_BOXES ? 0u : kind ? OWN_SNAP_HUNG_BOXES : OWN_SNAP_BOXES;
+    memset(out, 0, OWN_SNAP_BOXES * sizeof(*out));
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t words;
+        const uint32_t which = kind * OWN_SNAP_HUNG_KIND + i, at = own_snap_box_at(which, &words);
+        out[i].key = key;
+        out[i].mark = OWN_SNAP_BOX_MARK;
+        out[i].which = which;
+        if (!join_read(object + at, out[i].words, words * 4u)) {
+            return 0;
+        }
+    }
+    return n;
 }
 /* The fourth number of a middle and of a size is what stood there before, each PC's own: it goes along, and counts nowhere. */
 static int own_snap_box_counts(uint32_t which, uint32_t word) {
@@ -111,34 +137,42 @@ static void own_snap_boxes_keep(const void *bytes, uint32_t n) {
         list->records[list->n++] = r;
     }
 }
-/* `object` has the box that `r` tells. 1: it had another one, *apart says how far; 0: the same; -1: it is no station. */
-static int own_snap_box_put(unsigned char *object, const own_snap_box_rec *r, uint64_t *apart) {
+/* `object` has the box that `r` tells. 1: it had another one, *apart says how far; 0: the same; -1: it has no such box. */
+static int own_snap_box_put(unsigned char *object, const own_snap_box_rec *r, uint64_t *apart, int is_put) {
     own_snap_box_rec own = {0};
     uint32_t words;
     const uint32_t at = own_snap_box_at(r->which, &words);
-    if (!at || !own_snap_has_boxes(object) || !join_read(object + at, own.words, words * 4u)) {
+    if (!at || own_snap_box_kind(object) != r->which / OWN_SNAP_HUNG_KIND ||
+        !join_read(object + at, own.words, words * 4u)) {
         return -1;
     }
     own.which = r->which;
     *apart = own_snap_box_apart(&own, r);
-    join_poke((uintptr_t)(object + at), r->words, words * 4u);
+    if (is_put) {
+        join_poke((uintptr_t)(object + at), r->words, words * 4u);
+    }
     return *apart != 0;
 }
-/* All of the turn that is in now, for the stations that are in `sector`. */
+/* All of the turn that is in now, for what is in `sector`: [0] the stations, [1] the nav contexts and modules. */
 static void own_snap_boxes_put(own_snap_boxes_list *list, const unsigned char *sector) {
-    uint64_t unlike = 0, none = 0, last = 0, most = 0;
+    uint64_t told[2] = {0}, unlike[2] = {0}, none[2] = {0}, last[2] = {0}, most[2] = {0};
+    const int is_on[2] = {1, x4sown_sizes_on()};
     for (uint32_t i = 0; i < list->n; i++) {
         const own_snap_box_rec *r = &list->records[i];
         const uint64_t runtime = own_snap_runtime(r->key);
         unsigned char *const object = runtime ? join_object(runtime) : NULL;
+        const uint32_t of = r->which >= OWN_SNAP_HUNG_KIND;
+        const int is_in = object && sector && own_snap_within(object, (uintptr_t)sector);
         uint64_t apart = 0;
-        const int is_new = object && sector && own_snap_within(object, (uintptr_t)sector) ? own_snap_box_put(object, r, &apart) : -1;
-        none += is_new < 0;
-        unlike += is_new > 0;
-        last = is_new > 0 ? r->key : last;
-        most = apart > most ? apart : most;
+        const int is_new = is_in ? own_snap_box_put(object, r, &apart, is_on[of]) : -1;
+        told[of]++;
+        none[of] += is_new < 0;
+        unlike[of] += is_new > 0;
+        last[of] = is_new > 0 ? r->key : last[of];
+        most[of] = apart > most[of] ? apart : most[of];
     }
-    x4sown_boxes_put(list->n, unlike, none, last, most);
+    x4sown_boxes_put(told[0], unlike[0], none[0], last[0], most[0]);
+    x4sown_sizes_put(told[1], unlike[1], none[1], last[1], most[1]);
     list->n = 0;
 }
 
@@ -147,7 +181,7 @@ static uint64_t own_snap_boxes_sum(const join_tables *t) {
     uint64_t sum = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
         own_snap_box_rec boxes[OWN_SNAP_BOXES];
-        if (own_snap_boxes_of(t->ids[i].portable, join_object(t->ids[i].runtime), boxes)) {
+        if (own_snap_boxes_of(t->ids[i].portable, join_object(t->ids[i].runtime), boxes) == OWN_SNAP_BOXES) {
             for (uint32_t which = 0; which < X4_STATION_BOUNDS_STRUCTS; which++) {
                 boxes[which].words[3] = boxes[which].words[7] = 0; /* own_snap_box_counts */
             }

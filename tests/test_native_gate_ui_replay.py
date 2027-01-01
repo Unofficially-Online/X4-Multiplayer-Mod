@@ -45,10 +45,16 @@ HARNESS = r'''
   function LuaID(decimal) return newproxy and newproxy(true) end
   ids={}
   function make_id(decimal) local u=newproxy(true);ids[u]=decimal;return u end
+  -- X4's converters take one argument: with another number of them they write an error and answer nothing (sale530-0595w14)
+  x4_errors={}
+  local function one(name,f) return function(...)
+   if select('#',...)==1 then return f(...) end
+   x4_errors[#x4_errors+1]=name..'(): Invalid number of arguments ('..select('#',...)..', expected 1)'
+  end end
   env={
-    ConvertIDTo64Bit=function(u) return ids[u] and (ids[u]..'ULL') or error('not an id') end,
-    ConvertStringToLuaID=function(d) return make_id(d) end,
-    ConvertStringTo64Bit=function(d) return tonumber(d)+0ULL end,
+    ConvertIDTo64Bit=one('ConvertIDTo64Bit',function(u) return ids[u] and (ids[u]..'ULL') or error('not an id') end),
+    ConvertStringToLuaID=one('ConvertStringToLuaID',function(d) return make_id(d) end),
+    ConvertStringTo64Bit=one('ConvertStringTo64Bit',function(d) return tonumber(d)+0ULL end),
     AddUITriggeredEvent=function(screen,control,value) stock_calls[#stock_calls+1]='ui:'..screen..'/'..control end,
     RemoveSofttarget=function() stock_calls[#stock_calls+1]='remove_target' end,
   }
@@ -3737,6 +3743,258 @@ class SeatWatchTests(unittest.TestCase):
             self.run_ticks(lua, g, 1, 5, '100')
             self.run_ticks(lua, g, 6, 60, '200')
             self.assertEqual(values(g.calls), [])
+
+
+class SceneWatchTests(unittest.TestCase):
+    """X4's top bar behind a full-screen scene of this client's own player (S.scene_watch, native_gate_scene_bar). The order is
+    the one of a player's game of 31 Dec: the click closes the map and opens the bar, the stream call is applied some steps
+    later and closes every open menu (autoclose: no word, and nothing opens after it), the scene runs, a key ends it. X4's
+    menus are a model here: OpenMenu shows its menu at the UI's next move, as menu helper's show does, with the words that
+    helper.lua and menu_docked.lua say then. What comes on a real screen is the live scene's question (action test streambar)."""
+
+    def session(self, own_slot=2, cure=True, more='', talks=False):
+        lua, g = client()
+        lua.execute('''
+          calls={};SCENE=false;DOCKED=false;POST='pilotcontrol';SHIP='100'
+          TOP={name='TopLevelMenu'};MAP={name='MapMenu'};DOCK={name='DockedMenu'};env.Menus={TOP,MAP,DOCK};env.Helper={}
+          env.OpenMenu=function(name) calls[#calls+1]='open:'..name;SHOW=name end
+          gate.ui_replay_local=function() return 1 end
+          function make(own_slot,cure,talks)
+            return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7+256+(talks and 16384 or 0),conv_slots=talks,mpp=true,slot_ships=function() return {} end,own_slot=own_slot,
+              present=function(on) calls[#calls+1]='present:'..tostring(on);return true end,
+              local_mark=function(on) calls[#calls+1]='mark:'..on end,
+              own_docked=function() return DOCKED end,own_post=function() return POST end,
+              own_ship=own_slot>=2 and function() return SHIP end or nil,own_scene=cure and function() return SCENE end or nil})
+          end
+          -- X4's UI between two steps: a menu asked for shows, with its own words
+          function ui_move()
+            local name=SHOW;SHOW=nil
+            for _,menu in ipairs(env.Menus) do
+              if menu.name==name and not menu.shown then
+                menu.shown=true
+                env.AddUITriggeredEvent(name,'',nil)
+                if name=='DockedMenu' then env.AddUITriggeredEvent('MenuTabScroll',name,'enabled');env.AddUITriggeredEvent('TopLevelTabs','docked','displayed') end
+              end
+            end
+          end
+          function autoclose() for _,menu in ipairs(env.Menus) do menu.shown=nil end end
+          function play(first,last) for tick=first,last do S.frame(tick);ui_move() end end
+        ''')
+        lua.execute(more)
+        lua.execute('S=make(%d,%s,%s)' % (own_slot, 'true' if cure else 'false', 'true' if talks else 'false'))
+        return lua, g
+
+    STREAM = '''
+      MAP.shown=true;play(1,30)
+      MAP.shown=nil;env.OpenMenu('TopLevelMenu');play(31,35)     -- the click: the map closes, the bar opens
+      BAR_AFTER_CLICK=TOP.shown
+      autoclose();play(36,45);SCENE=true;calls={};play(46,200)   -- the call at its step, then the scene
+      IN_SCENE=#calls;SCENE=false
+    '''
+
+    def opens(self, g):
+        return [c for c in values(g.calls) if c.startswith('open:')]
+
+    def rows(self, g):
+        return [l for l in values(g.logs) if ' at=scene ' in l]
+
+    def test_the_bar_is_back_after_a_stream_for_every_player_and_stays_away_without_the_cure(self):
+        for slot in (1, 2, 3, 8):
+            with self.subTest(slot=slot):
+                lua, g = self.session(slot)
+                lua.execute(self.STREAM)
+                self.assertTrue(g.BAR_AFTER_CLICK)
+                lua.execute('play(201,215)')
+                self.assertEqual((self.opens(g), g.TOP.shown), ([], None))      # settling
+                lua.execute('play(216,600)')
+                self.assertTrue(g.TOP.shown)
+                self.assertEqual(self.opens(g), ['open:TopLevelMenu'])           # once
+                self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=216 slot=%d at=scene opened:TopLevelMenu' % slot])
+                calls = values(g.calls)
+                at = calls.index('open:TopLevelMenu')
+                self.assertEqual(calls[at - 1:at + 2], ['mark:0', 'open:TopLevelMenu', 'mark:1'])
+                if slot == 1:
+                    self.assertEqual([c for c in calls if c.startswith('present')], [])   # X4's own player already
+                else:
+                    self.assertEqual((calls[at - 2], calls[at + 2]), ('present:true', 'present:false'))
+                    self.assertEqual(calls.count('present:true'), calls.count('present:false'))
+                self.assertEqual((values(g.pushed), values(g.stock_calls)), ([], []))     # no word to another PC or to a script
+                lua, g = self.session(slot, cure=False)                          # the switch off: the report
+                lua.execute(self.STREAM + 'play(201,600)')
+                self.assertTrue(g.BAR_AFTER_CLICK)
+                self.assertEqual((self.opens(g), self.rows(g), g.TOP.shown), ([], [], None))
+
+    def test_nothing_while_a_menu_is_open(self):
+        for menu in ('TOP', 'MAP', 'DOCK'):
+            for docked in ('false', 'true'):
+                with self.subTest(menu=menu, docked=docked):
+                    lua, g = self.session()
+                    lua.execute(self.STREAM + '%s.shown=true;DOCKED=%s;play(201,600)' % (menu, docked))
+                    self.assertEqual(self.opens(g), [])
+                    self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=216 slot=2 at=scene menu:' + g[menu].name])
+
+    def test_nothing_on_foot_at_another_post_or_while_undocking(self):
+        for slot in (1, 2):
+            for setup, why in (("DOCKED=nil;POST='';SHIP='0'", 'unread'), ("POST='gunnercontrol'", 'post'),
+                               ('DOCKED=true;env.Helper.isPlayerUndocking=true', 'undocking')):
+                with self.subTest(slot=slot, why=why):
+                    lua, g = self.session(slot)
+                    lua.execute(setup + self.STREAM + 'play(201,600)')
+                    self.assertEqual(self.opens(g), [])
+                    self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=216 slot=%d at=scene %s' % (slot, why)])
+
+    def test_the_next_shot_of_a_stream_is_no_end(self):
+        lua, g = self.session()
+        lua.execute(self.STREAM + 'play(201,214);SCENE=true;play(215,300);SCENE=false;play(301,315)')
+        self.assertEqual(self.opens(g), [])
+        lua.execute('play(316,400)')
+        self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=316 slot=2 at=scene opened:TopLevelMenu'])
+
+    # A talk beside the scene. X4's menu helper, as far as it matters here: a menu that shows while a talk runs is one of the
+    # talk (conversationMenu, by X4's IsConversationActive: with talk_menus.rs no for another player's, one nobody owns is player
+    # 1's); the map's opening closes the top level menu, and the close of a menu of the talk ends it (CancelConversation).
+    TALK = '''
+      OWNER,STATE,SENT,THEIRS=0,1,{},false
+      gate.conversation_owner_status=function() return 'armed=1 why=- owner='..OWNER..' since=9 left_idle=0 manager='..STATE..'.0 taken=1' end
+      gate.conversation_owner_may=function(k) return OWNER==k and 1 or 0 end
+      gate.ui_missions_push=function(op,hex) SENT[#SENT+1]=op..':'..hex:sub(1,2);return 1 end
+      C.IsConversationActive=function() return STATE~=1 and (OWNER==(SLOT or 1) or (OWNER==0 and (SLOT or 1)==1) or THEIRS) end
+      for _,name in ipairs(X4LAN_UI_REPLAY_CORE.CONVERSATION) do env[name]=function() stock_calls[#stock_calls+1]=name end end
+      env.TransferPlayerMoneyTo=function() end
+      local function marks() for _,menu in ipairs(env.Menus) do
+        if not menu.shown then menu.conversationMenu=nil elseif menu.conversationMenu==nil then menu.conversationMenu=C.IsConversationActive() end
+      end end
+      local move=ui_move
+      function ui_move() move();marks() end
+      function open_map()
+        if TOP.shown then TOP.shown=nil;if TOP.conversationMenu then env.UnsuspendConversation();env.CancelConversation() end end
+        MAP.shown=true;marks()
+      end
+    '''
+
+    def talk(self, slot):
+        lua, g = self.session(slot, more='SLOT=%d;%s' % (slot, self.TALK), talks=True)
+        self.assertEqual(lua.eval('X4LAN_UI_REPLAY_CORE.CONVERSATION[5]'), 'CancelConversation')
+        return lua, g
+
+    def waits(self, g):
+        return [l for l in values(g.logs) if 'at=scene_wait' in l]
+
+    def test_during_the_own_players_talk_it_waits_so_the_map_ends_no_talk(self):
+        for slot in (1, 2, 3, 8):
+            with self.subTest(slot=slot):
+                lua, g = self.talk(slot)     # the fault itself: a bar that opens in the talk, then the map
+                lua.execute("OWNER=SLOT;STATE=5;env.OpenMenu('TopLevelMenu');ui_move();open_map()")
+                self.assertEqual(values(g.SENT), ['73:06', '73:05'])
+                lua, g = self.talk(slot)     # a call comes in during the stream and goes on after it
+                lua.execute(self.STREAM + 'play(201,205);OWNER=SLOT;STATE=5;play(206,600)')
+                self.assertEqual((self.opens(g), self.rows(g)), ([], []))
+                self.assertEqual(self.waits(g), ['UI_REPLAY_SEAT tick=206 slot=%d at=scene_wait why=talk' % slot])
+                lua.execute('open_map()')
+                self.assertEqual((values(g.SENT), values(g.pushed), values(g.stock_calls)), ([], [], []))
+                lua, g = self.talk(slot)     # its end brings the bar, and the next talk is safe from the map
+                lua.execute(self.STREAM + 'OWNER=SLOT;STATE=5;play(201,600);OWNER=0;STATE=1;play(601,614)')
+                self.assertEqual(self.opens(g), [])
+                lua.execute('play(615,700)')
+                self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=615 slot=%d at=scene opened:TopLevelMenu' % slot])
+                lua.execute('OWNER=SLOT;STATE=5;play(701,720);open_map()')
+                self.assertEqual((self.opens(g), values(g.SENT), g.TOP.shown), (['open:TopLevelMenu'], [], None))
+
+    def test_a_talk_just_asked_for_counts_and_one_that_never_came_does_not(self):
+        lua, g = self.talk(2)
+        lua.execute(self.STREAM + 'OWNER=2;play(201,230)')        # its slot has it, X4 has not begun it
+        self.assertEqual((self.opens(g), len(self.waits(g))), ([], 1))
+        lua.execute('OWNER=0;play(231,260)')
+        self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=245 slot=2 at=scene opened:TopLevelMenu'])
+
+    def test_another_players_talk_holds_nothing_back(self):
+        for slot, owner in ((1, 2), (2, 1), (3, 8)):
+            with self.subTest(slot=slot, owner=owner):
+                lua, g = self.talk(slot)
+                lua.execute(self.STREAM + 'OWNER=%d;STATE=5;play(201,300);open_map()' % owner)
+                self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=216 slot=%d at=scene opened:TopLevelMenu' % slot])
+                self.assertEqual((self.waits(g), values(g.SENT)), ([], []))
+
+    def test_a_talk_nobody_owns_is_player_1s(self):
+        for slot, theirs, opened in ((1, 'false', 0), (2, 'false', 1), (2, 'true', 0)):   # true: X4's own answer (X4MP_TALK_MENUS off)
+            with self.subTest(slot=slot, theirs=theirs):
+                lua, g = self.talk(slot)
+                lua.execute(self.STREAM + 'STATE=3;THEIRS=%s;play(201,300)' % theirs)
+                self.assertEqual((len(self.opens(g)), len(self.waits(g))), (opened, 1 - opened))
+
+    def test_without_the_owner_part_x4s_own_answer_counts(self):
+        for active, opened in (('true', 0), ('false', 1)):
+            with self.subTest(active=active):
+                lua, g = self.talk(1)        # not armed: the row names no state of X4's (-1), which is no talk that never ends
+                lua.execute('STATE=-1;C.IsConversationActive=function() return %s end;%splay(201,300)' % (active, self.STREAM))
+                self.assertEqual(len(self.opens(g)), opened)
+
+    def test_a_session_without_a_scene_asks_nothing(self):
+        lua, g = self.session(1)
+        lua.execute('play(1,400)')
+        self.assertEqual((values(g.calls), self.rows(g)), ([], []))
+
+    def test_a_seat_at_the_same_step_opens_it_once(self):
+        lua, g = self.session()
+        lua.execute(self.STREAM + "SHIP='200';play(201,600)")
+        self.assertEqual(self.opens(g), ['open:TopLevelMenu'])
+        self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=217 slot=2 at=scene menu:TopLevelMenu'])
+
+    def test_docked_the_dock_menu_comes_and_its_words_stay_here(self):
+        """A scene that the scripts end raises no cinematic_camera_deactivated, so X4's own way back to the dock menu is missing."""
+        for slot in (1, 2, 8):
+            with self.subTest(slot=slot):
+                lua, g = self.session(slot)
+                lua.execute('DOCKED=true;' + self.STREAM + 'pushed={};play(201,600)')
+                self.assertEqual(self.opens(g), ['open:DockedMenu'])
+                self.assertTrue(g.DOCK.shown)
+                self.assertEqual(self.rows(g), ['UI_REPLAY_SEAT tick=216 slot=%d at=scene opened:DockedMenu' % slot])
+                self.assertEqual((values(g.pushed), values(g.stock_calls)), ([], []))
+                self.assertEqual([l.split('args=')[1] for l in values(g.logs) if l.startswith('UI_REPLAY_LOCAL') and 'why=scene' in l],
+                                 ['DockedMenu/ why=scene', 'MenuTabScroll/DockedMenu why=scene', 'TopLevelTabs/docked why=scene'])
+                # what the player does in it, its close and its next opening go to every PC, as before
+                lua.execute("""env.AddUITriggeredEvent('DockedMenu','docked_trade');env.AddUITriggeredEvent('DockedMenu','menu_close');DOCK.shown=nil
+                  env.AddUITriggeredEvent('MenuTabScroll','DockedMenu','disabled')""")
+                self.assertEqual(len(values(g.pushed)), 3)
+                lua.execute("env.OpenMenu('DockedMenu');ui_move()")
+                self.assertEqual(len(values(g.pushed)), 6)
+
+    def test_an_opening_that_never_came_keeps_no_later_word_back(self):
+        lua, g = self.session()
+        lua.execute('DOCKED=true;' + self.STREAM + "pushed={};play(201,215);S.frame(216);SHOW=nil;play(217,260);env.OpenMenu('DockedMenu');ui_move()")
+        self.assertEqual(self.opens(g), ['open:DockedMenu'] * 2)
+        self.assertEqual(len(values(g.pushed)), 3)
+
+    def test_whose_scene_is_on_this_screen(self):
+        lua, g = client()
+        own = lua.eval("""function(active,live) return X4LAN_UI_REPLAY_CORE.own_scene(active,
+          live and {md_fullscreen_status=function() return 'armed=1 installed=1/1/1/1/1 live='..live..' seen=3 owned=3 hidden=1' end} or {}) end""")
+        for live, mine in (('1/1/0', True), ('1/1/1', False), ('2/2/2', False), ('2/2/1', True),   # two players' at once
+                           ('1/0/0', True), ('0/0/0', True), (None, True)):    # everybody's; one it does not know (a late guest's); no such part
+            self.assertEqual(own(True, live), mine, live)
+            self.assertFalse(own(False, live), live)
+
+    def test_the_probe_gives_every_slot_its_reading_unless_the_switch_is_off(self):
+        from test_native_gate_pilot_stock import StockClient
+        prelude = PROBE_MOCK + """
+          local make=X4LAN_UI_REPLAY_CORE.session
+          X4LAN_UI_REPLAY_CORE.session=function(p) GIVEN=p;return make(p) end
+          require('ffi').C.IsFullscreenCutsceneActive=function() return ACTIVE end
+          require('ffi').C.GetPlayerCurrentControlGroup=function() return 'pilotcontrol' end
+          gate.md_fullscreen_status=function() return 'armed=1 live='..LIVE..' seen=1' end
+        """
+        for slot in (1, 2):
+            for switch in (True, False, None):   # None: the key is not set at all (a session's defaults set it)
+                with self.subTest(slot=slot, switch=switch):
+                    c = StockClient(slot, slots_all=True, prelude=prelude, native_gate_pilot_present=True, native_gate_runtime_ids=True,
+                                    native_gate_ui_replay=True, native_gate_scene_bar=switch)
+                    self.assertEqual(c.errors(), [], c.values('logs')[-3:])
+                    self.assertEqual(c.lua.eval('GIVEN.own_scene~=nil'), switch is True)
+                    self.assertEqual(c.lua.eval('GIVEN.own_post()'), 'pilotcontrol')
+                    if switch:
+                        for active, live, mine in ((False, '0/0/0', False), (True, '1/1/0', True), (True, '1/1/1', False)):
+                            c.lua.globals().ACTIVE, c.lua.globals().LIVE = active, live
+                            self.assertEqual(c.lua.eval('GIVEN.own_scene()'), mine)
 
 
 class LoadReshowTests(unittest.TestCase):

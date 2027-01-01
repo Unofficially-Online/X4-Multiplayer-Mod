@@ -29,7 +29,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::control_post::proposed::VECTOR_INDEX;
 use x4::data::control_post_entry::proposed as entry;
-use x4::data::{faction_tree_node, ship, thread_state, value};
+use x4::data::{faction_tree_node, r#macro, ship, thread_state, value};
 use x4::{Address, Cell, Row, gate, image, tls};
 
 use super::commands::Runs;
@@ -95,6 +95,12 @@ const WORDS: usize = 0x3c;
 /// A description says what it goes by, as X4's parser has found it (0xd2b3f0): 1 somebody who is there, 2 a macro, 3 a group,
 /// 4 the name of a character;
 const BY_NAME: u32 = 4;
+/// see there: a macro,
+const BY_MACRO: u32 = 2;
+/// the value that is it, and the letters of its name in what that holds, be it a text or a macro;
+const NAMED: usize = 0x8;
+/// See `NAMED`.
+const LETTERS: usize = r#macro::NAME;
 /// or, when its line names none of these, by what is looked for.
 const BY_LOOKS: u32 = 5;
 /// Whose the person is: the choices, and how many kinds there are.
@@ -262,6 +268,32 @@ pub(super) fn character_name(all: Address, makes: Address) -> Option<u64> {
 fn character(name: u64) -> Option<Address> {
     let node = values::entry(characters(), name)?;
     Some(node.offset(MAKES).load_plain::<Address>()).filter(|makes| !makes.is_null())
+}
+
+/// How a person is made whose macro's name has the hash `name`: by the first character of X4's list that names it. One that names a
+/// group is none, for who comes of it is drawn.
+pub(super) fn of_macro(name: u64) -> Option<Address> {
+    makes_of(characters(), name)
+}
+
+/// See `of_macro`: in the tree `all`.
+pub(super) fn makes_of(all: Address, name: u64) -> Option<Address> {
+    nodes_of(all)
+        .map(|node| node.offset(MAKES).load_plain::<Address>())
+        .find(|&makes| !makes.is_null() && macro_in(makes) == Some(name))
+}
+
+/// The hash of the name of the macro the character that makes people as `makes` says names.
+fn macro_in(makes: Address) -> Option<u64> {
+    let named = makes.offset(NAMED);
+    let is_name = matches!(
+        named.load_plain::<u32>(),
+        value::SCRIPT_VALUE_TYPE_MACRO | value::proposed::TYPE_TEXT | value::proposed::TYPE_TEXT_OTHER
+    );
+    let held = named.offset(value::SCRIPT_VALUE_PAYLOAD).load_plain::<Address>();
+    let letters =
+        (is_name && makes.load_plain::<u32>() == BY_MACRO).then(|| values::letters(held, LETTERS))??;
+    Some(values::hash(letters.bytes()))
 }
 
 /// X4's table of posts.

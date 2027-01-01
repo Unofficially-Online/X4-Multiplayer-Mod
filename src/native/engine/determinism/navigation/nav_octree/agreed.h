@@ -152,12 +152,24 @@ static int noct_assign(uint64_t tick) {
         }
     }
     noct_named_count = 0;
+    for (unsigned i = 0; i < noct_stays_count; i++) { /* looked at by all, and as it was here (shapes.h) */
+        const noct_fresh_entry *own = &noct_stays_as[i];
+        unsigned at = 0;
+        while (at < n && (list[at].klass != own->klass || list[at].portable != own->portable ||
+                          ((list[at].key ^ own->key) & 1u))) {
+            ++at;
+        }
+        if (at == n && n < NOCT_FRESH) {
+            list[n++] = *own; /* of no record: nothing to build or to show */
+        }
+    }
+    noct_stays_count = 0;
     qsort(list, n, sizeof(*list), noct_fresh_order);
     for (unsigned i = 0; i < n; i++) {
         if (noct_next_index - noct_shown_index >= NOCT_ORDER) {
             return noct_fail("order_full");
         }
-        noct_record *r = noct_find(list[i].key);
+        noct_record *r = list[i].told == NOCT_STAYS ? NULL : noct_find(list[i].key);
         if (r) {
             r->index = noct_next_index + 1;
         }

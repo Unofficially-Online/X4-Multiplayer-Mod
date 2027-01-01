@@ -19,14 +19,25 @@
 //! In its step every PC has the same crossing, and it goes as any other. A second put while it waits counts from then on, with
 //! its own word. `sown_ju_put`: such ships; `sown_ju_told`: words about them; goal 0: `sown_ju_silent`, those no word came for: the
 //! ship stays where it is, on every PC. All three are the same on every PC.
+//! WHO WAITS AT A GATE IS PUT THERE BY NO SCRIPT. The event of a gate, of a highway's end and of an anomaly says no more than that of a
+//! script (READING, 0x9a9d00, 0xbf53c0), and X4 makes a new one in every step, for it reckons that the ship is gone in the next. So
+//! each of them counted as a put with a word of its own: none was heeded, for the next put stood by then, and the ship did not go
+//! when the sector let it in, but only when that was quite open. MEASURED (un-02993b-46-2, both logs): player 1 stood 415, 234 and
+//! 489 steps at three gates, up to 22 s, and `sown_ju_put` rose by one in each of them; at five borders without that, 16 to 164.
+//! Now a ship that is moved into the same zone in the step behind the last time passes something (`passes`): it waits as a flight
+//! does, from its first step on. `sown_ju_gates`: such ships, the same on every PC; each of them is once in `sown_ju_put`, too.
+//! `X4MP_GATE_WAITS=0`: as before, for the red twin of a test; the same on every PC.
+//! X4 puts nobody into a zone it has let go, and says nothing. MEASURED (row 525, nat-0595w1-1): a ship went on both PCs in 13,633, and
+//! came on one. The cure is in `open_zones`; `sown_ju_stays` counts the ships that were sent and did not come, and must be 0.
 //! Not covered: a ship without a player that a script puts from everybody's sector into another PC's; its owner's word on it
 //! comes with the next turn.
 //! Not covered: a script that puts a player into a room far away without a ship. They stand in that sector until it goes
 //! on, and `awaited` counts how long.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{component, thread_state};
-use x4::{Address, Cell, Row, gate, lockstep, registry, tls};
+use x4::{Address, Cell, Row, gate, lockstep, net, registry, tls};
 
 use super::events::count;
 use super::leave::{self, Leaving};
@@ -35,6 +46,8 @@ use super::whereto::{self, Goes};
 use super::{PLAN, arrivals, flies, local, near, owner_now, pieces, stepped, travel, zones};
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
+/// 0: whoever waits at a gate counts as put there by a script.
+const SWITCH: &CStr = c"X4MP_GATE_WAITS";
 /// So many steps one waits at most, half a minute: then the sector is not handed over at all, and the player goes there as
 /// before.
 const PATIENCE: u64 = 600;
@@ -52,18 +65,26 @@ pub(super) struct Jump {
     pub(super) since: u64,
     /// the players aboard, bit slot - 1,
     pub(super) slots: u32,
-    /// and the step in which a script put it, until the word is here of where that is; 0: it is known.
+    /// the step in which a script put it, until the word is here of where that is; 0: it is known,
     pub(super) asked: u32,
+    /// and the last step in which X4 moved it without an ask of its flight.
+    pub(super) moved: u32,
 }
 
 impl Jump {
     /// None.
     pub(super) const NONE: Self =
-        Self { crossing: Leaving::NOTHING, sector: 0, since: 0, slots: 0, asked: 0 };
+        Self { crossing: Leaving::NOTHING, sector: 0, since: 0, slots: 0, asked: 0, moved: 0 };
 
     /// It waits for the word of where the script put the ship `ship` in step `asked`.
     pub(super) fn is_for(&self, asked: u32, ship: u64) -> bool {
         self.asked != 0 && self.asked == asked && self.crossing.ship() == ship
+    }
+
+    /// X4 moves it into the zone with the key `target` in step `tick`, as in the step before: it is at a gate or at the end of a
+    /// highway. A script puts a ship once.
+    pub(super) fn passes(&self, target: Option<u64>, tick: u64) -> bool {
+        self.moved != 0 && tick <= u64::from(self.moved) + 1 && target == Some(self.crossing.target())
     }
 }
 
@@ -71,6 +92,10 @@ impl Jump {
 static JUMPS: [Cell<Jump>; PLAYERS_MAX] = [const { Cell::new(Jump::NONE) }; PLAYERS_MAX];
 /// Of each of these the last `Jump::asked` this PC has told a word for.
 static SAID: [Cell<u32>; PLAYERS_MAX] = [const { Cell::new(0) }; PLAYERS_MAX];
+/// See `SWITCH`.
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// Those that were at a gate.
+static GATES: AtomicU64 = AtomicU64::new(0);
 /// Ships a script put into a sector another PC works out,
 static PUT: AtomicU64 = AtomicU64::new(0);
 /// words about where that is,
@@ -81,14 +106,18 @@ static SILENT: AtomicU64 = AtomicU64::new(0);
 static WENT: AtomicU64 = AtomicU64::new(0);
 /// those that did not wait any longer,
 static LATE: AtomicU64 = AtomicU64::new(0);
-/// and those whose ship or target was gone.
+/// those whose ship or target was gone,
 static GONE: AtomicU64 = AtomicU64::new(0);
+/// and those X4 left where they were.
+static STAYS: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
     JUMPS.iter().for_each(|own| own.set(Jump::NONE));
     SAID.iter().for_each(|own| own.set(0));
-    [&PUT, &TOLD, &SILENT].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&PUT, &TOLD, &SILENT, &STAYS, &GATES].into_iter().for_each(|own| own.store(0, Relaxed));
+    let mut text = [0u8; 4];
+    IS_ON.store(net::environment_variable(SWITCH, &mut text) == 0 || text[0] != b'0', Relaxed);
 }
 
 /// The slots of the players in `ship` or in a ship that is docked there, bit slot - 1. The same on every PC.
@@ -130,7 +159,11 @@ pub(super) fn waits(event: Address, ship: Address, runtime: u64, [from, target]:
     let is_kept = |jump: Jump| jump.since != 0 && Some(jump.crossing.ship()) == leave::key_of(runtime);
     let kept = JUMPS.iter().find(|own| is_kept(own.get()));
     if !super::waits::is_ask(event) {
-        return is_put(event, ship, [runtime, target], sector, kept);
+        let is_passing = |own: &&Cell<Jump>| own.get().passes(leave::key_of(target), gate::tick());
+        return match kept.filter(|own| IS_ON.load(Relaxed) && is_passing(own)) {
+            Some(own) => waits_on(own, sector),
+            None => is_put(event, ship, [runtime, target], sector, kept),
+        };
     }
     if let Some(kept) = kept {
         let before = kept.get();
@@ -158,9 +191,23 @@ pub(super) fn waits(event: Address, ship: Address, runtime: u64, [from, target]:
         return false;
     };
     let since = gate::tick();
-    free.set(Jump { crossing, sector, since, slots, asked: 0 });
+    free.set(Jump { crossing, sector, since, slots, asked: 0, moved: 0 });
     slots_of(slots).for_each(|slot| arrivals::waits_for(slot, sector, since));
     true
+}
+
+/// See `waits`: the ship that waits in `kept` is still at the gate that leads into the sector `sector`.
+fn waits_on(kept: &Cell<Jump>, sector: u64) -> bool {
+    let (own, tick) = (kept.get(), gate::tick());
+    GATES.fetch_add((own.asked != 0).into(), Relaxed);
+    let must_wait = is_shut_for(sector, own.slots);
+    if must_wait {
+        kept.set(Jump { asked: 0, moved: tick as u32, ..own });
+    } else {
+        kept.set(Jump::NONE);
+        slots_of(own.slots).for_each(|slot| arrivals::is_there(slot, tick));
+    }
+    must_wait
 }
 
 /// See `waits`: a script puts the ship into the sector `sector`; `target` is this PC's zone there. `kept`: it waits already.
@@ -189,7 +236,7 @@ fn is_put(
         .or_else(|| is_zone().then(|| Leaving::into_unnamed(event, runtime, target)).flatten())
         .unwrap_or_else(|| Leaving::staying(key, 0));
     let since = before.map_or(tick, |own| own.since);
-    own.set(Jump { crossing, sector, since, slots, asked: tick as u32 });
+    own.set(Jump { crossing, sector, since, slots, asked: tick as u32, moved: tick as u32 });
     count(&PUT);
     slots_of(slots).for_each(|slot| arrivals::waits_for(slot, sector, tick));
     true
@@ -285,13 +332,17 @@ pub(super) fn go(tick: u64) {
             block.offset(thread_state::RNG_STATE).store_plain::<u64>(word);
             let time = block.offset(thread_state::GAME_TIME).load_plain::<f64>();
             stepped::each_word(jump.crossing.ship(), false);
-            count(if !jump.crossing.arrives(time) {
+            let is_sent = jump.crossing.arrives(time);
+            count(if !is_sent {
                 &GONE
             } else if is_owned {
                 &LATE
             } else {
                 &WENT
             });
+            let ship = leave::here(jump.crossing.ship());
+            let is_there = ship.is_some_and(|ship| local::sector_key(ship.value()) == jump.sector);
+            STAYS.fetch_add((is_sent && !is_there).into(), Relaxed);
             stepped::each_word(jump.crossing.ship(), true);
         });
         slots_of(jump.slots).for_each(|slot| arrivals::is_there(slot, tick));
@@ -303,6 +354,8 @@ pub(super) fn now_fields(row: &mut Row<'_>) {
     row.u64("sown_ju_put", PUT.load(Relaxed));
     row.u64("sown_ju_told", TOLD.load(Relaxed));
     row.u64("sown_ju_silent", SILENT.load(Relaxed));
+    row.u64("sown_ju_stays", STAYS.load(Relaxed));
+    row.u64("sown_ju_gates", GATES.load(Relaxed));
 }
 
 /// The part of the `PERF_MORE` row.

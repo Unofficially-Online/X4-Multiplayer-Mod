@@ -31,7 +31,7 @@ const NODE_BEFORE: usize = 0x08;
 
 /// What a job used: searches of X4's nav graph, their nodes, those that ran into the limit; questions for an octree
 /// that X4 has and that is not shown yet, because not every client has it (`nav_octree`).
-type Counts = [i64; 4];
+pub(super) type Counts = [i64; 4];
 
 /// One job of the calculator.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,8 +54,7 @@ pub struct Job {
 
 impl Job {
     /// Nothing.
-    const NONE: Job =
-        Job { us: -1, ship: 0, goal: 0, ask: 0, points: [0; 2], around: 0, counts: [0; 4] };
+    const NONE: Job = Job { us: -1, ship: 0, goal: 0, ask: 0, points: [0; 2], around: 0, counts: [0; 4] };
 }
 
 /// One wait of the gate's thread.
@@ -166,13 +165,13 @@ fn look(request: Address, key: impl Fn(u64) -> u64) -> Job {
 }
 
 /// The counts now; the gate's thread waits, and nobody else searches.
-fn counts() -> Counts {
+pub(super) fn counts() -> Counts {
     let [searches, nodes, cut] = nav_search::counts();
     [searches, nodes, cut, c_api::octree_hides() as i64]
 }
 
 /// From `before` to `after`.
-fn between(before: Counts, after: Counts) -> Counts {
+pub(super) fn between(before: Counts, after: Counts) -> Counts {
     core::array::from_fn(|i| after[i] - before[i])
 }
 

@@ -5,6 +5,13 @@
 //! the first step behind the end never ended, its thread stood in one script (`orders.base`, between its label `loop` and
 //! the jump back there) in every look, and the launcher closed that X4 45 s later and started another. So a Resync took
 //! that player minutes; six X4s of kits 0530 to 0538 stood like that. Which order it was is not known.
+//! THE SAME WHERE THE PLAYER CLOSES X4'S WINDOW and the gate finds that in its wait for a step (`closes_find`): X4 steps the world once
+//! more before it takes the close. This was left out there until 1 January 2027, for X4 ends anyway. MEASURED (close2-02993a-w, the
+//! second PC): in both looks X4's thread for the world was in its director of scripts, in one script's questions, at a full
+//! processor, and its main thread waited for that thread without an end; it stood for 150 s, until it was ended. The owner's had
+//! stood so for more than five minutes an hour before, with the same last row in its note. The other player's X4 in that test took the
+//! close itself, before the gate saw it: then all of ours stays in to its last step, and it ended in 7 s. Most closes are like that,
+//! or no script is due that goes round: two others the gate had seen came to their end.
 //!
 //! Nobody sees what a ship does then, and the world is thrown away. So X4's one call of its script director leads here
 //! once the session is over, and does nothing. The start menu puts X4's code back as a whole (gate.unhook,

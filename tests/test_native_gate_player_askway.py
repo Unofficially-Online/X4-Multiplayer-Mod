@@ -38,7 +38,7 @@ class FormTests(unittest.TestCase):
     def test_an_assigned_person_joins_the_ships_company(self):
         transfer = "/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/"
         ops = [e for e in self.diff if 'NPCAssigned' in (e.get('sel') or '')]
-        self.assertEqual([e.tag for e in ops], ['add', 'replace', 'replace', 'replace', 'replace'])
+        self.assertEqual([e.tag for e in ops], ['add'] + ['replace'] * 5)   # the last: busy, test_native_gate_player_waiting.py
         add = ops[0]
         self.assertEqual((add.get('sel'), add.get('pos')), (transfer + "set_value[@name='$Perform']", 'before'))
         company = add.find('set_value')

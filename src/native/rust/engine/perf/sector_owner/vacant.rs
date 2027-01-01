@@ -16,20 +16,23 @@
 //! walk is `WALK`. So all lists are gone over, as X4 does when it counts.
 //! One thing hangs on it: a chair in a ship. X4 looks who sits there, too, and without a body the person does at once. As long
 //! as the walker with a body is on the way to it the tie counts, so the chair is taken on every PC. In a station's modules X4
-//! does not look at chairs (`spots`).
+//! does not look at chairs (`spots`). Somebody is on the way from being sent off to the end of it, also
+//! while X4's speed mark is 0: as they set off, turn and are about to sit down (pull request 86). `sown_vc_way`, each PC's
+//! own: how many counted by that alone. `X4MP_CHAIR_BY_WAY=0`, the same on every PC, for the red game: the speed mark alone
+//! decides, as before, and `sown_vc_way` says how many that left out. That a game parted by it is not shown.
 //!
 //! `sown_vc_asked` and `_sum` are the same on every PC; the first above 0 says that scripts ask here. `sown_vc_left`, the answers
 //! that would have been others here, and `_coming`, the chairs somebody was on the way to, are each PC's own: `_left` above 0 on
 //! the PC with the bodies says that this works.
 use core::ffi::CStr;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{class_id, component};
 use x4::{Address, Row, gate, image, lockstep};
 
 use super::events::count;
 use super::wanted::x4s;
-use super::{answers, asks, attention, leave, looks, persons, pilot, spots, told};
+use super::{answers, asks, attention, leave, looks, persons, pilot, spots, told, turns};
 use crate::determinism::scripts::radar::target_asks::people;
 
 /// X4 counts who is at a place: what that belongs to, the place. How much room they take.
@@ -81,12 +84,19 @@ static ASKS: AtomicU64 = AtomicU64::new(0);
 static SUM: AtomicU64 = AtomicU64::new(0);
 /// Those that would have been answered otherwise here.
 static LEFT: AtomicU64 = AtomicU64::new(0);
-/// Ties that counted, for somebody was on the way to a ship's chair.
+/// Ties that counted, for somebody was on the way to a ship's chair,
 static COMING: AtomicU64 = AtomicU64::new(0);
+/// and of those, walkers whose speed mark was 0 and only `clips::has_way` kept the chair taken.
+static WAY: AtomicU64 = AtomicU64::new(0);
+/// Off: X4's speed mark alone says who is on the way to a chair.
+const WAY_SWITCH: &CStr = c"X4MP_CHAIR_BY_WAY";
+/// See `WAY_SWITCH`.
+static BY_MARK: AtomicBool = AtomicBool::new(false);
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&ASKS, &SUM, &LEFT, &COMING].iter().for_each(|own| own.store(0, Relaxed));
+    [&ASKS, &SUM, &LEFT, &COMING, &WAY].iter().for_each(|own| own.store(0, Relaxed));
+    BY_MARK.store(turns::number(WAY_SWITCH) == Some(0), Relaxed);
 }
 
 /// Somebody who is tied to a place.
@@ -160,7 +170,9 @@ fn left_out(object: Address, place: Address) -> i32 {
     let is_chair = attention::chain(object).any(pilot::is_ship) && chair.is_some_and(has_chair);
     walkers
         .filter(|own| {
-            let is_coming = is_chair && persons::walks(own.who);
+            let (is_on_way, by_way) = if is_chair { persons::walks(own.who) } else { (false, false) };
+            WAY.fetch_add(by_way.into(), Relaxed);
+            let is_coming = is_on_way && !(by_way && BY_MARK.load(Relaxed));
             COMING.fetch_add(is_coming.into(), Relaxed);
             !is_coming
         })
@@ -202,4 +214,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.hex64("sown_vc_sum", SUM.load(Relaxed));
     row.u64("sown_vc_left", LEFT.load(Relaxed));
     row.u64("sown_vc_coming", COMING.load(Relaxed));
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_vc_way", WAY.load(Relaxed));
 }

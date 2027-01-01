@@ -71,6 +71,11 @@ impl Name {
         Self(bits)
     }
 
+    /// The slot of the player it is the name of.
+    pub(crate) fn player(self) -> u32 {
+        self.slot(0).max(1)
+    }
+
     /// The slot that stands at `at`; 0: none.
     fn slot(self, at: u32) -> u32 {
         Some(self.0 >> at & SLOT).filter(|k| (2..=PLAYER_SLOTS).contains(k)).unwrap_or(0)

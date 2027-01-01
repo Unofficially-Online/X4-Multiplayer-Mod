@@ -179,7 +179,7 @@ extern int32_t x4sown_join_taken(void);
 extern int32_t x4sown_whole(uint64_t tick);
 extern void x4sown_save_is_near(uint64_t tick); /* perf/sector_owner/hold.rs */
 extern void x4sown_last_save_next(void); /* perf/sector_owner/last_save.rs */
-extern void x4sown_points_on(void);      /* perf/sector_owner/released.rs */
+extern void x4sown_points_on(uint32_t is_x4s); /* perf/sector_owner/released.rs */
 extern size_t x4sown_last_save_text(unsigned char *out, size_t room);
 extern int32_t x4sown_owned(void);
 extern size_t x4sown_took(uint8_t *out, size_t room);
@@ -217,6 +217,9 @@ extern void x4sown_limits_put(uint64_t count, uint64_t turns); /* limits of an a
 /* perf/sector_owner/bends.rs: what own_snap_bends_had says of one state */
 extern void x4sown_bends_put(int32_t crosses, uint64_t taken, uint64_t other, uint64_t asked, uint64_t refused, uint64_t sum);
 extern int32_t x4sown_bends_look(void); /* 0: no look compares the ways, for a counter-proof */
+extern int32_t x4sown_bends_pilots(void); /* 0: the way of a player's ship is left out, the red game */
+/* the way of the ship `key`, which a player flies, was taken in, and was another one here or not */
+extern void x4sown_bends_pilot(uint64_t key, int32_t other);
 /* perf/sector_owner/awake.rs: ships told awake or asleep, those that were otherwise here, that still are, a number for all */
 extern void x4sown_awake_put(uint64_t asked, uint64_t put, uint64_t apart, uint64_t sum);
 extern void x4sown_models_put(uint64_t highways, uint64_t unmade, uint64_t players);
@@ -227,7 +230,10 @@ extern void x4sown_lets_go(int32_t did, int32_t is_beside, int32_t is_aboard);
  * flies it, `told`: the one it had when it was told; -1: nobody is at its helm. And what was otherwise here: models, and ships
  * that are flown by steering, or are not */
 extern int32_t x4sown_hands_model(uintptr_t object, uint64_t key, int32_t told);
+extern int32_t x4sown_hands_none(uintptr_t object);
 extern void x4sown_hands_put(uint64_t models, uint64_t steered);
+/* perf/sector_owner/wheeled.rs: `object`, which has nothing that steers it, may be given that: it is a ship, or was one */
+extern uint32_t x4sown_wheel_for(uintptr_t object);
 /* what ships do was made as told, is something else all the same; states of the two ways of a dock not taken in */
 extern void x4sown_does_put(uint64_t made, uint64_t left, uint64_t refused);
 /* and of the numbers they have in the lines of the docks: taken as told, and not */
@@ -238,9 +244,15 @@ extern void x4sown_solvers_put(int32_t crosses, uint64_t other, uint64_t same, u
 /* The solvers of autopilots that went, for their owner has none, and those that could not */
 extern void x4sown_solvers_ended(uint64_t ended, uint64_t stay);
 extern void x4sown_drained_put(uint64_t put, uint64_t loose, uint64_t last); /* perf/sector_owner/drained.rs, from drained_of.h */
+/* The same: does something that hangs on `ship`, itself too, point to the shield `group`, which no record knows? It is counted */
+extern void x4sown_shield_looks(uintptr_t ship, uintptr_t group);
 extern void x4sown_shields_named(uint64_t named, uint64_t unnamed); /* the same, from sums.h */
 /* perf/sector_owner/boxes.rs, from boxes_of.h */
 extern void x4sown_boxes_put(uint64_t told, uint64_t unlike, uint64_t none, uint64_t last, uint64_t most);
+/* perf/sector_owner/hung_sizes.rs, the same of nav contexts and modules; 0: they are counted and not put */
+extern void x4sown_sizes_put(uint64_t told, uint64_t unlike, uint64_t none, uint64_t last, uint64_t most);
+extern int32_t x4sown_sizes_on(void);
+extern void x4sown_sizes_left(uint64_t boxes); /* there was no room for them in the turn, from turn.h */
 extern void x4sown_dock_kept_on(void); /* perf/sector_owner/dock_lets_go.rs, from docks_of.h */
 extern void x4sown_glides_out_not(uint64_t key, uint32_t here, uint32_t why); /* the same: OWN_SNAP_OUT_STIFF .. */
 /* perf/sector_owner/parked.rs, from parks_of.h */
@@ -251,6 +263,7 @@ extern void x4sown_parks_told(uint64_t key, uint64_t at, int32_t was_other, int3
 extern void x4sown_fronts_off(uint64_t key, uint32_t gone, int32_t crosses);
 extern void x4sown_fronts_not(uint64_t key, uint32_t front, uint32_t behind, uint32_t why);
 extern void x4sown_glides_did(int32_t what); /* perf/sector_owner/glides.rs: OWN_SNAP_GLIDE_MADE and those behind it */
+extern void x4sown_crate_held(int32_t is_held); /* perf/sector_owner/with_a_drone.rs, from tows_of.h */
 extern int32_t x4v3r_watches(void); /* perf/v3_register */
 extern void x4v3r_told(const uint64_t *runtimes, size_t count);
 #endif
@@ -3439,7 +3452,7 @@ static int64_t own_snap_state_set(const unsigned char *bytes, size_t length, con
     own_snap_steers_make(&join_rx.t, sector ? 0 : own_snap_crossed_at);
     own_snap_does_put(&join_rx.t);
     own_snap_bends_had bends;
-    own_snap_bends_take(&parsed, &join_rx.t, &bends);
+    own_snap_bends_take(&parsed, &join_rx.t, &bends, sector == NULL);
     if (sector) { /* a turn; a ship that crosses is the same everywhere */
         own_snap_flies_put(&join_rx.t);
     }
@@ -3911,7 +3924,7 @@ static int lua_own_snap(lua_State *L) {
                                     * which the sectors stay where they are, "save:0" it is made; "at:<step>" the one for
                                     * somebody who joins; "words:<those of op 23>" what came with it for this PC;
                                     * "save:last" the save that is prepared ends the session; "points" a word releases
-                                    * the ships of a player's coordination point */
+                                    * the ships of a player's coordination point, "points:x4" a test: X4 does */
         int joined = -1; /* 1: this PC's lists are the saving one's now, 0: they are not */
         if (text[0] == '=') {
             ok = x4sown_joined((const unsigned char *)text + 1, strlen(text + 1));
@@ -3921,9 +3934,9 @@ static int lua_own_snap(lua_State *L) {
         } else if (!strcmp(text, "save:last")) {
             ok = 1;
             x4sown_last_save_next();
-        } else if (!strcmp(text, "points")) {
+        } else if (!strcmp(text, "points") || !strcmp(text, "points:x4")) {
             ok = 1;
-            x4sown_points_on();
+            x4sown_points_on(text[6] == ':');
         } else if (!strncmp(text, "at:", 3) && text[3] >= '1' && text[3] <= '9') {
             ok = 1;
             x4sown_join_save_at(strtoull(text + 3, NULL, 10));

@@ -58,8 +58,8 @@ use super::ahead::now as time_now;
 use super::events::count;
 use super::records::{self, Numbers};
 use super::{
-    Decides, built, decides, is_shared, launched, leave, local, pilot, region_things, scans, share, strewn,
-    travel,
+    Decides, built, decides, is_shared, last_word, launched, leave, local, pilot, region_things, scans,
+    share, strewn, travel,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::determinism::creation::world_created;
@@ -435,6 +435,15 @@ pub(super) fn is_one(own: Address) -> bool {
         && own.offset(component::LIFECYCLE).load_plain::<u8>() == 0
 }
 
+/// The live `own` is a crystal each PC hangs by the name of its rock, as soon as that has a body there (`strewn`): one PC may have it
+/// some time before the others. Not on a rock a ship has aboard: nobody hangs one there any more.
+pub(super) fn hangs_by_name(own: Address) -> bool {
+    let is_crystal = own.load_plain::<usize>() == image::address(crystal::global::VTABLE.rva).value();
+    let rock = || own.offset(component::PARENT.offset).load_plain::<Address>();
+    let is_by_name = || leave::key_by_all(runtime_of(own)).is_some_and(world_created::is_by_place);
+    is_crystal && !rock().is_null() && is_by_name() && !is_aboard(rock())
+}
+
 /// The live crystal on the live `rock`.
 pub(super) fn on(rock: Address) -> Option<Address> {
     built::children(rock).find(|&own| is_one(own))
@@ -579,6 +588,38 @@ pub(super) fn watches(rock: (u64, u64)) {
     }
 }
 
+/// Another PC's player is in the sector with the key `sector`.
+pub(super) fn has_another_player(sector: u64) -> bool {
+    let mut seats = [(0, 0); PLAYERS_MAX];
+    let own = view_points::local_slot_now();
+    view_points::player_sectors(&mut seats).iter().any(|&(slot, there)| there == sector && slot != own)
+}
+
+/// Tests only (`last_word::crystals_to_go`): crystals of this PC's own sectors end here alone, where another player has come.
+fn ends_by_test() {
+    if last_word::crystals_to_go() == 0 {
+        return;
+    }
+    for (runtime, _) in WATCHED[..WATCHED_COUNT.load(Relaxed)].iter().map(Cell::get) {
+        let Some(rock) = registry::find(runtime).map(Address::of).filter(|&own| strewn::lies(own)) else {
+            continue;
+        };
+        let sector = local::sector_key(rock.value());
+        let crystal = on(rock).filter(|&own| hangs_by_name(own));
+        let Some(crystal) =
+            crystal.filter(|_| decides(sector) == Decides::Here && has_another_player(sector))
+        else {
+            continue;
+        };
+        crystal.offset(component::LIFECYCLE).store_plain::<u8>(DYING);
+        quietly(|| leave::ends(crystal, NOBODY_NEAR));
+        last_word::went(true);
+        if last_word::crystals_to_go() == 0 {
+            return;
+        }
+    }
+}
+
 /// Which of those a ship has aboard by now. One that is no longer here, or has lost its crystal, is watched no longer.
 fn looks_for_ships() {
     let mut left = 0;
@@ -605,6 +646,7 @@ pub(super) fn behind(tick: u64) {
         together.go(&mut tells);
         renews();
         looks_for_ships();
+        ends_by_test();
     }
     let many = STILL_COUNT.swap(0, Relaxed);
     let mut together = Together::default();
@@ -744,6 +786,20 @@ fn puts_right(name: u64, said: u64) {
         });
     }
     count(&MADE);
+}
+
+/// Some PC lacks the live `crystal`, whose rock all have, and the owner of its sector lets it go (`last_word`): it ends here at once, and no
+/// PC hangs it from then on, as if it were mined. False: its rock has no name.
+pub(super) fn ends_alone(crystal: Address) -> bool {
+    let rock = crystal.offset(component::PARENT.offset).load_plain::<Address>();
+    let rock = Some(rock).filter(|&own| !own.is_null() && region_things::is_rock(own));
+    let named =
+        rock.and_then(|own| Some((local::sector_key(own.value()), leave::key_by_all(runtime_of(own))?)));
+    if let Some((sector, name)) = named {
+        tells(sector, GONE, &[name]);
+        puts_right(name, GONE);
+    }
+    named.is_some()
 }
 
 /// `run` ends or makes a crystal on this PC, maybe on this one alone: at once, by no record, with numbers of its own, and no

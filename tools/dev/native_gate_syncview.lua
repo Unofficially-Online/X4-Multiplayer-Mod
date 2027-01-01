@@ -248,7 +248,16 @@ end
 --             first step, or differing again that long after it before it healed; not healed CHECK_MAX_STEPS after it (digests equal at single steps only, 9 Dec, are no heal); a
 --             split at a census step (first % the census stride: the world census joins the digest at that one step
 --             only, so a census difference is ONE differing step: real at once); or FLAP_SPLITS healed splits within
---             FLAP_STEPS (a game that keeps parting). Apart stays apart until a resync.
+--             FLAP_STEPS (a game that keeps parting). Apart stays apart until a resync, but for this one:
+--   back      (31 Dec, the owner's round on a server: told 'real, stays' at 3,430, alike again from 3,740 on, and the page
+--             said OUT OF SYNC for as long as they played.) Only where sectors have owners: there a part of a ship may come
+--             late to one PC and be put right by its owner. A split told as 'stays' that is then equal for HEAL_STEPS
+--             compared steps, and at the next census step as well, is told as in sync again, once in a game: the next one
+--             stays. An unlike step meanwhile begins the count anew; a save, a join or a resync meanwhile ends it
+--             (X4LAN_SPLIT_ENDS): it stays apart. For this
+--             view it is 'healed' with healed_split.back; its row says kind=back, for it is no heal to who counts splits.
+--             (The world census is compared at its own steps alone: one that is unlike inside the split is one unlike step like
+--             any other, and the steps behind it are alike although the world is not.)
 --   checking  until one of those: nothing told yet (two to four seconds).
 -- X4LAN_SPLIT_JUDGE is the one rule of every reader (this view, the probe's notices and desync save); the launcher's
 -- rejoin.py and netplay.py read the same verdict (this file's SYNCVIEW_SPLIT rows, the relay's DESYNC / RESYNC rows).
@@ -260,11 +269,48 @@ M.FLAP_SPLITS = 3
 M.FLAP_STEPS = 1800
 M.CENSUS_STRIDE = 1800
 
+-- A save of a person's, of the clock or a milestone, a join, a resync: what the PCs were at that step goes on from there.
+M.ends = 0
+function X4LAN_SPLIT_ENDS(why)
+  M.ends, M.ended_by = M.ends + 1, why
+end
+
+-- The split told as apart is equal again (the rule's 'back'): 'healed', or 'apart' as before.
+local function comes_back(st, sync, stride)
+  local a, c = st.apart, type(sync) == 'table' and tonumber(sync.compared)
+  if not c or type(a) ~= 'table' or a.why ~= 'stays' or a.final or not (M.cfg and M.cfg.native_gate_sector_owner) then
+    return 'apart'
+  end
+  local n = tonumber(sync.mismatches) or 0
+  local split = type(sync.split) == 'table' and sync.split or nil
+  if st.came_back or (a.ends or M.ends) ~= M.ends then
+    a.final = true
+    return 'apart'
+  end
+  if n > (st.count or 0) then
+    a.last, a.steps, st.count = split and split.last or c, n - (st.base or 0), n
+  end
+  if sync.diverged or c - a.last < M.HEAL_STEPS then
+    return 'apart'
+  end
+  stride = tonumber(stride) or M.CENSUS_STRIDE
+  if stride > 0 and math.floor(c / stride) <= math.floor(a.last / stride) then
+    return 'apart'   -- the world itself has not been compared since
+  end
+  st.came_back, st.base, st.open, st.apart = a.start, n, nil, nil
+  st.healed_split = {start = a.start, last = a.last, steps = a.steps, exact = a.exact, back = true}
+  st.kind = 'healed'
+  return 'healed'
+end
+
 -- st: the caller's state table; sync: M.parse's table; stride: the census stride (native_gate_world_hash_stride).
 -- Returns the verdict ('in_sync', 'checking', 'healed', 'apart'); st.open (the split being checked), st.healed_split /
 -- st.apart ({start, last, steps, why}) say which.
 function X4LAN_SPLIT_JUDGE(st, sync, stride)
-  if st.kind == 'apart' or type(sync) ~= 'table' or not tonumber(sync.compared) then
+  if st.kind == 'apart' then
+    return comes_back(st, sync, stride)
+  end
+  if type(sync) ~= 'table' or not tonumber(sync.compared) then
     return st.kind or 'in_sync'
   end
   local n, c = tonumber(sync.mismatches) or 0, sync.compared
@@ -279,7 +325,7 @@ function X4LAN_SPLIT_JUDGE(st, sync, stride)
     end
     if not st.open then
       local start = split and split.start or (fresh and tonumber(sync.first)) or c
-      st.open = {start = start, exact = split ~= nil or (fresh and tonumber(sync.first) ~= nil)}
+      st.open = {start = start, exact = split ~= nil or (fresh and tonumber(sync.first) ~= nil), ends = M.ends}
     end
     st.count = n
     st.open.last = split and split.last or c
@@ -316,7 +362,7 @@ function X4LAN_SPLIT_JUDGE(st, sync, stride)
     st.kind = 'checking'
     return 'checking'
   end
-  st.kind, st.apart = 'apart', {start = o.start, last = o.last, steps = n - (st.base or 0), why = why}
+  st.kind, st.apart = 'apart', {start = o.start, last = o.last, steps = n - (st.base or 0), why = why, exact = o.exact, ends = o.ends}
   return 'apart'
 end
 M.judge = X4LAN_SPLIT_JUDGE
@@ -506,7 +552,7 @@ function M.note_out(sync)
   end
 end
 
--- The verdict of a split, once per change (X4LAN_SPLIT_JUDGE): SYNCVIEW_SPLIT kind=<checking|healed|apart> start=<step>
+-- The verdict of a split, once per change (X4LAN_SPLIT_JUDGE): SYNCVIEW_SPLIT kind=<checking|healed|apart|back> start=<step>
 -- last=<step> steps=<n> [why=<stays|flicker|census|often>] [digests=<slot:hex,...>]. The launcher reads it in this client's log (rejoin.py: the host's
 -- page; netplay.py: the desync report's second part only for a real desync). A log row only.
 function M.note_split(kind)
@@ -516,7 +562,7 @@ function M.note_split(kind)
     return
   end
   local dg = (kind == 'apart' and M.last_digests) and (' digests=' .. M.last_digests) or ''
-  log(string.format('SYNCVIEW_SPLIT kind=%s start=%s last=%s steps=%s%s%s', kind, tostring(s.start), tostring(s.last or s.start),
+  log(string.format('SYNCVIEW_SPLIT kind=%s start=%s last=%s steps=%s%s%s', s.back and 'back' or kind, tostring(s.start), tostring(s.last or s.start),
     tostring(s.steps or '-'), s.why and (' why=' .. s.why) or '', dg))
 end
 

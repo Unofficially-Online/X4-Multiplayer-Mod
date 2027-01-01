@@ -5,8 +5,8 @@ use std::boxed::Box;
 use x4::Address;
 
 use super::doorways::{
-    Around, Do, Turn, arrived, arrives, goes_nowhere, has_mark, has_wish, is_awaited, is_open, mark_at,
-    mover, waited_for, waits, what, word,
+    Around, Do, Turn, arrived, arrives, goes_nowhere, has_mark, has_wish, is_awaited, is_of_one, is_open,
+    levels, mark_at, mover, waited_for, waits, what, word,
 };
 use super::fences::{BEGINS, END, FIRST, NEXT, NOW, UNIT};
 
@@ -183,6 +183,18 @@ fn a_door_slides_behind_the_first_step() {
     for is_in_ship in [false, true] {
         assert_eq!(of(false, is_in_ship), [Do::Looks, Do::Ends, Do::Ends, Do::Ends]);
     }
+}
+
+/// Row 577: a destroyer posed for doors alone that one PC has in a list is in no number there, for the other PC does not pose it
+/// then. With a door at a player's own place in it the doors are in the numbers of both.
+#[test]
+fn what_one_pc_poses_for_its_own_doors_is_known() {
+    let (around, beside) = (Around::new(), Around::new());
+    [&around, &beside].into_iter().for_each(|all| assert!(!all.goes_on(4964)));
+    beside.sees_to([7, 8].into_iter()); // a corridor, and the destroyer it is in
+    around.sees_to([8, 9].into_iter()); // another ship's bay, and that destroyer, where it is docked
+    assert_eq!([7, 8, 9].map(|own| is_of_one(&around, &beside, own)), [true, false, false]);
+    assert_eq!([levels(9, 9), levels(8, 7), levels(-1, 300)], [0x909, 0x807, 0xff]);
 }
 
 /// THE FAULT (found by share-audit): X4's look only sends an event, and the motion begins a step later. It was to be ended in the

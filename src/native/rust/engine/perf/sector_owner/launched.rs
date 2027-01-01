@@ -16,24 +16,53 @@
 //! the drone ends at once: it can not come out of a ship that is gone.
 //! A laser tower and the drone that calls for help come here, too, but every PC does those in the step of a record
 //! (`laid_out`, `doings`), and what a script does that all PCs run is everybody's.
+//! THE ONES THAT FETCH WHAT FLOATS ABOUT COME ANOTHER WAY (row 575). X4's own collecting script of a large ship sends them by an action of
+//! its own, which makes a ship beside the sender and not in a bay (READING, 0xbad9a0), so nobody listened: the drone was its owner's
+//! alone for as long as it flew. MEASURED (crates572-0595w14-red, both logs): of 41 such drones three were on their way as 98fcb was
+//! handed over, in 4,159, and one of them still was as it opened, in 5,097. PC 2 had said in 2,900 that it has none like it, ten rounds
+//! of looks found it alone, the sector opened loud, and the game parted in that step by this one ship. So where a new ship is told
+//! (`newborn`) one that follows a ship which has one of its kind out is told as a drone of that ship (`sends`). ITS KIND IS NOT THE ONE
+//! THAT FLIES: a ship carries and counts the empty carrier, and X4 makes the one that fetches (`stores::carried`). Asked for the one
+//! that flies this caught none: MEASURED, crates572-0595w16, both logs: 40 drones, `sown_sd_picks` 0, parted in 5,101. Every PC makes it the
+//! same, for all of them are built alike (MEASURED, all 55 of that game), and its end at home is a death its owner tells, as of any
+//! other.
+//! `X4MP_PICKUPS_TOLD=0`: they stay their owner's alone, and are counted all the same, for the red twin of a test; the same on every
+//! PC. In `PERF_SINCE`, each PC's own: `sown_sd_picks`, how many were sent out so, and `sown_sd_nowhere`, goal 0: drones made for a
+//! record that X4 had put into no place. And `sown_sd_strays`, goal 0: new drones of that sort that no ship here has out, so nobody
+//! tells them and the sector may open loud.
+//! WHO SITS IN SUCH A DRONE IS TOLD AS WELL. X4's action takes any character that is a machine, one of five, the one that launches from a
+//! bay takes the drones' own. MEASURED (crates572-0595w18, both logs): of 173 seats both PCs had filled, the 150 with somebody of the
+//! same macro had them under the same name, the 23 with another macro, all in such drones, never. No put finds the owner's pilot then, and
+//! he flies otherwise, for how well he does it goes with the character (READING): all five drones that had a pilot were unlike
+//! in eight looks, in whom they have aboard and in how they fly, and the sector opened in 4,679 with three of them up to 19 m apart. So
+//! the record has the macro of who sits there in the place of a role, which such a drone has not, and a mark that says so (`FETCHES`).
+//! AND IT COMES OUT OF NO BAY: in the place of whom it follows, which is its ship, the record has the zone its owner has it in, and every
+//! other PC makes it right there, as X4's action does (`in_zone`, where the why stands). `X4MP_PICKUP_PILOTS=0`, the same on
+//! every PC: nobody is told, and it comes out of a bay with whom X4 takes, for the red twin. In `PERF_SINCE`: `sown_sd_seats`, drones
+//! made here so, with who was told, and `sown_sd_others`, goal 0: with somebody else, or out of a bay. Two characters with one macro and
+//! other skills are taken for the same. A drone for which there is no bay is nowhere, and what is nowhere is everybody's: its
+//! pilot's scripts end at once (`sown_sd_nowhere`, goal 0).
 //! Not covered: whoever sits in the drone may have another name code on each PC. And a drone starts from the bay that is
 //! free on each PC, until the sector's next turn says where it is.
 use core::ffi::CStr;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::c::Opaque;
 use x4::data::assignment_table::proposed as table;
 use x4::data::controllable::proposed::function as asks;
 use x4::data::{component, ship, thread_state};
-use x4::{Address, Cell, Row, gate, guard, image, lockstep, mem, registry, tls};
+use x4::{Address, Cell, Row, gate, guard, image, lockstep, mem, net, registry, tls};
 
 use super::commands::{Runs, tells};
 use super::events::count;
 use super::lacks::{self, Did};
 use super::records::{self, Numbers};
 use super::trade::sites::{Site, original};
-use super::{Decides, ahead, decides, doings, hauls, known, leaders, leave, local, lone, stores, told};
+use super::{
+    Decides, ahead, crews, decides, doings, hauls, in_zone, known, leaders, leave, local, lone, pilot,
+    stores, told,
+};
 use crate::determinism::attention::view_points;
 use crate::determinism::creation::world_created;
 use crate::players::factions::faction_present;
@@ -71,6 +100,9 @@ const INLINE: usize = 0xf;
 const TIME_UP: u64 = 0xe;
 /// In the record of a death: only its owner may have had it.
 const OWNERS: u64 = 2;
+/// Beside the code in its record: the drone fetches what floats about, and the places of its leader and of its role say where it is and
+/// who sits in it (`read`).
+const FETCHES: u64 = 1 << 63;
 /// The random word's domain, "X4LDRONE".
 const DOMAIN: u64 = 0x5834_4c44_524f_4e45;
 
@@ -85,10 +117,13 @@ struct Sent {
     thing: u64,
     /// See `step_of`.
     step: u64,
+    /// See `FETCHES`.
+    fetches: bool,
 }
 
 /// Those that are not told yet: the first `COUNT`.
-static SENT: [Cell<Sent>; ROOM] = [const { Cell::new(Sent { drone: 0, ship: 0, thing: 0, step: 0 }) }; ROOM];
+static SENT: [Cell<Sent>; ROOM] =
+    [const { Cell::new(Sent { drone: 0, ship: 0, thing: 0, step: 0, fetches: false }) }; ROOM];
 /// See `SENT`.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 /// The names of those every PC has by a record, this PC's or another's, the latest ones.
@@ -124,6 +159,22 @@ static FILLED: AtomicU64 = AtomicU64::new(0);
 static OVER: AtomicU64 = AtomicU64::new(0);
 /// or whose ship was about to die: they ended.
 static ORPHANS: AtomicU64 = AtomicU64::new(0);
+/// Drones a ship of this PC's sent out by X4's other action (`sends`),
+static PICKS: AtomicU64 = AtomicU64::new(0);
+/// those of that sort which no ship has out, so they stay this PC's alone,
+static STRAYS: AtomicU64 = AtomicU64::new(0);
+/// drones made here for a record that lie in no place,
+static NOWHERE: AtomicU64 = AtomicU64::new(0);
+/// and the switch of the first: on, if it does not say 0.
+const SWITCH: &CStr = c"X4MP_PICKUPS_TOLD";
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// Who sits in them is told: likewise.
+const PILOTS: &CStr = c"X4MP_PICKUP_PILOTS";
+static ARE_TOLD: AtomicBool = AtomicBool::new(true);
+/// Drones made here with who was told in them,
+static SEATS: AtomicU64 = AtomicU64::new(0);
+/// or with somebody else.
+static OTHERS: AtomicU64 = AtomicU64::new(0);
 /// Drones that stay this PC's alone: their ship or they have no name for the others, or there was no room. None is
 /// expected.
 static ALONE: AtomicU64 = AtomicU64::new(0);
@@ -134,11 +185,18 @@ pub(super) fn forget() {
     HAVE.clear();
     DID.clear();
     NOW.iter().chain([&SUM, &MISSING]).for_each(|own| own.store(0, Relaxed));
+    for (switch, is_on) in [(SWITCH, &IS_ON), (PILOTS, &ARE_TOLD)] {
+        let mut text = [0; 4];
+        let length = net::environment_variable(switch, &mut text);
+        is_on.store(!(length == 1 && text[0] == b'0'), Relaxed);
+    }
 }
 
 /// X4's functions are those we know.
 pub(super) fn prepared() -> bool {
-    image::mapped(GROUP.0) && mem::hash_ok_at(image::address(GROUP.0).as_c().cast_const(), 16, GROUP.1)
+    image::mapped(GROUP.0)
+        && mem::hash_ok_at(image::address(GROUP.0).as_c().cast_const(), 16, GROUP.1)
+        && in_zone::prepared()
 }
 
 /// Drones another PC lacks.
@@ -209,10 +267,47 @@ pub(super) extern "C" fn on_launch(ship: Address, to: Address, thing: Address) -
             count(&ALONE);
             return to;
         };
-        free.set(Sent { drone: runtime_of(drone), ship: runtime_of(ship), thing: name, step });
+        free.set(Sent {
+            drone: runtime_of(drone),
+            ship: runtime_of(ship),
+            thing: name,
+            step,
+            fetches: false,
+        });
         COUNT.store(at + 1, Relaxed);
     }
     to
+}
+
+/// A new ship is a drone its leader has sent out: it has one (`is_led`), is none we wait for already (`is_known`), and of its kind the
+/// leader has so many out.
+pub(super) fn is_sent_out(is_led: bool, is_known: bool, out: impl FnOnce() -> Option<u32>) -> bool {
+    is_led && !is_known && out().is_some_and(|out| out != 0)
+}
+
+/// The new ship at `drone`, in a sector of this PC and with a number of its own, is one that a ship has sent out by X4's other action:
+/// it follows that ship, which has one of its kind out. True: it is told as every drone is, and nobody else has to tell it.
+pub(super) fn sends(drone: Address) -> bool {
+    let (own, ship) = (runtime_of(drone), leaders::leader_of(drone));
+    let thing = drone.offset(component::MACRO).load_plain::<Address>();
+    let is_known = is_new(own) || thing.is_null();
+    let is_its = is_sent_out(!ship.is_null(), is_known, || stores::out_of(ship, stores::carried(thing)));
+    let Some(thing) = is_its.then(|| stores::name_of(thing)).flatten() else {
+        STRAYS.fetch_add(u64::from(!is_known && stores::is_carrier(thing)), Relaxed);
+        return false;
+    };
+    count(&PICKS);
+    if !IS_ON.load(Relaxed) {
+        return false;
+    }
+    let at = COUNT.load(Relaxed);
+    let Some(free) = SENT.get(at) else {
+        count(&ALONE);
+        return false;
+    };
+    free.set(Sent { drone: own, ship: runtime_of(ship), thing, step: next(gate::tick()), fetches: true });
+    COUNT.store(at + 1, Relaxed);
+    true
 }
 
 /// One more in step `tick`: see `step_of`.
@@ -286,13 +381,50 @@ fn is_settled(own: &Sent, tick: u64) -> bool {
     let leader = if leader.is_null() { None } else { leave::key_told(runtime_of(leader)) };
     let role = asks::ASSIGNMENT_OF.as_c_fn::<leaders::RoleFn>()(drone);
     let (leader, role) = (leader.unwrap_or(0), leaders::name_of(role));
-    let is_told =
-        records::tell(records::LAUNCHED, &[ship, key, own.thing, leader, role, code_of(drone), 0, own.step]);
+    let (leader, role, code) = if own.fetches {
+        let who = if ARE_TOLD.load(Relaxed) { who_sits(drone) } else { 0 };
+        let zone = in_zone::around(drone).and_then(|zone| leave::key_told(runtime_of(zone)));
+        (zone.unwrap_or(0), who, code_of(drone) | FETCHES)
+    } else {
+        (leader, role, code_of(drone))
+    };
+    let is_told = records::tell(records::LAUNCHED, &[ship, key, own.thing, leader, role, code, 0, own.step]);
     if is_told {
         HAVE.add(key, 0);
         count(&TOLD);
     }
     is_told
+}
+
+/// The hash of the name of the macro of who sits at the pilot's post of the live `drone`, 0: nobody.
+fn who_sits(drone: Address) -> u64 {
+    let macro_of = |person: Address| stores::name_of(person.offset(component::MACRO).load_plain::<Address>());
+    pilot::of(drone).and_then(macro_of).unwrap_or(0)
+}
+
+/// What the places of a record say that mean two things.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Said {
+    /// Whom the drone follows, 0: nobody,
+    pub(super) leader: u64,
+    /// as what;
+    pub(super) role: u64,
+    /// its code;
+    pub(super) code: u64,
+    /// of one that fetches: the zone its owner has it in, 0: one without a name for all,
+    pub(super) zone: u64,
+    /// and who sits in it, 0: nobody was told.
+    pub(super) who: u64,
+}
+
+/// See `Said`: of the record `numbers`.
+pub(super) fn read(numbers: &Numbers) -> Said {
+    let &[ship, _, _, at, by, code, _, _] = numbers;
+    if code & FETCHES != 0 {
+        Said { leader: ship, role: 0, code: code & !FETCHES, zone: at, who: by }
+    } else {
+        Said { leader: at, role: by, code, zone: 0, who: 0 }
+    }
 }
 
 /// The code of the live ship `drone` in one number; 0: it has none of `CODE` letters.
@@ -311,7 +443,8 @@ pub(super) fn has_code(drone: Address) -> bool {
 
 /// Every PC: do the record of a drone that slot `slot` told.
 pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
-    let &[ship, key, thing, leader, role, code, _, step] = numbers;
+    let &[ship, key, thing, leader, _, _, _, step] = numbers;
+    let said = read(numbers);
     let what = lacks::what(slot, numbers);
     if lacks::is_lacking(numbers) {
         MISSING.fetch_add(u64::from(DID.has(what, step)), Relaxed);
@@ -344,13 +477,16 @@ pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
         count(&HEARD);
     }
     if !is_own {
-        if code != 0 && has_code(drone) {
-            drone.offset(ship::proposed::OBJECT_CODE).store_plain::<[u8; 8]>(code.to_le_bytes());
+        if said.code != 0 && has_code(drone) {
+            drone.offset(ship::proposed::OBJECT_CODE).store_plain::<[u8; 8]>(said.code.to_le_bytes());
         }
-        let is_led = quietly(drone, || follow(drone, leader, role));
+        let is_led = quietly(drone, || follow(drone, said.leader, said.role));
         UNLED.fetch_add(u64::from(!is_led), Relaxed);
     }
-    told::lies_in(runtime_of(drone), ship);
+    match leave::here(ship).filter(|_| said.zone != 0) {
+        Some(from) => told::goes_free(runtime_of(drone), said.zone, from),
+        None => told::lies_in(runtime_of(drone), ship),
+    }
     hauls::made(runtime_of(drone), local::sector_key(drone.value()), None);
 }
 
@@ -371,21 +507,39 @@ pub(super) fn quietly<R: Default>(whose: Address, run: impl FnOnce() -> R) -> R 
     )
 }
 
-/// X4 makes the drone the record `numbers` tells, which gets its owner's names. None: the ship is not here, or has no bay.
+/// X4 makes the drone the record `numbers` tells, which gets its owner's names: one that fetches in its owner's zone, or in that of its ship
+/// when that one has no name here, any other in a bay. None: the ship is not here, or X4 made none.
 fn make(numbers: &Numbers) -> Option<Address> {
     let &[own, key, thing, _, _, _, _, step] = numbers;
+    let Said { zone, who, .. } = read(numbers);
     let (ship, thing_here) = leave::here(own).zip(stores::macro_of(thing))?;
     let mut drone = Address::NULL;
     let to = Address::new(ptr::from_mut(&mut drone).expose_provenance());
+    let sits = if who == 0 { None } else { crews::of_macro(who) };
+    let there = || leave::here(zone).filter(|&own| in_zone::is_zone(own)).or_else(|| in_zone::around(ship));
+    let right_there = sits.and_then(|sits| Some((there()?, sits)));
     quietly(ship, || {
-        drawn(word_of(own, thing, step), || _ = original::<LaunchFn>(Site::Launch)(ship, to, thing_here));
+        drawn(word_of(own, thing, step), || match right_there {
+            Some((zone, sits)) => {
+                let made = in_zone::make(thing_here, zone, ship, sits);
+                to.store_plain::<Address>(made.unwrap_or(Address::NULL));
+            }
+            None => _ = original::<LaunchFn>(Site::Launch)(ship, to, thing_here),
+        });
     });
     let drone = Some(to.load_plain::<Address>()).filter(|drone| !drone.is_null())?;
-    if stores::goes_out(ship, thing_here) {
+    if stores::goes_out(ship, stores::carried(thing_here)) {
         count(&FILLED);
+    }
+    if who != 0 {
+        count(if right_there.is_some() && who_sits(drone) == who { &SEATS } else { &OTHERS });
     }
     if !world_created::adopt(runtime_of(drone), key) {
         count(&UNNAMED);
+    }
+    if drone.offset(component::PARENT.offset).load_plain::<Address>().is_null() {
+        count(&NOWHERE);
+        quietly(drone, || pilot::of(drone).into_iter().for_each(pilot::stop));
     }
     Some(drone)
 }
@@ -430,4 +584,13 @@ pub(super) fn fields(row: &mut Row<'_>) {
         row.u64(name, value.load(Relaxed));
     }
     row.hex_u64("sown_sd_sum", SUM.load(Relaxed));
+}
+
+/// Its part that was in `PERF_NEXT` and is in `PERF_SINCE` now.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_sd_picks", PICKS.load(Relaxed))
+        .u64("sown_sd_nowhere", NOWHERE.load(Relaxed))
+        .u64("sown_sd_strays", STRAYS.load(Relaxed))
+        .u64("sown_sd_seats", SEATS.load(Relaxed))
+        .u64("sown_sd_others", OTHERS.load(Relaxed));
 }

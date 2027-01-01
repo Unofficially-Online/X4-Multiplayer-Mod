@@ -18,6 +18,7 @@
 //! they found in this order: the same on every PC. Each PC's own: `sown_hn_turned`, those X4 had in another order (above 0: this has
 //! done something), and `sown_hn_was`, made of X4's order: unlike on two PCs, THE CASE HAS COME. `sown_hn_nameless`: things without a
 //! key; `sown_hn_us`: the longest time it took in one step; `sown_hn_over`: lists longer than `MOST`, left as they were, to be 0.
+//! Signs beside a highway stand behind all and are in none of these numbers (`in_order`); `sown_hn_signs` counts them in both lists.
 //! `X4MP_HEARD_ORDER=0`: as before, for the red twin of a test; the same on every PC.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -28,8 +29,9 @@ use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, lockstep, net, os};
 
 use super::events::count;
-use super::in_order::{Contact, line_up, number_of, so_far};
+use super::in_order::{self, Contact, line_up, number_of, signs_last, so_far};
 use super::{Decides, attention, decides, leave, local, radars};
+use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::perf::step_breakdown::{qpc_freq, qpc_to_us};
 
 /// 0: X4's own order.
@@ -69,28 +71,34 @@ pub(super) struct Lined {
     pub(super) was: u64,
     /// one as it stands now,
     pub(super) is: u64,
-    /// and how many have no key.
+    /// how many have no key,
     pub(super) nameless: u64,
+    /// and how many it names but for the signs.
+    pub(super) others: usize,
 }
 
-/// The runtime IDs of `all` stand by the keys `key_of` has for them, the highest first; those without one behind them, as they stood.
+/// The runtime IDs of `all` stand by the keys `key_of` has for them, the highest first; those without one behind them, as they stood,
+/// and each that `is_sign` behind all.
 /// None: `room` is too small.
 pub(super) fn line(
     all: &mut [u64],
     room: &mut [Contact],
     key_of: impl Fn(u64) -> Option<u64>,
+    is_sign: impl Fn(u64) -> bool,
 ) -> Option<Lined> {
     let room = room.get_mut(..all.len())?;
     for (at, (own, &runtime)) in room.iter_mut().zip(all.iter()).enumerate() {
         *own = Contact { key: key_of(runtime).unwrap_or(0), at, thing: runtime as usize };
     }
-    let was = number_of(room);
-    line_up(room);
+    let others = signs_last(room, |own| is_sign(own as u64));
+    let was = number_of(&room[..others]);
+    line_up(&mut room[..others]);
     for (to, own) in all.iter_mut().zip(room.iter()) {
         *to = own.thing as u64;
     }
+    let room = &room[..others];
     let nameless = room.iter().filter(|own| own.key == 0).count() as u64;
-    Some(Lined { was, is: number_of(room), nameless })
+    Some(Lined { was, is: number_of(room), nameless, others })
 }
 
 /// X4 delivers `event` of the object at `source` from now on. When a radar has looked, whom it found is put in order first.
@@ -121,7 +129,7 @@ fn put(own: Address, runtime: u64) {
     // X4's own way to a radar: its group's lock, then its own.
     let lined = X4Lock::at(group).plain(|| radars::with_news(all, runtime, in_list)).flatten();
     let is_all = || decides(local::sector_key(own.value())) == Decides::Everyone;
-    let Some(lined) = lined.filter(|_| is_all()) else { return };
+    let Some(lined) = lined.filter(|own| own.others > 1 && is_all()) else { return };
     count(&LISTS);
     let whose = leave::key_by_all(runtime).unwrap_or(0);
     let add = |to: &AtomicU64, what: u64| {
@@ -145,7 +153,7 @@ fn in_list(list: Address) -> Option<Lined> {
         return None;
     }
     let all = slice_mut(from as *mut u64, many);
-    ROOM.with_mut(|room| line(all, room, leave::key_by_all))
+    ROOM.with_mut(|room| line(all, room, leave::key_by_all, routes_resolve::was_for_looks))
 }
 
 /// Another session begins.
@@ -162,5 +170,5 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_hn_lists", LISTS.load(Relaxed)).hex_u64("sown_hn_sum", SUM.load(Relaxed));
     row.u64("sown_hn_turned", TURNED.load(Relaxed)).hex_u64("sown_hn_was", WAS.load(Relaxed));
     row.u64("sown_hn_nameless", NAMELESS.load(Relaxed)).u64("sown_hn_over", OVER.load(Relaxed));
-    row.u64("sown_hn_us", LONGEST_US.load(Relaxed));
+    row.u64("sown_hn_us", LONGEST_US.load(Relaxed)).u64("sown_hn_signs", in_order::signs());
 }

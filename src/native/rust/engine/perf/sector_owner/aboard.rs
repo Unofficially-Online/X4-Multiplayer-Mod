@@ -25,6 +25,14 @@
 //! a wreck there and flew at its owner, 11,000 steps long, until it crossed and the PCs parted (35,513). That it was that
 //! very ship is INFERENCE: no row has the names. So whoever was told to go down and would go free here is laid into its dock anew,
 //! as one that is put there (`lies_still`, `sown_ad_anew`), on every PC, the owner too, and goes down everywhere.
+//! ONCE MORE IN THE KILL ITSELF (row 552), for X4 kills one step behind the record, and what scripts do in between is the owner's
+//! alone: a start that begins there has X4 let the ship go at its owner only. MEASURED, srv98, a round of the published 0.29.9.3,
+//! the logs of its three PCs: a laser tower was told aboard (2,600), 27 steps after it was laid out it went from the bay into the
+//! store on the two others, as one that dies, and at its owner it flew and looked around 3,200 steps later; four turns in a row were
+//! refused for it, and the sector counted as lost. That its start fell into that one step is INFERENCE: no row has the bay's state. So
+//! where X4 asks whether the ship leaves a wreck, just before it kills what hangs on it, those told to go down lie still again
+//! (`killed`). `sown_ad_late`, in `PERF_NEXT`, each PC's own, counts them: above 0 it was needed; `sown_ad_late_not`: X4 did not do
+//! it, goal 0. `X4MP_DEAD_STAY=0` turns this off as well (`dies_docked`).
 //! A CROSSING BETWEEN TWO SECTORS OF ONE OWNER goes without the ship's state, and nobody was told who is aboard: on the others
 //! those crossed with it that lay in its docks there. Whoever had landed at the owner since the last turn stayed behind in the
 //! first sector for good: that sector's turn does not call it gone, for its owner still has it, and the other's may not fetch it
@@ -50,9 +58,10 @@ use x4::{Address, Cell, Row, gate, guard, lockstep};
 
 use super::asks::{self, NAMED};
 use super::events::count;
+use super::lasts::Lasts;
 use super::records::{self, Numbers};
 use super::values::Reader;
-use super::{Decides, bays, decides, drops, leave, local, pieces, told};
+use super::{Decides, bays, decides, dies_docked, drops, leave, local, pieces, told};
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
 
 /// Ships aboard that are told, at most: more than a carrier has.
@@ -156,6 +165,12 @@ static UNLIKE: AtomicU64 = AtomicU64::new(0);
 static ANEW: AtomicU64 = AtomicU64::new(0);
 /// those X4 did not lay there again;
 static ANEW_NOT: AtomicU64 = AtomicU64::new(0);
+/// The same just before X4 killed what they lay in: a start had begun since the record's step;
+static LATE: AtomicU64 = AtomicU64::new(0);
+/// those X4 did not lay there again.
+static LATE_NOT: AtomicU64 = AtomicU64::new(0);
+/// The last ones told to go down: the step of the record, with whom, the ship and its dock, by key. More than do in two steps.
+static GO_DOWN: Lasts<4, 64> = Lasts::new();
 /// Ships laid out so late that nobody told of them, which come off what dies, on every PC the same;
 static OFF: AtomicU64 = AtomicU64::new(0);
 /// those nobody could be told of, for the zone of what dies has no name;
@@ -183,7 +198,8 @@ pub(super) fn tell(victim: Address, key: u64) -> u64 {
         return 0;
     };
     let mut ships = 0;
-    let zone = Some(drops::told_place(victim, found > 0)).filter(|&place| bays::is_zone(place));
+    let zone = Some(drops::told_place(victim, found > 0));
+    let zone = zone.filter(|&place| bays::is_zone(place) && !dies_docked::is_tested());
     for own in &NOW[..found] {
         // One only this PC has goes down here alone, and nobody else hears of it.
         if let [Some(ship), Some(dock)] = own.get().map(leave::key_of) {
@@ -210,14 +226,43 @@ pub(super) fn hears(slot: u32, _: u8, numbers: &Numbers) {
     }
 }
 
-/// The ships of `ships` that are told to go down with `dies` and would go free here lie still from now on.
-fn lies_still(ships: &[Cell<[u64; 2]>], dies: Address) {
-    for [ship, dock] in ships.iter().map(Cell::get) {
+/// The `ships` that are told to go down with `dies`, each with its dock, and would go free here lie still from now on: how many
+/// `did` and did `not`.
+fn lies_still(ships: impl Iterator<Item = [u64; 2]>, dies: Address, [did, not]: [&AtomicU64; 2]) {
+    for [ship, dock] in ships {
         let goes = |&own: &Address| drops::place_of(own) == dock && bays::goes_free(own, dies);
         if leave::here(ship).filter(goes).is_some() {
-            count(if pieces::lies_anew(ship) { &ANEW } else { &ANEW_NOT });
+            count(if pieces::lies_anew(ship) { did } else { not });
         }
     }
+}
+
+/// Of `all`, each ship with its dock that was told to go down with the one with the key `of`, which X4 kills in step `tick`: in the
+/// record's or one behind it.
+pub(super) fn go_down<const N: usize>(
+    all: &Lasts<4, N>,
+    of: u64,
+    tick: u64,
+) -> impl Iterator<Item = [u64; 2]> {
+    let is_now = move |&[since, own, ..]: &[u64; 4]| own == of && (since..=since + 1).contains(&tick);
+    all.all().filter(is_now).map(|[_, _, ship, dock]| [ship, dock])
+}
+
+/// X4 is killing the live `dies`, whose key is `of`, and goes through all that hangs on it next: see the head.
+pub(super) fn killed(of: u64, dies: Address) {
+    let all = || go_down(&GO_DOWN, of, gate::tick());
+    if all().next().is_none() || !dies_docked::is_on() {
+        return;
+    }
+    let lies = || lies_still(all(), dies, [&LATE, &LATE_NOT]);
+    if local::is_written() {
+        return lies();
+    }
+    // In the midst of X4's own step: whose numbers it takes then is as before afterwards.
+    local::by_some(|| {
+        local::written(true);
+        guard::finally(lies, || local::written(false));
+    });
 }
 
 /// Of the ships `found`, each with its runtime ID and its key, those that are not among `ships`: one made in this step has no
@@ -278,7 +323,7 @@ pub(super) fn settle(slot: u32, of: u64, told: u64, place: u64) {
     local::written(true);
     let settles = || {
         if let Some(dies) = dies {
-            lies_still(ships, dies);
+            lies_still(ships.iter().map(Cell::get), dies, [&ANEW, &ANEW_NOT]);
         }
         pieces::are_aboard(of, ships)
     };
@@ -286,11 +331,12 @@ pub(super) fn settle(slot: u32, of: u64, told: u64, place: u64) {
     HERE.iter().zip(did).for_each(|(all, own)| {
         all.fetch_add(u64::from(own), Relaxed);
     });
-    let stays = ships.iter().map(Cell::get).filter(|&[_, place]| !bays::is_zone(place));
+    let stays = || ships.iter().map(Cell::get).filter(|&[_, place]| !bays::is_zone(place));
+    stays().for_each(|[ship, dock]| GO_DOWN.add([gate::tick(), of, ship, dock]));
     let goes = |&[ship, _]: &[u64; 2]| {
         leave::here(ship).zip(dies).is_some_and(|(own, dies)| bays::goes_free(own, dies))
     };
-    UNLIKE.fetch_add(stays.filter(goes).count() as u64, Relaxed);
+    UNLIKE.fetch_add(stays().filter(goes).count() as u64, Relaxed);
 }
 
 /// Who is aboard `ship`, which goes into another sector of its owner, into `out`: how many, then each one's key and its dock's.
@@ -410,8 +456,14 @@ pub(super) fn newest_fields(row: &mut Row<'_>) {
     row.u64("sown_ad_off", OFF.load(Relaxed)).u64("sown_ad_off_not", OFF_NOT.load(Relaxed));
 }
 
+/// Who lay still at the last moment: the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_ad_late", LATE.load(Relaxed)).u64("sown_ad_late_not", LATE_NOT.load(Relaxed));
+}
+
 /// Nobody told anything: another session begins.
 pub(super) fn forget() {
+    GO_DOWN.clear();
     HEARD.iter().for_each(|own| own.of.set(0));
     DYING.iter().for_each(|own| own.set([0; 2]));
 }

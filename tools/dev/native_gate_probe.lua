@@ -1019,11 +1019,14 @@ if cfg.native_gate_join then
    assert(row,'sector words: the package has another form ('..tostring(text):sub(1,60)..')')
    DebugError('[X4LAN] NATIVE_GATE SECTOR_WORDS letters='..#words..' '..row)
    -- before this client's first step: a click in it is done or refused as on the others
-   if cfg.native_gate_sector_points then assert(gate.own_snap(22,0,'points'),'coordination points refused') end
+   if cfg.native_gate_sector_points then assert(gate.own_snap(22,0,cfg.native_gate_sector_points=='x4' and 'points:x4' or 'points'),'coordination points refused') end
   end)
  end
  join_client=core.client{slot=own,joiner=join_joiner~=nil,joiner_base=function() return gate.join_base and gate.join_base() end,
-  joins=owners and function(k,on) assert(gate.own_snap(22,0,k..':'..(on and 1 or 0)),'sector joins refused') end,
+  joins=owners and function(k,on)
+   if X4LAN_SPLIT_ENDS then X4LAN_SPLIT_ENDS('join') end
+   assert(gate.own_snap(22,0,k..':'..(on and 1 or 0)),'sector joins refused')
+  end,
   whole=owners and function(tick)
    local whole=tostring(gate.own_snap(23,tick,'-')):match(' whole=(%-?%d+)')
    if whole=='1' then return true elseif whole=='0' then return false end
@@ -2413,6 +2416,67 @@ function ticklog.update_marks(first)
  if first>2 then ask('far',first-64,first-2,#out+ticklog.MARKS_FAR_MAX) end
  if #out>1 then ticklog.emit(out) end
 end
+-- Once an unlike ship is known, by its key: the marks of these steps and of the ten before, of it, of the things it asked the world
+-- for and of those these asked for, and what each update asked, into this PC's log (perf/pipe_path/update_asks.rs). The ship the step
+-- check names may be an echo of one it chases. A ship is asked for once; a question names 24 at most and goes through all marks.
+ticklog.ASKS_MAX=1600        -- lines
+function ticklog.update_asks(key,from,to)
+ local told,names,out=ticklog.asks_told or {},{key},{}
+ ticklog.asks_told=told
+ for depth=1,3 do
+  local fresh={}
+  for _,name in ipairs(names) do
+   if name~='0' and not told[name] and #fresh<24 then told[name]=true;fresh[#fresh+1]=name end
+  end
+  if #fresh==0 then break end
+  local asked,behind=table.concat(fresh,','),0
+  names={}
+  while behind and #out<ticklog.ASKS_MAX do
+   local ok,text=pcall(gate.path_parallel_status,'whole',asked,math.max(from-10,0),to,behind)
+   if not ok or type(text)~='string' or text:sub(1,12)~='UPDATE_MARK ' then break end
+   for line in text:gmatch('[^\n]+') do
+    out[#out+1]=line
+    for what in line:gmatch('%d+/(%x+)>') do names[#names+1]=what end
+   end
+   behind=tonumber(out[#out]:match(' at=(%d+)$'))
+  end
+ end
+ if #out>0 then ticklog.emit(out) end
+end
+-- The marks of all ships of the 64 steps before the parted one, in short (update_marks::shorts): which ship was unlike first, and when.
+ticklog.SHORTS_MAX=900       -- lines
+function ticklog.marks_short(first)
+ if not gate.path_parallel_status then return end
+ local out,behind={'DESYNC_SHORTS first='..first},0
+ while behind and #out<=ticklog.SHORTS_MAX do
+  local ok,text=pcall(gate.path_parallel_status,'shorts',math.max(first-64,0),first+1,behind)
+  if not ok or type(text)~='string' or text:sub(1,12)~='MARKS_SHORT ' then break end
+  for line in text:gmatch('[^\n]+') do out[#out+1]=line end
+  behind=tonumber(out[#out]:match(' at=(%d+)$'))
+ end
+ if #out>ticklog.SHORTS_MAX then out[#out+1]='MARKS_SHORT_CUT lines='..ticklog.SHORTS_MAX end   -- a ship of a later step is not in them
+ if #out>1 then ticklog.emit(out) end
+end
+-- And the ways X4's calculator worked out round that step and in the 64 before, where sectors have owners: what each was asked, what
+-- it had to go round, each thing by its key and a number of where it stands, and the answer
+-- (determinism/flight/spline_phase/ways_kept.rs). The steps next to the parted one first: a busy place fills the lines.
+ticklog.WAYS_MAX=1500        -- lines
+function ticklog.route_marks(first)
+ if not gate.path_parallel_status then return end
+ local out={'DESYNC_ROUTES first='..first}
+ local function ask(from,to)
+  local behind=0
+  while behind and to>=0 and #out<=ticklog.WAYS_MAX do
+   local ok,text=pcall(gate.path_parallel_status,'routes',math.max(from,0),to,behind)
+   if not ok or type(text)~='string' or text:sub(1,6)~='ROUTE_' then break end
+   for line in text:gmatch('[^\n]+') do out[#out+1]=line end
+   behind=tonumber(out[#out]:match(' at=(%d+)$'))
+  end
+ end
+ ask(first-1,first+1)
+ ask(first-64,first-2)
+ if #out>1 then ticklog.emit(out) end
+end
 -- What every moving body is made of (gate.body_parts_rows, determinism/physics/body_parts.h): after the first desync at the next
 -- .bodies_times steps divisible by .bodies_every. Two PCs hear of a desync some steps apart, and turrets turn: only rows of one
 -- step can be compared, so the step is chosen by its number and never by when this PC heard.
@@ -2737,6 +2801,8 @@ function ticklog.desync_record(first)
   ticklog.emit(ticklog.motion_rows(math.max(first-2,held),now,first))
  end
  ticklog.update_marks(first)
+ ticklog.marks_short(first)
+ ticklog.route_marks(first)
  -- A split at an early step (a continue's loads apart, 11 Dec): the census of tick 1 whole on this PC (x4lan-census-f.txt), so two
  -- PCs' files name the object one load made and the other did not (session/world_hash.h world_record_first_whole).
  if first<=ticklog.DESYNC.first_whole and cfg.native_gate_world_record and gate.world_record_first_whole then
@@ -2866,7 +2932,7 @@ if cfg.native_gate_split_sides and cfg.native_gate_desync_record and wire3 and t
   log=ticklog.write,names=ticklog.PART_NAMES,may=function() return cfg.native_gate_split_sides~='hear' end,
   ships=function(step) return ticklog.motion_armed and gate.motion_digest_rows(step,step,step,step,step,step) or nil end,
   hold=gate.path_parallel_status and function() return (gate.path_parallel_status('marks_hold')) end,   -- a gate without marks answers its status row
-  marks=function(key,from,to) return (gate.path_parallel_status('marks',key,from,to)) end,
+  marks=function(key,from,to) ticklog.update_asks(key,from,to);return (gate.path_parallel_status('marks',key,from,to)) end,
   left_out=gate.motion_digest_status and function() return gate.motion_digest_status():match(' out=(%d+)') end,
   parts=function(step)
    local e,sums=(ticklog.parts_ring or {})[step%ticklog.DESYNC.parts],{}
@@ -4111,6 +4177,7 @@ do
   if gate.save_arm(T,savepath,drop,ticklog.save_raw(),ticklog.save_level())==1 then
    armed=T;ticklog.save_multiple=multiple or ticklog.save_multiple
    ticklog.write('PERIODIC_SAVE armed tick='..T..' at='..tick)
+   if X4LAN_SPLIT_ENDS then X4LAN_SPLIT_ENDS('save') end   -- a split that waits to be told as in sync again (native_gate_syncview.lua)
   elseif said~=T then said=T;ticklog.loud('PERIODIC_SAVE_FAILED','tick='..T..' state=refused why=arm at='..tick,false) end
  end
 end
@@ -7806,11 +7873,14 @@ function pilot_view.arm_ui_replay(slot,window)
   -- player 1's radar, which another player's teleport takes along: core hud_watch, K.radar_look
   own_radar=slot==1 and #cfg.native_gate_pilot_slots>1 and cfg.native_gate_hud_ship_refresh~=false and {ffi=ffi,C=ffi.C} or nil,
   -- this client's own player's control post (in its presentation scope): core post_watch opens X4's docked menu at a
-  -- secondary post of a slot 2..N, as X4 does for its own player
-  own_post=slot>=2 and (pcall(ffi.cdef,'const char* GetPlayerCurrentControlGroup(void);') or true) and   -- defined above already: the error ignored
+  -- secondary post of a slot 2..N, as X4 does for its own player; core seat_open asks it for every slot
+  own_post=(pcall(ffi.cdef,'const char* GetPlayerCurrentControlGroup(void);') or true) and   -- defined above already: the error ignored
    function() return ffi.string(ffi.C.GetPlayerCurrentControlGroup()) end or nil,
   -- the ship this client's own player occupies, '0' on foot (in its presentation scope): core seat_watch
   own_ship=slot>=2 and function() return (tostring(ffi.C.GetPlayerOccupiedShipID()):gsub('ULL$','')) end or nil,
+  -- whether a full-screen scene is on this client's screen: core scene_watch, X4's top bar behind it (every slot)
+  own_scene=cfg.native_gate_scene_bar==true and (pcall(ffi.cdef,'bool IsFullscreenCutsceneActive(void);') or true) and
+   function() return core.own_scene(ffi.C.IsFullscreenCutsceneActive(),gate) end or nil,
   -- the test console's file of this client (native_gate_ui_replay_console: a path with %d for the slot), and what its chunk gets
   console=type(cfg.native_gate_ui_replay_console)=='string' and function() local chunk=loadfile(string.format(cfg.native_gate_ui_replay_console,slot));if chunk then return chunk() end end or nil,console_tools=tools,
   mpp=cfg.native_gate_missions_per_player==true,   -- slots 2+ capture the events and missions families, applied in their own scope
@@ -7830,6 +7900,7 @@ function pilot_view.arm_ui_replay(slot,window)
    {first=window[1]+90,every=150,player=function(k) local id=gate.ui_inventory_player(k);return id and ConvertStringToLuaID(id) or nil end,
     join_t1=cfg.native_gate_join_plot_watch and ticklog.join_t1 or nil,
     guilds=cfg.native_gate_missions_per_player==true and cfg.native_gate_guilds_per_player==true,   -- the script X4LAN_Guilds
+    waits_end=cfg.native_gate_waits_end~=false,
     server=cfg.native_gate_server_slot and function() local id=gate.ui_inventory_player(cfg.native_gate_server_slot);return id and ConvertStringToLuaID(id) or nil end} or nil,
   -- The ships that protect this client's own player's ship, drawn in the player's colour on this client only
   -- (native_gate_escort_present, armed below; S.escort): this client's player entity, asked every half second.
@@ -8193,7 +8264,7 @@ function pilot_view.arm_ui_replay(slot,window)
     ticklog.loud('UI_BUILD_LOADOUT_EMPTY','macro='..tostring(macro)..' why='..tostring(ok and 'no loadout' or l),false)   -- the scripted plan gets an empty loadout
     return ffi.new('UILoadout2')
    end}
-  local B=bcore.session{gate=gate,C=ffi.C,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,long=cfg.native_gate_ui_build_long and true or nil,notify=ticklog.notice,present=present,
+  local B=bcore.session{gate=gate,C=ffi.C,ffi=cfg.native_gate_ui_ffi_once~=false and ffi or nil,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,long=cfg.native_gate_ui_build_long and true or nil,notify=ticklog.notice,present=present,
    local_mark=gate.runtime_ids_probe,script=bcore.script(bplan,window[1],btools),fund=fund and {tick=window[1]-4,amount=fund} or nil,
    menus=function() return type(Menus)=='table' and Menus or {} end}
   pilot_view.ui_build=B
@@ -8425,6 +8496,9 @@ do
    end
    for _,list in ipairs({slot.blueprints or {},slot.research or {}}) do
     for _,ware in ipairs(list) do assert(M.word(ware),'native_gate_continue: a ware of slot '..k) end
+   end
+   for _,list in ipairs(slot.prices or {}) do
+    assert(type(list)=='string' and list:match('^[%x: ]+$'),'native_gate_continue: the prices of slot '..k)
    end
    -- saved at a secondary control post (its SAVE_SLOT row post=): its first seat is at that post (players/slots/pilot_slots.h;
    -- handed to the gate at the first tick, M.continue_frame)
@@ -8788,6 +8862,18 @@ do
     ' wares='..(all and table.concat(wares,',',first,math.min(first+49,count)) or 'error')..' at='..tick)
   end
  end
+ -- The stations whose prices slot k's company remembers, own companies: X4 gives that list back to player 1 alone behind a
+ -- load (row 544). Rows of 100, 'station:until' in hex; 'none': the company remembers none. No row: a gate without the list.
+ function M.price_rows(name,T,k,tick)
+  if k<2 or not (M.own_companies() and gate.company_prices) then return end
+  local text,count=gate.company_prices(k,1)
+  local parts=math.max(math.ceil(count/100),1)
+  for part=1,parts do
+   if part>1 then text=gate.company_prices(k,part) end
+   ticklog.write('SAVE_SLOT_PRICES name='..name..' tick='..T..' slot='..k..' part='..part..'/'..parts..' of='..count..
+    ' prices='..(text~='' and text:gsub(' ',',') or 'none')..' at='..tick)
+  end
+ end
  function M.slot_rows(name,T,tick)
   local actives,missions=M.actives(),nil
   for k=1,M.slots_n() do
@@ -8810,6 +8896,7 @@ do
     ' post='..(k>=2 and gate.pilot_slot_post and gate.pilot_slot_post(k) or '-')..' aboard='..M.aboard(k)..
     (type(left)=='number' and left>0 and string.format(' left=%.0f',left) or '')..' at='..tick)
    M.blueprint_rows(name,T,k,tick)
+   M.price_rows(name,T,k,tick)
   end
  end
  function M.snapshot(name,T,tick)
@@ -9187,6 +9274,7 @@ do
     if made[#made] and T<made[#made]+K.GAP then T=made[#made]+K.GAP end
     local row=h.kind=='player' and 'PLAYER_SAVE reached name='..name..' slot='..h.slot..' file='..h.file or 'MILESTONE reached name='..name
     ticklog.write(row..' age='..string.format('%.17g',h.age)..' due='..c..' save='..(spec.save and T or 'off')..' at='..tick)
+    if spec.save and not h.split and X4LAN_SPLIT_ENDS then X4LAN_SPLIT_ENDS('save') end   -- (not the split's own save)
     -- (every save asked for, whatever becomes of it in this client's own queue: the same on every client)
     -- (A resync's from the step on in which every client has heard it. MEASURED in 90 games: 58 requests, heard in one step
     -- on both PCs, 22 steps or more before that one. Any other save's as late as may be: until then the sectors have owners.)
@@ -9763,6 +9851,29 @@ do
    end
   end
  end
+ -- Own companies: slot k's remembers the stations again whose prices it knew at the save (row 544); a save of a build that did
+ -- not note them (no slot.prices): once every station its company knows. Every client at the same tick, in slot k's scope.
+ function M.prices(tick,only)
+  local cont,open=M.cont,M.open_slots()
+  if not (M.own_companies() and gate.company_remembers) then return end
+  for k=2,8 do
+   local slot=(cont.slots or {})[k]
+   if slot and (only==k or not only and not open[k]) and not slot_given[k..':saved_prices'] then
+    local head='CONTINUE_PRICES name='..cont.name..' tick='..tick..' slot='..k..' parts='..(slot.prices and #slot.prices or 'known')
+    if not (gate.mpp_scope and gate.mpp_scope(k)==1) then
+     ticklog.loud('CONTINUE_PRICES_REFUSED',head..' refused=no_scope',false)
+    else
+     slot_given[k..':saved_prices']=true
+     local many=0
+     if slot.prices then
+      for _,list in ipairs(slot.prices) do local n=gate.company_remembers(k,list);many=n<0 and n or many+n;if n<0 then break end end
+     else many=gate.company_remembers(k) end
+     assert(gate.mpp_unscope(k)==1,'continue prices: the scope of slot '..k..' did not close')
+     if many<0 then ticklog.loud('CONTINUE_PRICES_REFUSED',head..' refused=gate',false) else ticklog.write(head..' stations='..many) end
+    end
+   end
+  end
+ end
  -- Influence and diplomacy agents: the MD gives each player its own back (X4LAN_DiplomacyBack, md/npc_agent.xml),
  -- in slot k's scope. Player 1's list is X4's own and in the save; it is asked too, for an agent X4's table has and the list has
  -- not (hired by player 2 in a shared company before 29 Dec).
@@ -9935,7 +10046,7 @@ do
    if join_joiner and tick>w[1]+8 then ticklog.write('CONTINUE_INVENTORY name='..M.cont.name..' tick='..tick..' joiner=save')
    else M.inventory(tick) end
   end
-  if not M.given_library and tick>=w[1]+10 then M.given_library=true;if not (join_joiner and tick>w[1]+10) then M.library(tick);M.diplomacy(tick) end end
+  if not M.given_library and tick>=w[1]+10 then M.given_library=true;if not (join_joiner and tick>w[1]+10) then M.library(tick);M.prices(tick);M.diplomacy(tick) end end
   local show=math.max(w[1]+20,34)   -- behind the active missions of tick 32
   if not M.shown and tick>=show then M.shown=true;if not (join_joiner and tick>show) then M.active_again(tick) end end
   if not M.parked and tick>=w[1]+12 then   -- the players parked for this session: their ships kept whole where they are
@@ -9946,7 +10057,7 @@ do
   local due=M.handover_at[tick]
   if due then
    M.handover_at[tick]=nil
-   if due[2]=='inventory' then M.inventory(tick,due[1]) elseif due[2]=='library' then M.library(tick,due[1]) else M.active_again(tick,due[1]) end
+   if due[2]=='inventory' then M.inventory(tick,due[1]) elseif due[2]=='library' then M.library(tick,due[1]);M.prices(tick,due[1]) else M.active_again(tick,due[1]) end
   end
  end
  function ticklog.continue_handover(k,h) if M.cont then M.handover(k,h) end end
@@ -16496,8 +16607,9 @@ function ticklog.sector_owner(tick)
   assert(not some or lane or (type(o)=='table' and type(o.dir)=='string'),'sectors have an owner but native_gate_sector_owner.dir is not set')
   -- The ships of a player's coordination point go on by a record (engine/perf/sector_owner/released.rs; off by default).
   if some and cfg.native_gate_sector_points then
-   assert(gate.own_snap(22,tick,'points'),'this gate cannot release coordination points by a record')
-   ticklog.write('SECTOR_POINTS on=1 tick='..tick)
+   local x4s=cfg.native_gate_sector_points=='x4'   -- a test game: X4 releases by itself
+   assert(gate.own_snap(22,tick,x4s and 'points:x4' or 'points'),'this gate cannot release coordination points by a record')
+   ticklog.write('SECTOR_POINTS on='..(x4s and 2 or 1)..' tick='..tick)
   end
   ticklog.sector_owners=some and {every=tonumber(o.every) or 600,check=o.check==true,spread=o.spread==true,lane=lane,clients=clients,
    path=(o.dir or '')..'/sector-'..(type(cfg.token)=='string' and cfg.token:gsub('[^%w]',''):sub(1,12) or 'run')..'-'}
@@ -16719,8 +16831,8 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if parts then parts[7]=len end
  -- Something is lost here that other PCs have (ticklog.sector_lost): out of step from now on. In the parts it is 'test'.
  if ticklog.lost_word then n=n+1;chunks[n]=ticklog.lost_word;len=len+1+#ticklog.lost_word end
- -- Test only, a forced desync (native_gate_test_desync = {slot=K, tick=T, world=true|nil, once=true|nil}; D.EXCLUDED, never a session
- -- default): from step T on (only T with once=true), client K's digest carries one more field, naming a desync at T on
+ -- Test only, a forced desync (native_gate_test_desync = {slot=K, tick=T, world=true|nil, once=true|nil, till=N|nil}; D.EXCLUDED, never a session
+ -- default): from step T on (only T with once=true, to N with till=N: a split that comes back), client K's digest carries one more field, naming a desync at T on
  -- every client (the automatic desync report's live proof, docs/NETPLAY.md "Problem reports"). world=true also signals
  -- MtGoto (native_gate_ui_replay.xml) on client K only at T, with a negative distance: the player ship is put 300 m from
  -- slot K's ship and an ownerless scout is made between them, there and nowhere else. ship=true: that alone, without the
@@ -16728,7 +16840,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  -- player-flown ship's own motion is not in the census, run ar2 3 Dec: the warp alone left every capture equal).
  local forced=cfg.native_gate_test_desync
  if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
-  and (not forced.once or tick==tonumber(forced.tick)) then
+  and (not forced.once or tick==tonumber(forced.tick)) and tick<=(tonumber(forced.till) or math.huge) then
   if not forced.ship then n=n+1;chunks[n]='TEST_DESYNC_1';len=len+14 end
   if tick==tonumber(forced.tick) then
    local moved='-'
@@ -17035,11 +17147,13 @@ local function mp_menu_line(index)
   if why then
    return 'OUT OF SYNC since step '..first..': '..why..': this is why the game desynced'
   end
-  local how=mp_menu.resync_how()
+  local how,soon=mp_menu.resync_how(),mp_menu.resync_by_itself()
   if mp_menu_slot()~=mp_host_slot() then
-   return 'OUT OF SYNC since step '..first..(how and ': waiting for the host to resync' or ': the host can stop the game and continue its desync save')
+   return 'OUT OF SYNC since step '..first..(soon and ': it resyncs by itself after '..soon..' minutes'
+    or how and ': waiting for the host to resync' or ': the host can stop the game and continue its desync save')
   end
-  return 'OUT OF SYNC since step '..first..': '..(how and ('to resync, '..how) or 'stop the game and continue its desync save')
+  return 'OUT OF SYNC since step '..first..': '..(soon and ('it resyncs by itself after '..soon..' minutes; to do it now, '..how)
+   or how and ('to resync, '..how) or 'stop the game and continue its desync save')
  end
  return type(view)=='table' and 'In sync with the other players' or 'Sync: the host logs desyncs (desyncs.log)'
 end
@@ -17273,7 +17387,7 @@ local function mp_menu_end_words(cause,reason,detail)
   return 'Restart.',mp_menu.inplace_words(mp_menu.restart_text)
  end
  if cause=='resync' then   -- the restart after a desync (the relay's SYNC_RESYNC '2': the host's game is saved)
-  return 'Resync.',mp_menu.inplace_words('The game is saved and restarted for everyone, about 4 minutes: X4 closes and comes back into the game by itself.')
+  return 'Resync.',mp_menu.inplace_words('The game is saved and restarted for everyone: X4 closes and comes back into the game by itself.')
  end
  if cause=='server_stop' then
   return 'The server was stopped.','The game is saved there and goes on when the server is started again.'
@@ -17657,13 +17771,14 @@ function mp_menu.resync_watch(slot,tick)
  if word~=r.word then
   local before=r.word
   r.word=word
+  if X4LAN_SPLIT_ENDS then X4LAN_SPLIT_ENDS('resync') end
   X4LAN_RESYNC_WORD=word   -- (global: the desync save's notice, earlier in the chunk: a restart under way or not)
   if word then X4LAN_RESYNC_OFF=nil end   -- (why the game itself called a resync off: ticklog.sectors_off)
   log('RESYNC_WORD slot='..tostring(slot)..' word='..tostring(word or '-')..' at='..tostring(tick))
   if word=='1' and X4LAN_CHAT and X4LAN_CHAT.restart_said and X4LAN_CHAT.restart_said() then
    log('RESYNC_NOTICE_LEFT_OUT slot='..tostring(slot)..' why=restart_line')   -- the host's /restart line said it (native_gate_chat.lua)
   elseif word=='1' then
-   mp_menu.resync_notice(mp_menu.inplace_words('Resync: the game is saved and restarted for everyone, about 4 minutes. X4 closes and comes back by itself.'))
+   mp_menu.resync_notice(mp_menu.inplace_words('Resync: the game is saved and restarted for everyone. X4 closes and comes back by itself.'))
   elseif word==nil and before=='1' then
    r.called_off=true
    -- (25 Dec: the press of a game in sync counted as the save of a split; the game parted 29 steps after its call-off and
@@ -17687,9 +17802,9 @@ function mp_menu.resync_watch(slot,tick)
  end
  return false
 end
--- A game out of sync with no restart under way (the default: nothing restarts by itself, the host resyncs when ready;
+-- A game out of sync with no restart under way (nothing restarts at the split; the host resyncs when ready, or its launcher after five minutes;
 -- rejoin.py): every client tells its own player ONCE, at once when it hears of the split, in one short line (the chat's,
--- or X4's info line without the chat) that the game is out of sync, that nothing restarts by itself and who resyncs (the
+-- or X4's info line without the chat) that the game is out of sync and who resyncs (the
 -- host: how; the others: waiting for the host). 9 Dec: a continued game split 6 s in, nothing restarted it, and both
 -- players played on in games that differed with nothing on their screens; the owner then chose restarts only on the
 -- host's press. 12 Dec, the owner (several desyncs in a live game): the same 330-character line again every 2 minutes,
@@ -17753,7 +17868,9 @@ function mp_menu.split_gate()
  local sm,ssplit=0,0
  if gate.split_attention_state then sm,ssplit=gate.split_attention_state() end
  local satt_split=sm==2 and (ssplit==1 or ticklog.satt_has_split==true)
- local state=(mp_menu.split_now()=='apart' or satt_split) and 'apart' or 'in_sync'
+ local kind,st=mp_menu.split_now()
+ -- (a real split that came back: no check is to end this session for what was unlike in it, so they stay held)
+ local state=(kind=='apart' or type(st)=='table' and st.came_back or satt_split) and 'apart' or 'in_sync'
  pcall(gate.ui_replay_split,state)
  if state~=mp_menu.split_gated then
   mp_menu.split_gated=state
@@ -17800,6 +17917,16 @@ function mp_menu.resync_how()
  end
  return nil
 end
+-- (1 Jan 2027, the owner) A game that stays out of sync is resynced by itself, by the host's launcher (rejoin.py BY_ITSELF_S): after
+-- how many minutes, or nil where nobody does it: a game without a lobby, a host who switched it off (their own X4 knows that:
+-- native_gate_resync_by_itself=false), and as the host's launcher says on its page, once it has spoken (three in half an hour).
+mp_menu.BY_ITSELF_MIN=5
+function mp_menu.resync_by_itself()
+ if mp_menu.resync_kind()~='page' or cfg.native_gate_resync_by_itself==false then return nil end
+ local st=mp_menu.resync and mp_menu.resync.state
+ if type(st)=='table' and st.phase=='flagged' and mp_menu_slot()==mp_host_slot() then return tonumber(st.by_itself) end
+ return mp_menu.BY_ITSELF_MIN
+end
 -- (12 Dec) one short line: what a resync does is on the session page and the launcher's page (and in the resync's own
 -- notice when the host presses it)
 function mp_menu.oos_text(first,host)
@@ -17808,7 +17935,12 @@ function mp_menu.oos_text(first,host)
   return 'OUT OF SYNC since step '..tostring(first)..': '..why..
    ': this is why the game desynced. Match every player\'s mods to the host and restart.'
  end
- local how=mp_menu.resync_how()
+ local how,soon=mp_menu.resync_how(),mp_menu.resync_by_itself()
+ if how and soon then
+  return 'OUT OF SYNC since step '..tostring(first)..'. The game resyncs by itself in '..soon..' minutes'..
+   (host and ('. You are the host: to do it now, '..how..'.')
+    or cfg.native_gate_server_slot and ', or now when a player types /resync in the chat.' or ', or sooner when the host does it.')
+ end
  local head='OUT OF SYNC since step '..tostring(first)..': nothing restarts by itself. '
  if not how then
   return head..'This game cannot be resynced from inside it: '..
@@ -17844,6 +17976,19 @@ function mp_menu.oos_check(o,first,tick)   -- (oos_watch) hold the out-of-sync n
  end
  return true,false
 end
+-- A split the players were told of is equal again and is told so (the split rule's 'back'): one line, once. true: said now;
+-- false: it was, and there is nothing to say; nil: none of that.
+function mp_menu.oos_back(o,tick)
+ local kind,st=mp_menu.split_now()
+ local s=kind=='healed' and type(st.healed_split)=='table' and st.healed_split or nil
+ if not (s and s.back) then return nil end
+ if o.back==s then return false end
+ o.back,o.healed,o.count,o.first=s,s,0,nil   -- (the next one is a new one)
+ if mp_menu.watch then mp_menu.watch.desync_asked=nil end   -- (and has a save of its own)
+ log('OOS_BACK first='..tostring(s.start)..' last='..tostring(s.last)..' steps='..tostring(s.steps)..' at='..tostring(tick))
+ mp_menu.resync_notice('The game is in sync again, nothing is needed.','text_normal',10)
+ return true
+end
 function mp_menu.oos_watch(now,tick)
  local view=X4LAN_SYNCVIEW
  local first=type(view)=='table' and tonumber(view.out_first) or nil
@@ -17855,6 +18000,8 @@ function mp_menu.oos_watch(now,tick)
   o.seen=now
   return false
  end
+ local back=mp_menu.oos_back(o,tick)
+ if back~=nil then return back end
  if not r.called_off then
   local hold,said=mp_menu.oos_check(o,first,tick)
   if hold then return said end
@@ -17886,10 +18033,10 @@ end
 -- the same on every client at a step; a test limit counts from the seal: mp_menu.ids_from) and the pace of the last half hour:
 --   - at IDS_WARN (85 %) once, from IDS_URGENT (95 %) again every IDS_REPEAT_S: how long the game has left at this pace and
 --     that the host should resync at a convenient moment (Escape, Multiplayer session, Resync: the game is saved and goes on
---     for everyone from a fresh load, about 4 minutes); the host's page has the Resync button for it (X4LAN_RESYNC_UI long);
+--     for everyone from a fresh load); the host's page has the Resync button for it (X4LAN_RESYNC_UI long);
 --   - at IDS_SAVE (98 %) the host asks a save for every player (ticklog.long_save: a person's save, one step on every client,
 --     named long-session); at the limit the ended page names that save (mp_menu_end_words), or this PC's own (mp_menu_end).
--- Nothing restarts by itself (the owner's rule, 9 Dec: a resync only on the host's press). A load starts a new list: the
+-- Nothing in X4 restarts by itself (the owner's rule, 9 Dec; since 1 Jan the host's launcher does after five minutes). A load starts a new list: the
 -- host's Resync or a Continue of the save starts the count again. IDS_BUDGET rows in the log; display and the host's one
 -- save request only, nothing else reaches the simulation.
 mp_menu.IDS_READ_S=10
@@ -17923,7 +18070,7 @@ function mp_menu.ids_text(d,host)
   ' % of the object IDs one session can hand out'..left..'. '..
   (host and 'You are the host: resync at a convenient moment ('..(mp_menu.resync_how() or 'stop the game and continue its last save')..').'
    or 'Ask the host to resync at a convenient moment.')..
-  ' A resync saves the game and continues it for everyone from a fresh load, about 4 minutes, everyone where they are.'..
+  ' A resync saves the game and continues it for everyone from a fresh load, everyone where they are.'..
   (urgent and ' At the end the game is saved for every player and the session ends.' or '')
 end
 -- True once the gate stopped at the limit (its stage), or when the last share read was at the limit.
@@ -17973,8 +18120,8 @@ function mp_menu.ids_watch(now,tick)
   log('IDS_SAVE host='..tostring(host)..' asked='..tostring(host and ok)..(host and not ok and (' why='..tostring(why)) or '')..' at='..tostring(tick))
   mp_menu.resync_notice('THIS GAME IS AT ITS END: this multiplayer session has used '..math.floor(d.pct)..
    ' % of the object IDs one session can hand out. The game is saved now for every player (long-session). '..
-   (host and 'Resync now ('..(mp_menu.resync_how() or 'continue that save')..') to play on: about 4 minutes, everyone where they are.'
-    or 'Ask the host to resync now to play on: about 4 minutes, everyone where they are.'),'text_error',mp_menu.IDS_SHOW_S)
+   (host and 'Resync now ('..(mp_menu.resync_how() or 'continue that save')..') to play on, everyone where they are.'
+    or 'Ask the host to resync now to play on, everyone where they are.'),'text_error',mp_menu.IDS_SHOW_S)
   d.level,d.last=level,now
   return true
  end
@@ -18023,7 +18170,7 @@ if X4LAN_RESYNC_UI==nil then
    -- the host's press (start below) counts as a resync under way until its launcher's word or state comes (a second press
    -- or /resync meanwhile is ignored), at most RESYNC_HOLD_S: a launcher that never answers does not lock it for good
    local pressed=r.pressed and now>=r.pressed and now-r.pressed<mp_menu.RESYNC_HOLD_S or false
-   return {flagged=flagged,running=r.word=='1' or s.running==true or pressed,phase=phase,text=s.text,why=s.why,slot=mp_host_slot(),
+   return {flagged=flagged,by_itself=flagged and mp_menu.resync_by_itself() or nil,server=cfg.native_gate_server_slot~=nil,running=r.word=='1' or s.running==true or pressed,phase=phase,text=s.text,why=s.why,slot=mp_host_slot(),
     offer=type(s.offer)=='table' and s.offer or nil,long=long and math.floor(long) or nil,long_left=long and d.left_text or nil}
   end,
   -- flavour 'restart': the host's bare /restart (native_gate_chat.lua M.restart): these same steps, its row RESYNC|restart;
@@ -18136,7 +18283,7 @@ function mp_menu.restart_rows(rows,e)
     local now=X4LAN_RESTART_UI.state()
     return now.running and mp_menu.inplace_words('Restarting: X4 closes and comes back by itself') or
      ('Restart everyone from '..(now.when and ('the save of '..now.when) or 'the last save'))
-   end,value='Restart',valuetype='button',mouseOverText=mp_menu.inplace_words('Every player comes back in the newest save of this game: about 3 minutes, X4 closes and comes back by itself'),
+   end,value='Restart',valuetype='button',mouseOverText=mp_menu.inplace_words('Every player comes back in the newest save of this game: X4 closes and comes back by itself'),
    callback=function()
     local ok,done,why=pcall(X4LAN_RESTART_UI.start)
     if ok and not done and why=='running' then mp_menu.resync_notice('A restart is under way already.') end

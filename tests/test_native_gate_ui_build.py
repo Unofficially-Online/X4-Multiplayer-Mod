@@ -547,6 +547,124 @@ class CoreTests(unittest.TestCase):
         # Only the local unpaired quote gets a notice. The rejected second player has their own screen.
         self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_REFUSED])
 
+    def yard_of(self, lua, owner, money):
+        """The yard 200 belongs to OWNER and its account holds MONEY credits (None: X4 says nothing)."""
+        lua.globals().OWNER, lua.globals().HAS = owner, money
+        lua.execute(r'''
+          asked={}
+          env.GetComponentData=function(id,key)
+            if id==nil then return end   -- X4: 'Component 0 does not exist any more', and no answer
+            assert(ids[id]=='200','not the yard: '..tostring(ids[id]))
+            asked[#asked+1]=key
+            if key=='owner' then return OWNER elseif key=='money' then return HAS end
+            error('not asked: '..tostring(key))
+          end
+        ''')
+
+    def test_a_sale_another_players_yard_cannot_pay_is_not_sent(self):
+        # a yard of each name a player's company can have: in a friend's own view player 1's company has another one
+        for owner in ('player', 'x4lan_player2'):
+            for money, sent in ((0, 0), (69, 0), (None, 0), (70, 1), (5000, 1)):
+                with self.subTest(owner=owner, money=money):
+                    lua, g = lua_client()
+                    self.yard_of(lua, owner, money)
+                    lua.execute(r'''
+                      yard=make_id('200')
+                      MENUS={{name='MapMenu',contextMenuData={totalprice=70,shipyard=yard,ships={{make_id('100'),{}}}},
+                        buttonSellShips=function() env.TransferMoneyToPlayer(70,yard,'sellship') end}}
+                      B=new_build()
+                      B.frame(40)
+                      MENUS[1].buttonSellShips()
+                      -- the ships behind it, as the gate tells them in the next frame
+                      if #build_added==0 then BUILD_ROWS='40:SellPlayerShip:unquoted_ship\n40:SellPlayerShip:unquoted_ship' end
+                      B.frame(41)
+                    ''')
+                    self.assertEqual(len(uirep.values(g.build_added)), sent)
+                    self.assertEqual(uirep.values(g.stock_calls), [])
+                    self.assertEqual(uirep.values(g.notices), [] if sent else [g.X4LAN_UI_BUILD_CORE.SALE_YARD_SHORT])
+                    self.assertEqual(sum('SALE_YARD_SHORT tick=40 slot=1 at=click count=1 ' in s for s in uirep.values(g.logs)), 1 - sent)
+
+    def test_the_seller_reads_why_a_yard_without_money_buys_nothing_and_no_other_line(self):
+        # on, as it ships: this line alone, at the click and at the apply; off: the older lines of a sale that was not sent. The gate's word for the ships is its own (sale530-0595w16s-c read 'unquoted_ship').
+        self.assertIn('uibuild_note(c->name, "unquoted_ship")', (ENGINE/'presentation/ui/menus/ui_build/decide.h').read_text(encoding='utf-8'))
+        core = lua_client()[1].X4LAN_UI_BUILD_CORE
+        self.assertIs(core.SALE_YARD_SHORT_SAID, True)
+        # the owner's words; the chat takes 'Multiplayer: ' off and begins with a capital (the replay core's S.say)
+        words = ('That yard belongs to another player and does not have enough money for this sale. Nothing was sold. '
+                 'Its owner can raise the money the station keeps.')
+        self.assertEqual(core.SALE_YARD_SHORT, 'Multiplayer: t' + words[1:])
+        for said in (False, True):
+            with self.subTest(said=said):
+                lua, g = lua_client()
+                self.yard_of(lua, 'x4lan_player2', 0)
+                g.SAID = said
+                lua.execute(r'''
+                  X4LAN_UI_BUILD_CORE.SALE_YARD_SHORT_SAID=SAID
+                  yard=make_id('200');chat={}
+                  MENUS={{name='MapMenu',contextMenuData={totalprice=70,shipyard=yard,ships={{make_id('100'),{}}}},
+                    buttonSellShips=function() env.TransferMoneyToPlayer(70,yard,'sellship') end}}
+                  B=new_build()
+                  R.say=function(text) chat[#chat+1]=text end
+                  B.frame(40);MENUS[1].buttonSellShips()
+                  BUILD_ROWS='40:SellPlayerShip:unquoted_ship';B.frame(41)
+                  clicks=#chat
+                  PARTS={aa=1}
+                  STEPS={{'lua',2,assert(X4LAN_UI_REPLAY_CORE.encode_call({70,yard,'sellship'},3,R.ctx)),0,1},{'ran','SellPlayerShip skipped=unpaid'},{'done','batch'}}
+                  DUE={[60]='1:80:aa'};R.apply(60)
+                ''')
+                core = g.X4LAN_UI_BUILD_CORE
+                self.assertEqual(g.clicks, 1)
+                self.assertEqual(uirep.values(g.chat), [core.SALE_YARD_SHORT] * 2 if said else [core.SALE_INCOMPLETE, core.SALE_REFUSED])
+                self.assertEqual(uirep.values(g.stock_calls), [])
+
+    def test_a_yard_of_x4s_own_companies_is_not_asked_for_its_money(self):
+        for owner in ('argon', 'x4lan_players', None):
+            with self.subTest(owner=owner):
+                lua, g = lua_client()
+                self.yard_of(lua, owner, 0)
+                lua.execute(r'''
+                  B=new_build()
+                  local offer=assert(X4LAN_UI_REPLAY_CORE.encode_call({500,make_id('200'),'sellship'},3,R.ctx))
+                  PARTS={aa=1}
+                  STEPS={{'lua',2,offer,0,1},{'ran','SellPlayerShip'},{'done','batch seq=0 records=2'}}
+                  DUE={[50]='1:80:aa'}
+                  R.apply(50)
+                ''')
+                self.assertEqual(len(uirep.values(g.stock_calls)), 1)
+                self.assertEqual(uirep.values(g.asked), ['owner', 'money'])
+                rows = [s for s in uirep.values(g.logs) if 'SALE_YARD' in s]
+                self.assertEqual(rows, [] if owner else ['SALE_YARD tick=50 slot=1 at=apply owner=unread why=nil answer=sold'])
+
+    def test_the_yards_money_is_read_again_at_the_apply_for_every_player(self):
+        # two players sell there in one step: the yard has enough for the first alone
+        lua, g = lua_client()
+        self.yard_of(lua, 'x4lan_player3', 900)
+        lua.execute(r'''
+          env.TransferMoneyToPlayer=function(a,id,why) stock_calls[#stock_calls+1]=a;HAS=HAS-a end
+          B=new_build()
+          local offer=assert(X4LAN_UI_REPLAY_CORE.encode_call({500,make_id('200'),'sellship'},3,R.ctx))
+          PARTS={aa=1,bb=1,cc=1}
+          local function short() return {'lua',2,offer,0,1} end
+          STEPS={short(),{'ran','SellPlayerShip'},{'done','batch seq=0 records=2'},
+                 short(),{'ran','SellPlayerShip skipped=unpaid'},{'done','batch seq=0 records=2'},
+                 short(),{'ran','SellPlayerShip skipped=unpaid'},{'ran','SellPlayerShip skipped=unpaid'},{'done','batch seq=1 records=3'}}
+          DUE={[50]='1:80:aa;2:80:bb',[51]='1:80:cc'}
+          R.apply(50);told=#notices;R.apply(51)
+        ''')
+        self.assertEqual(uirep.values(g.stock_calls), [500])
+        self.assertEqual(uirep.values(g.lua_done), ['1:1', '2:0', '1:0'])
+        self.assertEqual(g.told, 0)   # the second player has their own screen
+        self.assertEqual(uirep.values(g.notices), [g.X4LAN_UI_BUILD_CORE.SALE_YARD_SHORT])   # one line, not one a ship
+        self.assertEqual(uirep.values(g.x4_errors), [])
+        self.assertEqual([s for s in uirep.values(g.logs) if 'SALE_YARD ' in s], [
+            'SALE_YARD tick=50 slot=1 at=apply owner=x4lan_player3 price=500 has=900 answer=sold',
+            'SALE_YARD tick=50 slot=2 at=apply owner=x4lan_player3 price=500 has=400 answer=refused',
+            'SALE_YARD tick=51 slot=1 at=apply owner=x4lan_player3 price=500 has=400 answer=refused'])
+        rows = [s for s in uirep.values(g.logs) if 'SALE_YARD_SHORT' in s and 'text=' not in s]
+        self.assertEqual(rows, [
+            'SALE_YARD_SHORT tick=50 slot=2 at=apply count=1 insufficient_funds source=station requested=500 available=400',
+            'SALE_YARD_SHORT tick=51 slot=1 at=apply count=2 insufficient_funds source=station requested=500 available=400'])
+
     def test_explicitly_declined_sale_payment_stops_handover_and_a_new_attempt_can_succeed(self):
         lua, g = lua_client()
         lua.execute(r'''
@@ -681,6 +799,34 @@ class StationMenuTests(unittest.TestCase):
           assert(K.plot_paid_check(S,p,70)==1)
         ''')
         self.assertEqual(list(g.notices.values()), ['Player 2 enlarged the plot of Depot: 100 Cr of it is not bought yet.'])
+
+    def test_a_plot_check_asks_for_ffi_no_second_time(self):
+        """X4 lays one more check round every engine call of the script state at each require('ffi')."""
+        for kept in (True, False):
+            lua, g = lua_client()
+            lua.globals().KEPT = kept
+            again = lua.execute('''
+              local K=X4LAN_UI_BUILD_CORE
+              local lib,stock,asked=require('ffi'),require,0
+              require=function(name,...) if name=='ffi' then asked=asked+1 end return stock(name,...) end
+              K.ffi,K.ffi_kept,K.ffi_again=KEPT and lib or nil,0,0
+              env.ConvertStringTo64Bit=tonumber
+              env.ConvertIDTo64Bit=tonumber
+              env.GetContainedStationsByOwner=function() return {100,101} end
+              env.GetComponentData=function(id) if id<200 then return 200,'Depot' end return 'argon' end
+              C.GetBuildPlotSize=function() return {x=2,y=1,z=1} end
+              C.GetPaidBuildPlotSize=function() return {x=2,y=1,z=1} end
+              C.GetBuildPlotPayment=function() return 200 end
+              C.GetObjectPositionInSector=function() return {} end
+              C.GetBuildPlotPrice=function() return 200 end
+              local out=K.plot_paid_scan({env=env,C=C})
+              K.plot_paid_scan({env=env,C=C})
+              require=stock
+              assert(out['100'].fully and out['101'].fully)
+              assert(K.ffi_again==asked and K.ffi_kept+K.ffi_again==2*(#K.PLOT_PAID_CDEFS+2))
+              return asked
+            ''')
+            self.assertEqual(again, 0 if kept else 18)
 
     def test_plot_pick_distinguishes_local_failure_from_finishing_placement(self):
         lua, g = lua_client()

@@ -606,6 +606,61 @@ static void test_own_snap_unread(void) {
     assert(!own_snap_unread.stage);
 }
 
+/* A thing that holds still at its owner drifts here (own_snap/rests_of.h). Told in the zone where it hangs here, it holds still
+ * here, too, in whatever part of the turn it comes. THE FAULT (READING, never played): only the first part has the zones, and a
+ * later one that was asked for them had none, so a rock that was being picked up drifted on. Told inside of the ship, as a cube
+ * that its ship had not thrown out yet, it drifts on. */
+static unsigned ttp_rested, ttp_rested_first, ttp_inside;
+static int ttp_rest(unsigned char *object, uint64_t key, uint32_t kind, const float *place) {
+    assert(object == ttp_other.world.object[TW_ODD] && key == tw_portable[TW_ODD] && place &&
+           kind == X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE);
+    tw_controller(ttp_other.world.controller[3], kind, 9.0f);
+    ttp_rested++;
+    return 1;
+}
+static void ttp_rest_did(int32_t what) {
+    ttp_inside += what == OWN_SNAP_REST_INSIDE;
+}
+static void ttp_rest_between(unsigned part) {
+    ttp_rested_first += part == 1 ? ttp_rested + ttp_inside : 0;
+}
+static void test_own_snap_rest_parts(void) {
+    void **const answers[2] = {(void **)(X4P(X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE) + 0x30),
+                               (void **)(X4P(X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE) + 0x30)};
+    void *const answered[2] = {*answers[0], *answers[1]};
+    static ttp_end end;
+    *answers[0] = X4P(JOIN_POSE_GETTER_10);
+    *answers[1] = X4P(JOIN_POSE_GETTER_LINEARD);
+    own_snap_glide_make = ttp_rest;
+    own_snap_glide_did = ttp_rest_did;
+    own_snap_rest_inside_want = 1;
+    for (unsigned i = 0; i < 4; i++) {
+        const int is_aboard = i % 2 != 0, in_parts = i >= 2;
+        ttp_build();
+        unsigned char *const its = ttp_owner.world.object[TW_ODD], *const own = ttp_other.world.object[TW_ODD];
+        tw_controller(ttp_owner.world.controller[3], X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE, 3.0f);
+        tw_controller(ttp_other.world.controller[3], X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE, 5.0f);
+        test_osk_sit(its, is_aboard ? ttp_owner.world.object[TW_SHIP] : ttp_owner.place[TTP_ZONE]);
+        test_osk_sit(own, ttp_other.place[TTP_ZONE]);
+        ttp_forget();
+        ttp_rested = ttp_rested_first = ttp_inside = 0;
+        const unsigned parts = ttp_read(in_parts ? 1 : UINT32_MAX, in_parts ? 1 : 1u << 20, 1, 0);
+        ttp_take(parts, ttp_rest_between, &end);
+        printf("a resting thing in a turn of %u: still %u inside %u\n", parts, ttp_rested, ttp_inside);
+        assert(in_parts ? parts > 2 : parts == 1);
+        assert(!ttp_rested_first); /* it came behind the first part */
+        assert(ttp_rested == (unsigned)!is_aboard && ttp_inside == (unsigned)is_aboard);
+        assert(own_snap_moved_by(own) == (is_aboard ? X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE
+                                                    : X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE));
+        assert(is_aboard == (end.apart != 0) && !own_snap_rest_now && !own_snap_rest_kept[2].sector);
+    }
+    *answers[0] = answered[0];
+    *answers[1] = answered[1];
+    own_snap_glide_make = own_snap_glide_by_x4;
+    own_snap_glide_did = x4sown_glides_did;
+    own_snap_rest_inside_want = -1;
+}
+
 #include "session/own_snap/tests/test_words_of.h"
 static void test_own_snap_parts(void) {
     world_identity_entry *prior = world_identities;
@@ -799,6 +854,7 @@ static void test_own_snap_parts(void) {
     own_snap_brings_fits = own_snap_is_welcome;
 
     own_snap_turn_makes = ttp_make;
+    test_own_snap_rest_parts();
     test_own_snap_quick();
     test_own_snap_flown();
     test_own_snap_unread();

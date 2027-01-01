@@ -10,6 +10,7 @@ use x4::guard::{self, Flow};
 use x4::{Address, Ordering, call, gate, image, os, tls};
 
 use crate::determinism::flight::dock_pause;
+use crate::determinism::flight::spline_phase::beside;
 
 use super::avoidance_read::read_avoidance;
 use super::c_api;
@@ -83,6 +84,7 @@ pub fn execute(
 /// X4 calls this through the swapped entry for every Steering update: the observer around it, the dock note, `dock_pause`,
 /// the thread's current model and slot for its length (the outer ones back, also on an exception).
 pub fn update(model: Opaque, slot: Opaque, dt: f32, time: f64, cheap: u8, player: u8) {
+    beside::model_moves();
     let outer_model = c_api::flight_current_model.get();
     let outer_slot = c_api::flight_current_slot.get();
     let observer = Address::new(c_api::observer()).as_c_fn::<ObserverFn>();

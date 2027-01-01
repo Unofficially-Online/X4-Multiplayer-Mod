@@ -17,6 +17,11 @@
  * steps later that a word takes to all PCs, and as long as somebody has another in hand: turns= says how many runs there were, how
  * many steps all of them waited, the longest, and how many a PC never said its word for (NMESH_AGREE_CAP steps: must stay 0).
  * aside_full= must stay 0, too: one there was no room for would be taken at once on this PC alone.
+ * A RUN CAN BEGIN ON ONE PC ALONE, and the floors wait there as long as another PC goes on with its own. MEASURED (kit 0595w15,
+ * builtmad569): turns=0 on PC 1 and 2:355:309 on PC 2, as player 1's ship came in; so in four more games of some sixteen, each time
+ * on PC 2 as that ship came to its player. Which plan it is for is not known. turn_by= says it: the step the last run was begun in, the key and the
+ * class of the interior of the first plan of everybody's that waited, its sector (0: none), X4's set (4: a rebuild), and how many of
+ * everybody's waited. The same on every PC, or that is the fault.
  * Those of a sector that was handed over and is not open yet (owned.h) go in X4's own order, but not during such a run: not every PC
  * has the same ones.
  * WHERE THE PCs HAVE TOLD THAT THEY HAVE OTHER ONES (plans.rs) none of them goes on in the same step on every PC. MEASURED (kit
@@ -45,7 +50,15 @@
  * aside, up to 917 on a PC, and in 33 of the games not one plan was made in a sector with an owner. READING: X4 asks once, when
  * somebody comes near, so a player who came to a dock in a sector of his own found nobody walking there, and where two met one PC
  * opened the sector without the floor of the other's ship (sown_fs_bare=1). aside_back= says how many went back, and how many
- * nobody wanted any longer. */
+ * nobody wanted any longer.
+ * WHAT LIES IN A SECTOR THAT HAD AN OWNER IS THERE, TOO. nmesh_exists says no to that as well, for good: the receipt never takes it
+ * back (plan.rs, is_outside). So each plan that stood aside as its sector opened was thrown away, and X4, which asks once when
+ * somebody comes near, waited for it (READING). MEASURED (seated-0595t): 36 and 21 were on the two PCs, 4 and 4 of them as the
+ * sector opened that both players were in; and the four plans that were left off (owned.h) in 16 games were never made again.
+ * Now it goes back into the set it was in, in the step of the opening. Those that every PC had to wait with go back on all of them
+ * in that step, in X4's order. Where one PC alone has one the scripts hear of that room when all have it, or not at all
+ * (perf/sector_owner/rooms_ready.rs), and the receipt has none of them. aside_opened= says how many went back so, aside_lost=
+ * how many were thrown away though X4 wanted them: 0, but with X4MP_PLANS_OPENED=0. */
 
 /* Set aside: the plans that do not have their turn, and which of X4's sets each was in, or its node of X4's rebuild list. The main
  * thread's, between two steps and in the join before it opens. */
@@ -163,10 +176,19 @@ static void nmesh_list_back(unsigned char *cache, unsigned char *node) {
 static int nmesh_stands_locked(void) {
     return nmesh_closed && (nmesh_held || nmesh_tstate == NS_PARKED || nmesh_tstate == NS_TAKE_WAIT);
 }
-/* It goes back: X4 wants its plan still, and the thing is there, in a sector with an owner or in one of everybody's. */
+/* It goes back: X4 wants its plan still, and the thing is there, in a sector with an owner, in one that had one, or in one of
+ * everybody's. */
 static int nmesh_goes_back(const unsigned char *cache, uint64_t id) {
-    return nmesh_tree_has(cache + NMESH_WANTED, id) &&
-           (nmesh_is_owned(id) || !nmesh_exists || nmesh_exists(id));
+    if (!nmesh_tree_has(cache + NMESH_WANTED, id)) {
+        return 0;
+    }
+    if (nmesh_is_owned(id) || !nmesh_exists || nmesh_exists(id)) {
+        return 1;
+    }
+    const int is_there = nmesh_is_there && nmesh_is_there(id);
+    nmesh_asides_lost += is_there && nmesh_opened_off;
+    nmesh_asides_opened += is_there && !nmesh_opened_off;
+    return is_there && !nmesh_opened_off;
 }
 /* The one at `at` is set aside no longer: it goes back into this `set` of X4's, or into its list. 0: nobody wants it any more. */
 static int nmesh_give_back(unsigned char *cache, unsigned at, unsigned set) {
@@ -220,6 +242,23 @@ static void nmesh_turn_locked(uint64_t tick, int has_gate, int is_common, int is
         ++nmesh_shuts;
     }
 }
+/* The main thread: everybody's plans wait from step `tick` on. Which these are: of the `n` `ids` that wait, and of those set aside. */
+static void nmesh_note_shut(uint64_t tick, const uint64_t *ids, const unsigned char *where,
+                            const unsigned char *what, unsigned n) {
+    memset(&nmesh_shut_by, 0, sizeof(nmesh_shut_by));
+    nmesh_shut_by.step = tick;
+    nmesh_shut_by.klass = WORLD_KEY_NONE;
+    for (unsigned i = 0; i < n + nmesh_asides; i++) {
+        const int waits = i < n;
+        const uint64_t id = waits ? ids[i] : nmesh_aside[i - n].id;
+        if ((waits ? what[i] : nmesh_aside[i - n].kind) != NMESH_COMMON || nmesh_shut_by.many++) {
+            continue;
+        }
+        nmesh_shut_by.set = waits ? where[i] : nmesh_aside[i - n].set;
+        nmesh_shut_by.key = world_identity_key(id, &nmesh_shut_by.klass);
+        nmesh_shut_by.sector = nmesh_sector_of ? nmesh_sector_of(id) : 0;
+    }
+}
 /* The main thread, before the join of step `tick` opens. */
 static void nmesh_in_turn(unsigned char *cache, uint64_t tick) {
     if (!nmesh_is_owned || !nmesh_ask_call || !nmesh_erase_call || nmesh_mode != NMESH_ASYNC) {
@@ -261,6 +300,7 @@ static void nmesh_in_turn(unsigned char *cache, uint64_t tick) {
         return;
     }
     const int is_common = seen >> NMESH_COMMON & 1u;
+    const uint64_t runs = nmesh_shuts;
     EnterCriticalSection(&nmesh_lock);
     const int stands = nmesh_stands_locked();
     if (stands) {
@@ -272,6 +312,9 @@ static void nmesh_in_turn(unsigned char *cache, uint64_t tick) {
     rests |= is_put_off ? 1u << NMESH_HANDED : 0;
     rests |= seen & before_own & ~rests ? 1u << NMESH_OWN : 0;
     LeaveCriticalSection(&nmesh_lock);
+    if (nmesh_shuts != runs) {
+        nmesh_note_shut(tick, ids, where, what, n);
+    }
     if (!stands) {
         ++nmesh_aside_skipped;
         return;

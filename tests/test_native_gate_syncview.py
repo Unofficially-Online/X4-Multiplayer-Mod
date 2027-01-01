@@ -167,6 +167,80 @@ class SyncView(unittest.TestCase):
         self.assertEqual(self.g.X4LAN_SPLIT_JUDGE(st, self.M.parse(TOKEN_FREE + '9000|3|5000|0|1:aa,2:aa||-|-|||6200:6200||')),
                          'apart')
 
+    # the owner's round on a server, 31 Dec: apart from 3,430, once more at 3,736, alike from 3,740 on
+    ROUND = ['3440|11|3430|1|1:aa,2:bb||-|-|||3430:3440||', '3491|62|3430|1|1:aa,2:bb||-|-|||3430:3491||',
+             '3700|200|3430|0|1:aa,2:aa||-|-|||3690:3690||', '3740|240|3430|0|1:aa,2:aa||-|-|||3736:3736||',
+             '5399|240|3430|0|1:aa,2:aa||-|-|||3736:3736||', '5400|240|3430|0|1:aa,2:aa||-|-|||3736:3736||']
+    TOLD = ['checking', 'apart', 'apart', 'apart', 'apart']
+
+    def shared(self, on=True):
+        self.lua.execute('X4LAN_SYNCVIEW.cfg = X4LAN_SYNCVIEW.cfg or {}')
+        self.M.cfg.native_gate_sector_owner = on or None
+
+    def test_a_split_told_as_apart_that_is_equal_again_is_in_sync_where_sectors_have_owners(self):
+        self.shared()
+        kinds, st = self.judge(self.ROUND)
+        self.assertEqual(kinds, [*self.TOLD, 'healed'])           # equal for long enough, and the world at 5,400 as well
+        h = st.healed_split
+        self.assertEqual((h.start, h.last, h.steps, h.back), (3430, 3736, 240, True))
+        # a small one later is as ever, and the second that stays is apart for good: once in a game
+        later = ['9010|241|3430|0|1:aa,2:aa||-|-|||9005:9005||', '9071|241|3430|0|1:aa,2:aa||-|-|||9005:9005||',
+                 '12001|242|3430|1|1:aa,2:bb||-|-|||12001:12001||', '12070|311|3430|1|1:aa,2:bb||-|-|||12001:12070||',
+                 '20000|311|3430|0|1:aa,2:aa||-|-|||12001:12070||']
+        kinds, st = self.judge(self.ROUND + later)
+        self.assertEqual(kinds[len(self.ROUND):], ['checking', 'healed', 'checking', 'apart', 'apart'])
+        self.assertIsNone(st.healed_split.back)
+        # without owners one that stays is a real desync for good
+        self.shared(False)
+        self.assertEqual(self.judge(self.ROUND)[0], [*self.TOLD, 'apart'])
+
+    def test_what_ends_the_way_back_of_a_split(self):
+        self.shared()
+        # an unlike step meanwhile, 40 before the census: the count begins anew (65 steps: one round of the ships' places and one)
+        kinds, st = self.judge(self.ROUND[:4] + ['5365|241|3430|0|1:aa,2:aa||-|-|||5360:5360||',
+                                                 '5424|241|3430|0|1:aa,2:aa||-|-|||5360:5360||', '5425|241|3430|0|1:aa,2:aa||-|-|||5360:5360||'])
+        self.assertEqual((kinds, st.healed_split.last), ([*self.TOLD, 'apart', 'healed'], 5360))
+        # a world that is really apart: unlike at 3,600, inside the split, and at every census behind it, alike between: never
+        world = self.ROUND[:4] + [f'{at}|{n}|3430|0|1:aa,2:aa||-|-|||{last}:{last}||' for at, n, last in
+                                  ((5390, 240, 3736), (5401, 241, 5400), (7190, 241, 5400), (7201, 242, 7200), (8990, 242, 7200), (9001, 243, 9000))]
+        self.assertEqual(set(self.judge(world)[0][1:]), {'apart'})
+        # a game that compares no census: the ships' round is enough; one with its census at 3,600 steps waits for 7,200
+        no_census = [*self.ROUND[:4], '3800|240|3430|0|1:aa,2:aa||-|-|||3736:3736||', '3801|240|3430|0|1:aa,2:aa||-|-|||3736:3736||']
+        self.assertEqual(self.judge(no_census, stride=0)[0], [*self.TOLD, 'healed'])
+        late = ['7199|240|3430|0|1:aa,2:aa||-|-|||3736:3736||', '7200|240|3430|0|1:aa,2:aa||-|-|||3736:3736||']
+        self.assertEqual(self.judge(self.ROUND + late, stride=3600)[0][-3:], ['apart', 'apart', 'healed'])
+        # nobody looked for 160 steps, and it parts again there: nothing was told in between, so it is the same one still
+        again = ['3900|300|3430|0|1:aa,2:aa||-|-|||3860:3880||', '5400|300|3430|0|1:aa,2:aa||-|-|||3860:3880||']
+        self.assertEqual(self.judge(self.ROUND[:4] + again)[0][-2:], ['apart', 'healed'])
+        # the world census, the splits that come again and again: not this rule's
+        census = ['3610|1|3600|0|1:aa,2:aa||-|-|||3600:3600||', '9000|1|3600|0|1:aa,2:aa||-|-|||3600:3600||']
+        self.assertEqual(self.judge(census)[0], ['apart', 'apart'])
+        # a save, a join, a resync: one is enough, whenever it came since the split began
+        for why in ('save', 'join', 'resync'):
+            for at in (1, 4):
+                with self.subTest(why=why, at=at):
+                    st = self.lua.table()
+                    kinds = []
+                    for n, view in enumerate(self.ROUND + ['9000|240|3430|0|1:aa,2:aa||-|-|||3736:3736||']):
+                        if n == at:
+                            self.g.X4LAN_SPLIT_ENDS(why)
+                        kinds.append(self.g.X4LAN_SPLIT_JUDGE(st, self.M.parse(TOKEN_FREE + view), 1800))
+                    self.assertEqual(kinds, [*self.TOLD, 'apart', 'apart'])
+
+    def test_the_row_of_a_split_that_came_back_is_no_heal(self):
+        """Whoever counts partings in a log (the tests' judges, the clean hours) finds kind=apart and then kind=back."""
+        self.shared()
+        self.g.logged = self.lua.table()
+        self.lua.execute("DebugError = function(text) logged[#logged + 1] = text end")
+        for view in self.ROUND:
+            self.g.sync_text = TOKEN_FREE + view
+            text = self.texts()[0]
+        self.assertEqual(text, 'IN SYNC  (240 steps differed from step 3 430 and matched again)')
+        rows = [row.split(' digests=')[0] for row in lua_list(self.g.logged) if 'SYNCVIEW_SPLIT' in row]
+        self.assertEqual([row.split('SYNCVIEW_SPLIT ')[1] for row in rows],
+                         ['kind=checking start=3430 last=3440 steps=-', 'kind=apart start=3430 last=3491 steps=62 why=stays',
+                          'kind=back start=3430 last=3736 steps=240'])
+
     def test_an_older_relay_without_the_split_field(self):
         """No field 11: the first split's step is the view's first; a later one's the compared step when the count rose."""
         kinds, st = self.judge(['585|1|577|0|1:aa,2:aa||-|-', '650|1|577|0|1:aa,2:aa||-|-',

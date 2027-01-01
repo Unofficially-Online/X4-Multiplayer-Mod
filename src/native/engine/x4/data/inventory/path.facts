@@ -92,6 +92,9 @@ class nav_config
 field cell_size  0xc  status=proposed  -- the static nav config's cell size (tile size at +4, cells)
 
 class nav_context
+rva get_bounds  0x6b7100  status=proposed  -- slot 662: its second box
+field boxes  0x2e0  status=proposed  -- four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x6b79d0)
+function work_out_size  0x6b79d0  pin=0  status=proposed  -- slot 978: its size from all that hangs in it, where it stands now (READING)
 function on_nav_helper  0x6b8550  pin=0  status=proposed  -- NavContext vfunc 454: posts NPCSlotsValidatedEvent to the interior and its station (comment)
 global vtable  0x2b3f228  status=verified  -- vtable of U::NavContext
 

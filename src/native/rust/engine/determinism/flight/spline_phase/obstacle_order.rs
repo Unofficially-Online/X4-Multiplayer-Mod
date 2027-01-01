@@ -5,6 +5,9 @@ use x4::data::{component, spline_request};
 use x4::guard::{self, Filter};
 use x4::{Address, Ordering};
 
+use crate::determinism::creation::runtime_ids::routes_resolve::was_for_looks;
+use crate::perf::sector_owner::way_around;
+
 use super::c_api;
 use super::state::STATE;
 use super::types::{KEY_NONE, OBSTACLES_INSERTION, OBSTACLES_MAX, OBSTACLES_STACK};
@@ -195,6 +198,67 @@ pub fn sort_obstacles(request: Address) -> bool {
     sort_obstacles_with(request, c_api::identity_key)
 }
 
+/// A request's list whose end stands before its things without a key (`perf/sector_owner/way_around`).
+#[derive(Debug, PartialEq)]
+pub struct LeftOut {
+    /// Where the list keeps its end,
+    at: Address,
+    /// and what that was.
+    end: usize,
+}
+
+impl LeftOut {
+    /// X4's calculator is done: they are in the list again, before the one who asked frees it.
+    pub fn put_back(&self) {
+        self.at.store_plain::<usize>(self.end);
+    }
+}
+
+/// While sectors have owners: the list of `request`, which is in order, ends before the things without a key. None: nothing
+/// is changed.
+pub fn leave_out(request: Address) -> Option<LeftOut> {
+    if !way_around::looks() {
+        return None;
+    }
+    leave_out_with(request, c_api::identity_key, was_for_looks, way_around::leaves_out)
+}
+
+/// `leave_out` with what gives a runtime ID's key and class, whether that is there for the looks alone, and what is told how many
+/// of those and how many others there are, and says whether they go.
+fn leave_out_with(
+    request: Address,
+    lookup: impl Fn(u64) -> (u64, u32),
+    is_sign: impl Fn(u64) -> bool,
+    leaves_out: impl FnOnce(usize, usize) -> bool,
+) -> Option<LeftOut> {
+    let list = Address::new(request.offset(spline_request::proposed::OBSTACLES).read::<usize>()?);
+    let [begin, end, _] = list.read::<[usize; 3]>()?;
+    let count = end.checked_sub(begin).filter(|_| begin != 0)? / WORD_BYTES;
+    if count > OBSTACLES_MAX {
+        return None;
+    }
+    let (mut signs, mut others, mut nothing) = (0, 0, 0);
+    for at in (0..count).rev() {
+        let thing = Address::new(begin).offset(at * WORD_BYTES).read::<usize>()?;
+        if thing == 0 {
+            nothing += 1;
+            continue;
+        }
+        let runtime = Address::new(thing).offset(component::RUNTIME_ID.offset).read::<u64>()?;
+        let (key, class) = lookup(runtime);
+        if key != 0 && class < KEY_NONE {
+            break;
+        }
+        if is_sign(runtime) { signs += 1 } else { others += 1 }
+    }
+    if signs + others == 0 || !leaves_out(signs, others) {
+        return None;
+    }
+    let at = list.offset(WORD_BYTES);
+    at.store_plain::<usize>(end - (signs + others + nothing) * WORD_BYTES);
+    Some(LeftOut { at, end })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +280,48 @@ mod tests {
         assert_eq!(ordered, [0x20, 0x20, 0x10, 0x40, 0x30, 0x50, 0, 0x60]);
         // Second pass on already-sorted slice reports moved == false.
         assert_eq!(build_and_sort(&ordered, &mut entries, |p| Some(p as u64), lookup), Some(false));
+    }
+
+    /// Row 550: two signs on one PC alone. X4's calculator sees the list of the PC without them, and behind it the list is whole again.
+    #[test]
+    fn what_has_no_key_is_left_out_while_the_way_is_looked_for() {
+        const ID: usize = component::RUNTIME_ID.offset / 8;
+        let things: [[u64; ID + 1]; 5] =
+            core::array::from_fn(|n| core::array::from_fn(|at| if at == ID { n as u64 + 1 } else { 0 }));
+        let place = |n: usize| (&raw const things[n]).expose_provenance();
+        let lookup = |runtime: u64| if runtime <= 2 { (runtime, 0) } else { (0, KEY_NONE) };
+        let run = |own: &[usize], goes: bool| {
+            let begin = own.as_ptr().expose_provenance();
+            let mut list = [begin, begin + size_of_val(own), begin + size_of_val(own)];
+            let whole = list;
+            let list_at = (&raw mut list).expose_provenance();
+            let mut request = [0usize; 32];
+            request[spline_request::proposed::OBSTACLES / 8] = list_at;
+            let request = Address::new((&raw const request).expose_provenance());
+            let mut told = None;
+            let left = leave_out_with(
+                request,
+                lookup,
+                |own| own != 5,
+                |signs, others| {
+                    told = Some((signs, others));
+                    goes
+                },
+            );
+            let seen = (Address::new(list_at).load_plain::<[usize; 3]>()[1] - begin) / WORD_BYTES;
+            if let Some(left) = left {
+                left.put_back();
+            }
+            assert_eq!(Address::new(list_at).load_plain::<[usize; 3]>(), whole);
+            (seen, told)
+        };
+        assert_eq!(run(&[place(0), place(1), place(2), place(3)], true), (2, Some((2, 0))));
+        assert_eq!(run(&[place(0), place(1), place(2), 0, place(4)], true), (2, Some((1, 1))));
+        assert_eq!(run(&[place(2)], true), (0, Some((1, 0))));
+        // the red game: counted, and the list stays whole
+        assert_eq!(run(&[place(0), place(1), place(2), place(3)], false), (4, Some((2, 0))));
+        assert_eq!(run(&[place(0), place(1)], true), (2, None));
+        assert_eq!(run(&[], true), (0, None));
     }
 
     /// Invalid vector headers, unreadable component pointers, and null request are rejected safely.

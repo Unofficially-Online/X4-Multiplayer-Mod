@@ -4,7 +4,8 @@ use std::{boxed::Box, vec::Vec};
 
 use x4::Cell;
 
-use super::aboard::{Heard, MOST, TOGETHER, dies_in, is_dying_in, list, listed, parts, untold};
+use super::aboard::{Heard, MOST, TOGETHER, dies_in, go_down, is_dying_in, list, listed, parts, untold};
+use super::lasts::Lasts;
 use super::lots;
 use super::passing;
 use super::records::{ABOARD, DOORS, Numbers};
@@ -31,6 +32,20 @@ fn a_list_is_read_as_it_was_told() {
         assert_eq!(taken(&heard, 0x55, count), Some(told.iter().map(Cell::get).collect()));
         assert_eq!(taken(&heard, 0x55, count), None);
     }
+}
+
+/// THE FAULT (row 552): a tower told to go down with its ship began to leave between the record's step and X4's kill, one step
+/// behind it, and lived on at its owner. In that step X4 kills with it just those that were told with this one.
+#[test]
+fn who_goes_down_is_known_still_when_x4_kills() {
+    let all = Lasts::<4, 4>::new();
+    for one in [[2_594, 0x1, 0x10, 0x11], [2_595, 0xe1444, 0xa47, 0xe1454], [2_595, 0x2, 0x20, 0x21]] {
+        all.add(one);
+    }
+    let now = |of, tick| go_down(&all, of, tick).collect::<Vec<_>>();
+    assert_eq!(now(0xe1444, 2_596), [[0xa47, 0xe1454]]);
+    assert_eq!(now(0xe1444, 2_595), [[0xa47, 0xe1454]]);
+    assert!(now(0xe1444, 2_597).is_empty() && now(0x3, 2_596).is_empty());
 }
 
 /// THE FAULT (sr19-still, 4,639): a ship went from one sector to another of the same owner, and nobody was told who was aboard.

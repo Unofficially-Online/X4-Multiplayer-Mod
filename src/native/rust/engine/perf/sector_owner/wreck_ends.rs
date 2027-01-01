@@ -14,6 +14,7 @@
 //! then, or another end was set, the owner's X4 has forgotten the moment and tells nothing, and the thing stays everywhere. What a
 //! record has X4 kill (`asked`) goes through on every PC. What has no key all PCs know ends as in X4: no record could name it.
 //! A wreck goes some 10 steps later by that than in X4, at its owner, too.
+//! SO DOES A PIECE THAT WAS BROKEN OFF A ROCK (`broken_ore::goes_by_word`, where it is counted, too).
 //!
 //! Rows in `PERF_FRESH`: `sown_wl_told`, ends this PC told as the owner, and `sown_wl_held`, ends another PC decides that were left
 //! out here, with the last one's key and step (`sown_wl_last`): each PC's own. `sown_wl_done`, wrecks and cubes a record ended, and
@@ -27,7 +28,7 @@ use x4::data::{component, recyclable};
 use x4::{Address, Cell, Row, gate, image, lockstep, registry};
 
 use super::events::count;
-use super::{Decides, books, decides, leave, local, undone};
+use super::{Decides, books, broken_ore, decides, leave, local, undone};
 
 /// What becomes of the end of a thing that comes now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,13 +131,16 @@ fn is_scrap(thing: Address) -> bool {
 
 /// In a record's step X4 is about to post the end of the live `victim` for now.
 pub(super) fn asked(victim: Address) {
-    if gate::on_frame_thread() && is_scrap(victim) {
+    let is_noted = || {
+        is_scrap(victim) || broken_ore::goes_by_word(victim) || broken_ore::is_tested(victim)
+    };
+    if gate::on_frame_thread() && is_noted() {
         ASKED.add(runtime_of(victim), gate::tick());
     }
 }
 
 /// X4 is about to deliver `event`, due at the game time `due`, to its live `source` and to all who listen there. True: it must not,
-/// for it is the end of a wreck, which does not come here now (`End`).
+/// for it is the end of a wreck or of a rock's piece, which does not come here now (`End`).
 pub(crate) fn waits(source: Address, event: Address, due: f64) -> bool {
     if !super::requested()
         || gate::boot_phase() != 3
@@ -145,13 +149,29 @@ pub(crate) fn waits(source: Address, event: Address, due: f64) -> bool {
         || source.is_null()
         || books::kind_of(event) != leave::ENDS
         || !leave::is_kept(source)
-        || !is_scrap(source)
     {
         return false;
     }
+    let is_piece = broken_ore::goes_by_word(source);
+    let is_tested = broken_ore::is_tested(source);
+    let is_held = is_piece || is_scrap(source);
+    if !is_held && !is_tested {
+        return false;
+    }
     let runtime = runtime_of(source);
-    let end = becomes(ASKED.has(runtime, gate::tick()), decides(local::sector_key(source.value())));
+    let is_asked = ASKED.has(runtime, gate::tick());
+    let end = becomes(is_asked, decides(local::sector_key(source.value())));
+    if is_tested && end == End::IsTold {
+        broken_ore::has_forgotten();
+        return true;
+    }
+    if !is_held {
+        return false;
+    }
     if end == End::Comes {
+        if is_piece && !is_asked {
+            broken_ore::ends_for_all();
+        }
         return false;
     }
     let Some(key) = leave::key_by_all(runtime) else {
@@ -166,10 +186,15 @@ pub(crate) fn waits(source: Address, event: Address, due: f64) -> bool {
             count(&LOST);
             return false;
         }
-        count(&TOLD);
-    } else {
+        if !is_piece {
+            count(&TOLD);
+        }
+    } else if !is_piece {
         count(&HELD);
         LAST.iter().zip([key, gate::tick()]).for_each(|(own, word)| own.store(word, Relaxed));
+    }
+    if is_piece {
+        broken_ore::is_up(end == End::IsTold);
     }
     undone::stays(key); // nobody is to look for this end: the record tells another one
     true

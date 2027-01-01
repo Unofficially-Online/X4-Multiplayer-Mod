@@ -326,21 +326,26 @@ static int own_snap_turn_drives(const join_tables *t, const uint64_t *w, uint32_
     }
     return grown != NULL;
 }
-/* And how much room each station of `t` takes up (boxes_of.h): more than one record each, and few stations. */
+/* And how much room each station, nav context and module of `t` takes up (boxes_of.h): more than one record each. */
 static int own_snap_turn_boxes(const join_tables *t) {
     for (uint32_t i = 0; i < t->nids; i++) {
         own_snap_box_rec boxes[OWN_SNAP_BOXES];
-        if (!own_snap_boxes_of(t->ids[i].portable, join_object(t->ids[i].runtime), boxes)) {
+        const uint32_t n = own_snap_boxes_of(t->ids[i].portable, join_object(t->ids[i].runtime), boxes);
+        if (!n) {
+            continue;
+        }
+        if ((uint64_t)own_snap_turn.ndrives + n > OWN_SNAP_DRIVES_MAX) { /* a piece has no more */
+            x4sown_sizes_left(n);
             continue;
         }
         own_snap_drive_rec *grown =
-                realloc(own_snap_turn.drives, ((size_t)own_snap_turn.ndrives + OWN_SNAP_BOXES) * sizeof(*grown));
+                realloc(own_snap_turn.drives, ((size_t)own_snap_turn.ndrives + n) * sizeof(*grown));
         if (!grown) {
             return 0;
         }
         own_snap_turn.drives = grown;
-        memcpy(grown + own_snap_turn.ndrives, boxes, sizeof(boxes));
-        own_snap_turn.ndrives += OWN_SNAP_BOXES;
+        memcpy(grown + own_snap_turn.ndrives, boxes, n * sizeof(boxes[0]));
+        own_snap_turn.ndrives += n;
     }
     return 1;
 }
@@ -1851,7 +1856,9 @@ static int64_t own_snap_turn_put(uint64_t sector, const unsigned char *bytes, si
     QueryPerformanceCounter(&state);
     const uint64_t wheels = own_snap_wheels();
     own_snap_misfits = 0;
+    own_snap_rest_turn(sector, zones, nzones, begins);
     int64_t apart = size ? own_snap_state_set(package, size, root) : 0;
+    own_snap_rest_turn_end();
     had->misfits += own_snap_misfits;
     had->wheels += (uint32_t)(own_snap_wheels() - wheels);
     if (apart < 0) {
@@ -1906,7 +1913,9 @@ static int64_t own_snap_turn_set(uint64_t sector, const unsigned char *bytes, si
     boxes->n = begins ? 0 : boxes->n;
     own_snap_newer_now = newer;
     own_snap_boxes_now = boxes;
+    own_snap_rest_part(slot, begins, more != 0);
     const int64_t apart = own_snap_turn_put(sector, bytes, length, begins);
+    own_snap_rest_part_end(more != 0);
     own_snap_newer_now = NULL;
     own_snap_boxes_now = NULL;
     if (!more && boxes->n) {
@@ -2076,6 +2085,7 @@ static void own_snap_turns_by(void) {
     }
     memset(own_snap_told_of, 0, sizeof(own_snap_told_of));
     memset(own_snap_turn_kept, 0, sizeof(own_snap_turn_kept));
+    own_snap_rest_forget();
     own_snap_turn_row[0] = own_snap_checks_row[0] = 0;
     own_snap_refused[0] = 0;
     memset(&own_snap_unread, 0, sizeof(own_snap_unread));

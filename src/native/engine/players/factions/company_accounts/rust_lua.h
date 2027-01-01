@@ -9,3 +9,11 @@ int x4cacc_lua_company_accounts_status(lua_State *L);
 static int lua_company_accounts_status(lua_State *L) {
     return x4cacc_lua_company_accounts_status(L);
 }
+int x4cacc_lua_company_prices(lua_State *L);
+static int lua_company_prices(lua_State *L) {
+    return x4cacc_lua_company_prices(L);
+}
+int x4cacc_lua_company_remembers(lua_State *L);
+static int lua_company_remembers(lua_State *L) {
+    return x4cacc_lua_company_remembers(L);
+}

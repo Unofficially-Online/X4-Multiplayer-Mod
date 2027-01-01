@@ -11,7 +11,8 @@ use x4::data::{
     component, options, player, player_controller, player_input, x_lib_object::proposed as reference,
 };
 use x4::facts::Global;
-use x4::{image, math};
+use x4::mem::Plain;
+use x4::{Cell, image, math};
 
 use super::c_api::{self, PslotSlot};
 use super::types::{PLAYER_SLOTS, RETIRED};
@@ -27,6 +28,8 @@ const FNV32_START: u32 = 2_166_136_261;
 const FNV32_PRIME: u32 = 16_777_619;
 /// FNV-1a 64's start (the scope's hash over the live regions, vpl_fnv's chain).
 const FNV64_START: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a 64's prime.
+const FNV64_PRIME: u64 = 0x0100_0000_01b3;
 
 /// The PlayerController's assist getter (vfunc 49): (this, which) -> the answer.
 type AssistFn = extern "C" fn(*mut c_void, u8) -> u8;
@@ -55,6 +58,105 @@ fn regions() -> impl Iterator<Item = Region> {
         sim: c_api::region_sim(i) != 0,
         pointer: c_api::region_pointer(i) != 0,
     })
+}
+
+/// Bytes that stand side by side both in X4's image and in a slot's store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    /// Where X4 has them.
+    at: Address,
+    /// How many.
+    size: usize,
+}
+
+/// More runs than X4's image has regions (they make 8).
+const MOST_RUNS: usize = 40;
+/// The scope classes' regions, joined: some forty scopes are opened in every step, and a scope goes over them four times.
+static RUNS: [Cell<Run>; MOST_RUNS] = [const { Cell::new(Run { at: Address::NULL, size: 0 }) }; MOST_RUNS];
+/// The image they were found in, how many there are, their bytes (the frame thread's; the table of regions never changes).
+static FOUND: Cell<(Address, usize, usize)> = Cell::new((Address::NULL, 0, 0));
+
+/// Regions in the store's order to runs, each to `put`; how many, and their bytes. What `put` has no room for is left out of
+/// both: the bytes are then not a store's, and no scope opens.
+fn join(regions: impl Iterator<Item = Run>, mut put: impl FnMut(usize, Run) -> bool) -> (usize, usize) {
+    let (mut count, mut bytes) = (0, 0);
+    let mut last: Option<Run> = None;
+    for next in regions {
+        let joined = last.filter(|run| run.at.offset(run.size) == next.at);
+        let run = joined.map_or(next, |run| Run { size: run.size + next.size, ..run });
+        let n = if joined.is_some() { count - 1 } else { count };
+        if !put(n, run) {
+            break;
+        }
+        (count, bytes, last) = (n + 1, bytes + next.size, Some(run));
+    }
+    (count, bytes)
+}
+
+/// The runs of the image that pilot native has, and their bytes.
+fn runs() -> (impl Iterator<Item = Run>, usize) {
+    let base = c_api::native_base();
+    if FOUND.get().0 != base {
+        let of_image =
+            regions().map(|r| Run { at: image::address_in(base, r.offset), size: r.size as usize });
+        let (count, bytes) = join(of_image, |n, run| RUNS.get(n).map(|cell| cell.set(run)).is_some());
+        FOUND.set((base, count, bytes));
+    }
+    let (_, count, bytes) = FOUND.get();
+    (RUNS.iter().take(count).map(Cell::get), bytes)
+}
+
+/// A run's bytes in the widest steps they have: `each` gets a place in the run and its width, 8, 4 or 1.
+#[inline(always)]
+fn steps(size: usize, mut each: impl FnMut(usize, usize)) {
+    let mut at = 0;
+    for width in [8, 4, 1] {
+        while at + width <= size {
+            each(at, width);
+            at += width;
+        }
+    }
+}
+
+/// What stands at `live` and at `kept` changes places.
+#[inline(always)]
+fn swap<T: Plain>(live: Address, kept: Address) {
+    let was = live.load_plain::<T>();
+    live.store_plain(kept.load_plain::<T>());
+    kept.store_plain(was);
+}
+
+/// A run and its place in a store change their bytes.
+fn swap_run(run: Run, store: Address) {
+    steps(run.size, |at, width| {
+        let (live, kept) = (run.at.offset(at), store.offset(at));
+        match width {
+            8 => swap::<u64>(live, kept),
+            4 => swap::<u32>(live, kept),
+            _ => swap::<u8>(live, kept),
+        }
+    });
+}
+
+/// FNV-1a's step over a run, by words where it has them.
+fn mark_run(mark: u64, run: Run) -> u64 {
+    let mut mark = mark;
+    steps(run.size, |at, width| {
+        let live = run.at.offset(at);
+        let word = match width {
+            8 => live.load_plain::<u64>(),
+            4 => u64::from(live.load_plain::<u32>()),
+            _ => u64::from(live.load_plain::<u8>()),
+        };
+        mark = (mark ^ word).wrapping_mul(FNV64_PRIME);
+    });
+    mark
+}
+
+/// A number for the live bytes of the scope classes: another one when any of them has changed. Only ever compared with
+/// itself, at a scope's two ends (`hash` is the one that C's tests know, a byte at a time).
+pub(super) fn mark() -> u64 {
+    runs().0.fold(FNV64_START, mark_run)
 }
 
 /// A global of X4's image from pilot native's base (C's X4B(pnat_base, rva)).
@@ -100,23 +202,16 @@ pub fn is_retired(controller: *const c_void) -> bool {
 }
 
 /// Live <-> store over the scope classes' regions (table order): the bytes swapped, -1 when the store's
-/// length does not match them (C's pslot_exchange).
+/// length does not match them, then nothing is (C's pslot_exchange).
 pub fn exchange(store: Address, length: u32) -> i32 {
-    let mut n = 0u32;
-    for r in regions() {
-        if n + r.size > length {
-            return -1;
-        }
-        let at = image::address_in(c_api::native_base(), r.offset);
-        for j in 0..r.size as usize {
-            let kept = store.offset(n as usize + j);
-            let t = at.offset(j).load_plain::<u8>();
-            at.offset(j).store_plain(kept.load_plain::<u8>());
-            kept.store_plain(t);
-        }
-        n += r.size;
+    let (runs, bytes) = runs();
+    if bytes != length as usize {
+        return -1;
     }
-    if n == length { n as i32 } else { -1 }
+    runs.fold(0, |n, run| {
+        swap_run(run, store.offset(n));
+        n + run.size
+    }) as i32
 }
 
 /// Diagnostics: FNV of slot k's stored input bank floats, comparable between clients; 0 when the layout does
@@ -486,6 +581,48 @@ mod tests {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    /// Regions side by side are one run, a gap begins the next; what has no room is no part of the bytes.
+    #[test]
+    fn regions_side_by_side_are_one_run() {
+        let region = |at, size| Run { at: Address::new(at), size };
+        let all = [region(0x100, 8), region(0x108, 1), region(0x109, 3), region(0x80, 4), region(0x84, 2)];
+        let mut runs = [region(0, 0); 2];
+        let mut put = |n: usize, run| runs.get_mut(n).map(|at| *at = run).is_some();
+        assert_eq!(join(all.into_iter(), &mut put), (2, 18));
+        assert_eq!(join([region(0x10, 1), region(0x20, 1), region(0x30, 1)].into_iter(), &mut put), (2, 2));
+        assert_eq!(join(all.into_iter(), &mut put), (2, 18));
+        assert_eq!(runs, [region(0x100, 12), region(0x80, 6)]);
+    }
+
+    /// Every length and every place of a run changes its bytes with the store's and gets them back; each of its bytes has a
+    /// part in the mark.
+    #[test]
+    fn a_run_changes_places_with_its_store_to_the_last_byte() {
+        for (start, size) in (0..9).flat_map(|start| (0..30).map(move |size| (start, size))) {
+            let mut live: [u8; 48] = core::array::from_fn(|n| n as u8);
+            let mut kept: [u8; 48] = core::array::from_fn(|n| 100 + n as u8);
+            let (was_live, was_kept) = (live, kept);
+            let run = Run { at: Address::new(live.as_mut_ptr() as usize + start), size };
+            let store = Address::new(kept.as_mut_ptr() as usize + 3);
+            let mark = mark_run(FNV64_START, run);
+            swap_run(run, store);
+            for n in 0..48 {
+                let inside = (start..start + size).contains(&n);
+                let now = Address::new(live.as_ptr() as usize + n).load_plain::<u8>();
+                assert_eq!(now, if inside { was_kept[n - start + 3] } else { was_live[n] });
+            }
+            swap_run(run, store);
+            assert_eq!(mark_run(FNV64_START, run), mark);
+            for n in 0..size {
+                swap::<u8>(run.at.offset(n), store);
+                assert_ne!(mark_run(FNV64_START, run), mark);
+                swap::<u8>(run.at.offset(n), store);
+            }
+            let now = |bytes: &[u8; 48], n| Address::new(bytes.as_ptr() as usize + n).load_plain::<u8>();
+            assert!((0..48).all(|n| now(&live, n) == was_live[n] && now(&kept, n) == was_kept[n]));
+        }
+    }
 
     static RELEASED: AtomicUsize = AtomicUsize::new(0);
     static LAST_IFACE: AtomicUsize = AtomicUsize::new(0);

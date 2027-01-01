@@ -1134,7 +1134,16 @@ function K.session(p)
  -- The library beside it, own factions: a slot's own library (blueprints, research) is given ten ticks into the pilot window
  -- or fourteen ticks after its handover, and a joiner that comes later was there for neither (slot_given travels and says it
  -- was given). Until 26 Dec a third player's world parted in its first step (RSCH_2 in the receipt).
- -- The saver: "slot:blueprint,...|research,...;slot:..." in the library's own order (the receipt's hash goes by it).
+ -- The saver: "slot:blueprint,...|research,...|station:until ...;slot:..." in the library's own order (the receipt's hash goes
+ -- by it). The third: the stations whose prices the company remembers (row 544), by the keys all PCs share; X4's save has them
+ -- for player 1 alone.
+ local function prices_of(slot)
+  if not (gate.company_prices and gate.company_remembers) then return '' end
+  local text,count=gate.company_prices(slot,1,1)
+  local parts={text}
+  for part=2,math.ceil(count/100) do parts[part]=(gate.company_prices(slot,part,1)) end
+  return table.concat(parts,' ')
+ end
  function S.library_state(slots)
   if not (p.factions and p.research_own and gate.research_list) then return '' end
   local parts={}
@@ -1144,7 +1153,8 @@ function K.session(p)
     local research=gate.research_list(slot)
     if what~='blueprints' then blueprints='' end   -- a gate without the list answers as without the 1
     blueprints,research=tostring(blueprints or ''),tostring(research or '')
-    if blueprints..research~='' then parts[#parts+1]=slot..':'..blueprints..'|'..research end
+    local prices=prices_of(slot)
+    if blueprints..research..prices~='' then parts[#parts+1]=slot..':'..blueprints..'|'..research..(prices~='' and '|'..prices or '') end
    end
   end
   return table.concat(parts,';')
@@ -1161,6 +1171,11 @@ function K.session(p)
     local done=R.slot_library and R.slot_library(S.tick,slot,'join',kit) or 'no_ui_replay'
     if done~='no_scope' then libraries[slot]=nil end
     if done=='given' then
+     if kit.prices and gate.mpp_scope(slot)==1 then
+      local many=gate.company_remembers(slot,kit.prices)
+      if gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('mpp_leave') end
+      log('UI_INVENTORY_JOIN_PRICES tick='..S.tick..' slot='..slot..' stations='..many)
+     end
      if R.slot_known then R.slot_known(S.tick,slot,'join',kit.research) end
     elseif p.loud and not kit.told then
      kit.told=true
@@ -1175,8 +1190,11 @@ function K.session(p)
   local function wares(list) local out={};for ware in list:gmatch('[%w_]+') do out[#out+1]=ware end;return out end
   libraries={}
   local slots=0
-  for slot,blueprints,research in tostring(text):gmatch('(%d+):([^;|]*)|([^;]*)') do
-   libraries[tonumber(slot)]={blueprints=wares(blueprints),research=wares(research)};slots=slots+1
+  for one in tostring(text):gmatch('[^;]+') do
+   local slot,blueprints,research,prices=one:match('^(%d+):([^|]*)|([^|]*)|?(.*)$')
+   if slot then
+    libraries[tonumber(slot)]={blueprints=wares(blueprints),research=wares(research),prices=prices~='' and prices or nil};slots=slots+1
+   end
   end
   log('UI_INVENTORY_JOIN_LIBRARY slots='..slots..' bytes='..#tostring(text))
   S.library_give()

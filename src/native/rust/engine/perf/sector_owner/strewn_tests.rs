@@ -3,12 +3,12 @@ extern crate std;
 
 use std::vec;
 
-use x4::Address;
+use x4::{Address, Cell};
 
 use super::numbers::by_key;
 use super::strewn::{
-    Looks, Rolled, Store, has_just_opened, holds, looks, nodes_word, notes, opens, owed, owes, spelled, was,
-    word_of,
+    Looks, Rolled, Store, has_just_opened, holds, looks, nodes_word, notes, opens, owed, owes, spelled,
+    still, was, word_of,
 };
 use crate::determinism::creation::world_created::is_by_place;
 
@@ -114,6 +114,18 @@ fn a_rock_is_owed_its_crystal_until_it_has_one() {
     assert_eq!(seen(), [(1, 11), (3, 33)]);
     owed(|_| true);
     assert!(seen().is_empty());
+}
+
+/// Behind an opening the rocks without a crystal are looked at until each has one or is done with; what rests keeps its order.
+#[test]
+fn rocks_without_a_crystal_are_looked_at_again() {
+    let all = [(1, 11), (2, 22), (3, 33), (4, 44)].map(Cell::new);
+    let many = still(&all, |(runtime, _)| runtime == 1 || runtime == 3);
+    assert_eq!(all[..many].iter().map(Cell::get).collect::<vec::Vec<_>>(), [(2, 22), (4, 44)]);
+    assert_eq!(still(&all[..many], |(_, name)| name == 22), 1);
+    assert_eq!(all[0].get(), (4, 44));
+    assert_eq!(still(&all[..1], |_| true), 0);
+    assert_eq!(still(&all[..0], |_| false), 0);
 }
 
 /// The words of a store that holds `many`: the root, the first and how many stand where X4 has them.

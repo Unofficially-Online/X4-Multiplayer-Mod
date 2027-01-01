@@ -394,11 +394,13 @@ fn host_l3_query_parsing_and_topology_building() {
     assert_eq!(fb_plan.sim_workers_mask & fb_plan.presentation_mask, 0);
 }
 
-/// Only the kind nobody has timed is left alone, and only while nobody set the switch.
+/// The kind nobody has timed and the one that is faster without the pins are left alone, and only while nobody set the switch.
 #[test]
-fn a_hybrid_pc_is_left_alone_unless_the_switch_is_set() {
-    assert!(left_alone(TopologyKind::Hybrid, true) && !left_alone(TopologyKind::Hybrid, false));
-    for kind in [TopologyKind::Homogeneous, TopologyKind::MultiCcd, TopologyKind::Hidden] {
+fn a_pc_with_unlike_cores_or_one_cache_is_left_alone_unless_the_switch_is_set() {
+    for kind in [TopologyKind::Hybrid, TopologyKind::Homogeneous] {
+        assert!(left_alone(kind, true) && !left_alone(kind, false));
+    }
+    for kind in [TopologyKind::MultiCcd, TopologyKind::Hidden] {
         assert!(!left_alone(kind, true) && !left_alone(kind, false));
     }
 }

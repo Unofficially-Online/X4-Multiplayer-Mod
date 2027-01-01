@@ -33,7 +33,9 @@ use x4::data::{component, kill_check_event, zone};
 use x4::{Address, Row, gate, image, lockstep, registry};
 
 use super::events::count;
-use super::{Decides, asks, decides, empties, leave, local, open_zones, pilot, told, turns, values, zones};
+use super::{
+    Decides, asks, decides, empties, leave, local, on_ropes, open_zones, pilot, told, turns, values, zones,
+};
 
 /// `distanceto`: how far the ship is from a thing or a place.
 const FAR: u32 = 0x131;
@@ -151,7 +153,8 @@ pub(super) fn seen(object: usize, number: u32) -> usize {
     };
     let told = |own| told::hung_on(own, sector).unwrap_or_else(|| parent_of(own));
     let up = climb(ship, is_far, told, ship_over);
-    if told::is_common() {
+    // What this PC alone has on a rope is no told thing for the others: nothing is noted of it.
+    if told::is_common() && !on_ropes::is_waiting(runtime_of(ship)) {
         let key = |own: Address| if own.is_null() { 0 } else { leave::key_of(runtime_of(own)).unwrap_or(0) };
         let sum = SUM.load(Relaxed);
         SUM.store(lockstep::seed(sum, gate::tick(), key(ship), key(up), u64::from(number), 0), Relaxed);

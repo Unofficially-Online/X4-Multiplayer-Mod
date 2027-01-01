@@ -20,7 +20,7 @@ pub fn local_audio(lua: &mut Lua) -> i32 {
 
 /// gate.local_audio_status(): the LOCAL_AUDIO row (C: lua_local_audio_status).
 pub fn local_audio_status(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 512];
+    let mut out = [0u8; 1024];
     lua.push_status_row(c"local_audio_status", &mut out, |row| {
         if c_api::accept_ui() {
             status(row);

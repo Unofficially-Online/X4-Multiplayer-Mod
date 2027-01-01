@@ -1,7 +1,7 @@
 //! Whose word counts when something becomes known, and what is on its way.
 use super::Decides::{Elsewhere, Everyone, Here};
 use super::known::{
-    ALL, Fate, Finds, Heard, Opens, Recent, Way, all_have, fate, finder, finder_of_work, looks,
+    ALL, Fate, Finds, Heard, Opens, Recent, Way, all_have, fate, finder, finder_of_work, looks, said_of,
 };
 
 /// In an owned sector the owner's word counts alone, whoever works there; outside X4 does it on every PC, and what the
@@ -121,4 +121,13 @@ fn many_things_that_wait_are_looked_at_by_turns() {
     }
     assert!(seen.iter().all(|&own| own));
     assert_eq!(looks(seen.len(), next), (0, 64), "and from the first one again");
+}
+
+/// A rock only one PC has does not part the sum; any other thing that is not here does, and so does who knew it.
+#[test]
+fn a_rock_one_pc_lacks_leaves_the_sum_alike() {
+    let all = [None, Some(false), Some(true)];
+    assert!(all.iter().all(|&was| said_of(was, true) == said_of(None, true)));
+    assert_eq!(all.map(|was| said_of(was, false)), [2, 0, 1]);
+    assert!(all.iter().all(|&was| said_of(was, false) != said_of(was, true)));
 }

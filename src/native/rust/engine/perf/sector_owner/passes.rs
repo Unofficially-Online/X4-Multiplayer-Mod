@@ -12,6 +12,19 @@
 //! When a sector is everybody's again, every PC in the same step, the pairs with something in it are counted:
 //! `sown_px_pairs`, `sown_px_sum`: those of two things that every PC has, and one number of them all by their keys: both the
 //! same on every PC, or two things meet on one of them alone.
+//! `sown_px_leaks`: those of a data leak with the part of a station it sits on, each PC's own, and in neither of the two above.
+//! X4 puts one in where it hangs the leak on (READING, 0x650fd0), and the others get it by a turn: MEASURED
+//! (loop3k-places-0595v-touch0), 7 of the 71 pairs that were unlike at 141 openings, each at the owner alone. Neither moves.
+//! `sown_px_lanes`: those of a ship of the smallest class with a part of a station, no container, that it does not lie in: each
+//! PC's own, and in neither of the two either. X4's small traffic has such a ship pass through the part its lane begins or ends
+//! at, and looks at that in every step near a player (READING, 0x8c0180). While the sector has an owner that PC alone does so
+//! (determinism/attention/traffic_rows), and behind the opening every PC does, in the next step. MEASURED: 3 such pairs at
+//! the owner alone at one opening of that game; in both PCs' saves of step 21,187 (seated-0595t) 44 each, all alike.
+//! `sown_px_held`: those of a ship with what hangs on it and is no ship: each PC's own, and in neither of the two. The script by which
+//! a drone picks something up puts one in (READING), and only the sector's owner runs it; the others are told that the thing hangs
+//! on the drone. MEASURED (yardwork522-0595w2-site): all five pairs that were unlike at two openings were a mining drone and its
+//! piece of ore, each at the owner alone. 195 steps behind the first of them the drone was alike on both PCs, without the pair too,
+//! and its ore went in the same step, 616 behind it. That this holds for every such thing is INFERENCE.
 //! `sown_px_gone`: those whose other end is no more: what is made with its number passes through this one. Each PC's own: while
 //! players are apart each PC gives freed numbers out by itself (runtime_ids/recycle_apart.h), so the next thing with it is another
 //! one on each PC, too. `sown_px_all`: how long both lists were then, each PC's own.
@@ -27,12 +40,12 @@
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::ignore_collision_map::proposed::{FIRST, LOCK_COUNT, PAIRS, PAIRS_2, global::INSTANCE};
-use x4::data::universe_id;
+use x4::data::{class_id, signal_leak, universe_id};
 use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, lockstep, registry};
 
 use super::events::count;
-use super::{asks, hangs, leave, local, missiles, poses, stepped, wrote};
+use super::{asks, attention, hangs, leave, local, missiles, pilot, poses, stepped, wrote};
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
 use crate::perf::pipe_path;
 
@@ -76,6 +89,9 @@ static FLYING: [Cell<(u32, u64)>; MISSILES] = [const { Cell::new((0, 0)) }; MISS
 static LOOKS: AtomicU64 = AtomicU64::new(0);
 static SO_MANY: AtomicU64 = AtomicU64::new(0);
 static SUM: AtomicU64 = AtomicU64::new(0);
+static LEAKS: AtomicU64 = AtomicU64::new(0);
+static LANES: AtomicU64 = AtomicU64::new(0);
+static HELD: AtomicU64 = AtomicU64::new(0);
 static GONE: AtomicU64 = AtomicU64::new(0);
 static OWN: AtomicU64 = AtomicU64::new(0);
 static ALL: AtomicU64 = AtomicU64::new(0);
@@ -92,13 +108,19 @@ pub(super) enum End {
     Gone(u32),
     /// A thing or a number of this PC's own.
     Own,
+    /// A data leak every PC has, by its key.
+    Leak(u64),
+    /// A ship of the small traffic at the begin or the end of its lane, by its key (`on_its_lane`).
+    Lane(u64),
+    /// What hangs on the ship at the other end, by its key (`held`).
+    Held(u64),
 }
 
 impl End {
     /// Its word in a sum and in a row.
     pub(super) const fn word(self) -> u64 {
         match self {
-            Self::Key(key) => key,
+            Self::Key(key) | Self::Leak(key) | Self::Lane(key) | Self::Held(key) => key,
             Self::Gone(number) => NO_MORE | number as u64,
             Self::Own => 0,
         }
@@ -112,6 +134,9 @@ pub(super) struct Tally {
     pub(super) sum: u64,
     pub(super) gone: u64,
     pub(super) own: u64,
+    pub(super) leaks: u64,
+    pub(super) lanes: u64,
+    pub(super) held: u64,
 }
 
 impl Tally {
@@ -121,6 +146,12 @@ impl Tally {
             self.own += 1;
         } else if ends.iter().any(|end| matches!(end, End::Gone(_))) {
             self.gone += 1;
+        } else if ends.iter().any(|end| matches!(end, End::Leak(_))) {
+            self.leaks += 1;
+        } else if ends.iter().any(|end| matches!(end, End::Lane(_))) {
+            self.lanes += 1;
+        } else if ends.iter().any(|end| matches!(end, End::Held(_))) {
+            self.held += 1;
         } else {
             let [a, b] = ends.map(End::word);
             self.pairs += 1;
@@ -131,7 +162,7 @@ impl Tally {
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&LOOKS, &SO_MANY, &SUM, &GONE, &OWN, &ALL, &FULL, &LINES, &LINE_SUM]
+    [&LOOKS, &SO_MANY, &SUM, &LEAKS, &LANES, &HELD, &GONE, &OWN, &ALL, &FULL, &LINES, &LINE_SUM]
         .into_iter()
         .for_each(|own| own.store(0, Relaxed));
 }
@@ -140,6 +171,8 @@ pub(super) fn forget() {
 pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_px_looks", LOOKS.load(Relaxed));
     row.u64("sown_px_pairs", SO_MANY.load(Relaxed)).hex_u64("sown_px_sum", SUM.load(Relaxed));
+    row.u64("sown_px_leaks", LEAKS.load(Relaxed)).u64("sown_px_lanes", LANES.load(Relaxed));
+    row.u64("sown_px_held", HELD.load(Relaxed));
     row.u64("sown_px_gone", GONE.load(Relaxed)).u64("sown_px_own", OWN.load(Relaxed));
     row.u64("sown_px_all", ALL.load(Relaxed));
     row.u64("sown_px_full", FULL.load(Relaxed));
@@ -168,12 +201,22 @@ fn opens_list(list: usize, sector: u64, map: Address) {
         FOUND[..found].iter().filter_map(|pair| {
             let pair = pair.get();
             let things = pair.map(|number| registry::numbered(map, number).map(Address::of));
-            in_it(things).then(|| [end_of(pair[0], things[0]), end_of(pair[1], things[1])])
+            in_it(things)
+                .then(|| held(things, on_its_lane(things, [0, 1].map(|i| end_of(pair[i], things[i])))))
         })
     };
     those().for_each(|ends| all.add(ends));
     let sum = of_list(list, all.sum);
-    for (counter, more) in [(&SO_MANY, all.pairs), (&SUM, sum), (&GONE, all.gone), (&OWN, all.own)] {
+    let counts = [
+        (&SO_MANY, all.pairs),
+        (&SUM, sum),
+        (&LEAKS, all.leaks),
+        (&LANES, all.lanes),
+        (&HELD, all.held),
+        (&GONE, all.gone),
+        (&OWN, all.own),
+    ];
+    for (counter, more) in counts {
         counter.fetch_add(more, Relaxed);
     }
     if !asks::wanted() {
@@ -182,7 +225,8 @@ fn opens_list(list: usize, sector: u64, map: Address) {
     wrote::write(|row| {
         row.append_text("SECTOR_OWNER_PASSES ").u64("tick", gate::tick()).hex_u64("sector", sector);
         row.u64("list", list as u64).u64("pairs", all.pairs).hex_u64("sum", all.sum).u64("gone", all.gone);
-        row.u64("own", all.own).key("of");
+        row.u64("own", all.own).u64("leaks", all.leaks).u64("lanes", all.lanes);
+        row.u64("held", all.held).key("of");
         for (_, ends) in (0..SHOWN).zip(those()) {
             let [one, other] = ends.map(End::word);
             row.append_hex_u64(one).append_text(":").append_hex_u64(other).append_text(",");
@@ -248,7 +292,11 @@ pub(super) fn other_of(pair: [u32; 2], number: u32) -> Option<u32> {
 
 /// The word of something every PC has in the sum of a missile's line; 0: of anything else.
 pub(super) fn there(end: End) -> u64 {
-    if let End::Key(key) = end { lockstep::mix(key) } else { 0 }
+    if let End::Key(key) | End::Leak(key) | End::Lane(key) | End::Held(key) = end {
+        lockstep::mix(key)
+    } else {
+        0
+    }
 }
 
 /// What the line of a missile says of all it passes through: how many, with those that are no more, and the largest word.
@@ -259,10 +307,51 @@ pub(super) fn line_of(ends: impl Iterator<Item = End>) -> (u64, u64) {
     })
 }
 
+/// The `ends` of a pair of these `things`. The ship of one that the small traffic makes is `End::Lane`: of the smallest class, with
+/// something that is no container, no missile (its own, or one that may not hit it) and that it does not lie in.
+fn on_its_lane(things: [Option<Address>; 2], ends: [End; 2]) -> [End; 2] {
+    let [Some(one), Some(other)] = things else { return ends };
+    let is =
+        |own: Address, class: u32| own.component().and_then(|own| own.is_class(class as i32)) == Some(true);
+    let is_ones = |ship: Address, of: Address| {
+        is(ship, class_id::proposed::SHIP_XS)
+            && !is(of, class_id::proposed::CONTAINER)
+            && !missiles::is_one(of)
+            && !attention::chain(ship).any(|at| at == of)
+    };
+    match ends {
+        [End::Key(key), to] if is_ones(one, other) => [End::Lane(key), to],
+        [to, End::Key(key)] if is_ones(other, one) => [to, End::Lane(key)],
+        _ => ends,
+    }
+}
+
+/// The `ends` of a pair of these `things`. What hangs on the ship at the other end, and is no ship itself, is `End::Held`.
+fn held(things: [Option<Address>; 2], ends: [End; 2]) -> [End; 2] {
+    let [Some(one), Some(other)] = things else { return ends };
+    let holds = |ship: Address, own: Address| {
+        pilot::is_ship(ship) && !pilot::is_ship(own) && attention::parent_of(own) == Some(ship)
+    };
+    match ends {
+        [ship @ End::Key(_), End::Key(key)] if holds(one, other) => [ship, End::Held(key)],
+        [End::Key(key), ship @ End::Key(_)] if holds(other, one) => [End::Held(key), ship],
+        _ => ends,
+    }
+}
+
+/// `thing` is a data leak.
+pub(super) fn is_leak(thing: Address) -> bool {
+    thing.read::<Address>() == Some(image::address(signal_leak::global::VTABLE.rva))
+}
+
 /// The end of a pair with this `number`, which `thing` has now.
 fn end_of(number: u32, thing: Option<Address>) -> End {
     match thing {
-        Some(thing) => leave::key_by_all(hangs::runtime_of(thing)).map_or(End::Own, End::Key),
+        Some(thing) => match leave::key_by_all(hangs::runtime_of(thing)) {
+            None => End::Own,
+            Some(key) if is_leak(thing) => End::Leak(key),
+            Some(key) => End::Key(key),
+        },
         None if is_own(number.into()) => End::Own,
         None => End::Gone(number),
     }
@@ -271,6 +360,11 @@ fn end_of(number: u32, thing: Option<Address>) -> End {
 /// The sum `own` of the `list` with this place in `LISTS`, so that the same pair in the other list is another one.
 pub(super) fn of_list(list: usize, own: u64) -> u64 {
     if list == 0 || own == 0 { own } else { lockstep::mix(own ^ list as u64) }
+}
+
+/// Each pair of X4's first list goes to `see`, by its numbers, while X4 changes nothing in it. False: it was not read to its end.
+pub(super) fn each(see: impl FnMut([u32; 2])) -> bool {
+    each_pair(0, see)
 }
 
 /// Each pair of both lists with a number nothing has now goes to `over`, with what has the lists and where its own is. How many.

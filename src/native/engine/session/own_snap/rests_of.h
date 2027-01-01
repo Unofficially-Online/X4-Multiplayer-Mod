@@ -15,6 +15,20 @@
  * as a thing that holds still, and it does so on the other PCs, too, whatever moved it there. The miner's script comes for it
  * once more.
  * X4 asks for a body when the nearness changes, which at an opening it does on the other PCs alone: they make theirs then.
+ * WHAT IS TOLD INSIDE OF A SHIP HOLDS STILL IN THERE, AND IS NOT MADE TO IN THE ZONE. A cube of scrap hangs in the ship that
+ * pressed it for two seconds and holds still; then it is thrown out, on every PC in the same step. A turn that was read before
+ * and goes in behind that said 'it holds still', and where, in the frame of the ship. So on the other PCs the cube that
+ * drifted was stopped, and lay at the few metres of that frame in its zone; what its owner told of it later was refused
+ * ('pose_shape', form=1/3), for good. MEASURED (row 479, try13-crew-02993a): 8034a1dd40916b64 was pressed in 13,473 on both
+ * PCs, the turn of 13,555 made one thing hold still on PC 2 (`sown_gl_still` 2 to 3) where the sum of what drifts was one less
+ * from then on, and in 13,862 the cube held still on PC 2 and slowed down at its owner. That the turn was read before the cube
+ * left its ship is INFERENCE: no row has that step.
+ * A turn tells with each object the zone it is in, and has none for one that is in no zone. So while a turn goes in, a thing
+ * that hangs in a zone here is made to hold still only when it was told in that very zone. A turn in parts has the zones of all
+ * its things in the first one (turn.h), so they are kept until the last one is in: asked of a later part alone, every rock that
+ * holds still at its owner would have been told inside of a ship, and the fault above would be back. Where they are not known
+ * it is as before: what holds still there does so here. Counter: `sown_gl_inside`.
+ * X4MP_REST_INSIDE=0, the same on every PC: as before, for the red game.
  * Not covered: a thing its ship has taken hold of already; one that drifts at its owner and holds still here; that X4 lets the
  * ship and the thing touch each other for as long as the ship is there.
  * Included by glides_of.h. */
@@ -84,6 +98,97 @@ static uint32_t own_snap_rests(const uint64_t *runtimes, size_t count) {
     return rest;
 }
 
+/* The zones that the first part of a turn told all its objects in, while others of its parts are on their way. */
+typedef struct {
+    uint64_t sector; /* whose turn it is; 0: none is kept */
+    own_snap_zone_rec *records;
+    uint32_t n, room;
+} own_snap_rest_list;
+static own_snap_rest_list own_snap_rest_kept[9]; /* by the slot it comes from: an owner tells one sector after the other */
+static own_snap_rest_list *own_snap_rest_now;    /* that of the part that is taken in now; NULL: what is taken in is whole */
+/* While records go in: the `n` zones their objects were told in, at any address; `on` 0: nobody knows them. */
+static struct {
+    const unsigned char *at;
+    uint32_t n;
+    int on;
+} own_snap_rest_told;
+static int own_snap_rest_inside_want = -1;
+
+/* What `slot` told is taken in from now on: the first of it (`begins`), and `more` follows. */
+static void own_snap_rest_part(uint32_t slot, int begins, int more) {
+    own_snap_rest_list *const list = &own_snap_rest_kept[slot < 9u ? slot : 0];
+    if (begins) {
+        list->sector = 0;
+    }
+    own_snap_rest_now = begins && !more ? NULL : list;
+}
+/* It is in. */
+static void own_snap_rest_part_end(int more) {
+    if (own_snap_rest_now && !more) {
+        own_snap_rest_now->sector = 0;
+    }
+    own_snap_rest_now = NULL;
+}
+static void own_snap_rest_keep(own_snap_rest_list *list, uint64_t sector, const unsigned char *zones, uint32_t n) {
+    if (n > list->room) {
+        own_snap_zone_rec *grown = realloc(list->records, (size_t)n * sizeof(*grown));
+        if (!grown) {
+            return; /* not known for the parts behind this one */
+        }
+        list->records = grown;
+        list->room = n;
+    }
+    if (n) {
+        memcpy(list->records, zones, (size_t)n * sizeof(*list->records));
+    }
+    list->n = n;
+    list->sector = sector;
+}
+/* The records of a piece of `sector` go in, or those of a part of it: it came with `zones` (`n`), and `begins` or does not. */
+static void own_snap_rest_turn(uint64_t sector, const unsigned char *zones, uint32_t n, int begins) {
+    own_snap_rest_list *const list = own_snap_rest_now;
+    const int is_all = !list || begins;
+    if (list && begins) {
+        own_snap_rest_keep(list, sector, zones, n);
+    }
+    own_snap_rest_told.at = is_all ? zones : (const unsigned char *)list->records;
+    own_snap_rest_told.n = is_all ? n : list->n;
+    own_snap_rest_told.on = is_all || (sector && list->sector == sector);
+}
+static void own_snap_rest_turn_end(void) {
+    memset(&own_snap_rest_told, 0, sizeof(own_snap_rest_told));
+}
+/* At the session's arm. */
+static void own_snap_rest_forget(void) {
+    for (unsigned i = 0; i < sizeof(own_snap_rest_kept) / sizeof(own_snap_rest_kept[0]); i++) {
+        free(own_snap_rest_kept[i].records);
+    }
+    memset(own_snap_rest_kept, 0, sizeof(own_snap_rest_kept));
+    own_snap_rest_now = NULL;
+    own_snap_rest_turn_end();
+}
+/* The turn that goes in has the thing `key` not in `zone`, where it hangs here: where it is was told in another frame. */
+static int own_snap_rest_is_inside(uint64_t key, const unsigned char *zone) {
+    uint64_t runtime = 0;
+    if (own_snap_rest_inside_want < 0) {
+        char v[4] = "";
+        own_snap_rest_inside_want =
+                !(GetEnvironmentVariableA("X4MP_REST_INSIDE", v, sizeof(v)) == 1 && v[0] == '0');
+    }
+    if (!own_snap_rest_inside_want || !own_snap_rest_told.on || !zone || !join_read(zone + 8, &runtime, 8)) {
+        return 0;
+    }
+    const uint64_t here = world_identity_portable(runtime);
+    for (uint32_t i = 0; here && i < own_snap_rest_told.n; i++) {
+        own_snap_zone_rec r;
+        memcpy(&r, own_snap_rest_told.at + (size_t)i * sizeof(r), sizeof(r));
+        if (r.key == key) {
+            return r.zone != here;
+        }
+    }
+    return here != 0; /* a zone without a key is told to nobody */
+}
+
 /* `thing`, no ship, holds still at its owner, at `place`, as `p` says: here, too, when it drifts or is being picked up. NULL: it
  * is not here. */
 static void own_snap_rest_put(unsigned char *thing, const join_pose_rec *p, const float *place) {
@@ -93,7 +198,12 @@ static void own_snap_rest_put(unsigned char *thing, const join_pose_rec *p, cons
         own_snap_drive_class(thing, OWN_SNAP_SHIP_CLASS)) {
         return;
     }
-    const int is_still = own_snap_rest_zone(thing) && own_snap_glide_make(thing, p->portable, p->kind, place);
+    const unsigned char *const zone = own_snap_rest_zone(thing);
+    if (own_snap_rest_is_inside(p->portable, zone)) {
+        own_snap_glide_did(OWN_SNAP_REST_INSIDE);
+        return;
+    }
+    const int is_still = zone && own_snap_glide_make(thing, p->portable, p->kind, place);
     own_snap_glide_did(is_still ? OWN_SNAP_REST_STILL : OWN_SNAP_REST_NOT);
 }
 #endif

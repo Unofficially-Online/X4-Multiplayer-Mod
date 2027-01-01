@@ -23,5 +23,5 @@ pub(crate) use chains_refresh::{level_recompute, level_worked_out, sector_find, 
 pub(crate) use types::POINTS_MAX as PLAYERS_MAX;
 pub(crate) use viewpoints_latch::{
     is_player_sector_key, is_player_sector_rid, left_out, local_slot_now, other_player_in, player_sectors,
-    player_ship, player_ship_addr, player_ship_addr_by_rid, player_slot_by_rid, slot_index_find,
+    player_ship, player_ship_addr, player_ship_addr_by_rid, player_slot_by_rid, slot_index_find, slots_in,
 };

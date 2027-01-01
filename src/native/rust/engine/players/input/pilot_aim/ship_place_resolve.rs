@@ -11,8 +11,10 @@
 //! In the row PILOT_AIM_STATUS: ` hands=` aims asked, those whose copy was more than a centimetre elsewhere (each PC has its
 //! own), those without a live place (0), then the last ones: step, slot, the copy, the live place (the same on every PC).
 //! `X4MP_AIM_PLACE=0`: X4's answer in all steps, written down as before, for a counter-proof. The same on every PC.
-//! Not covered: X4's own aim on a locked target and where a shot begins, both from X4's copy; a player who joins a running
-//! game within those steps.
+//! A WRECK'S PLACE COMES FROM THE SIMULATION IN EVERY STEP (row 561): see `perf/sector_owner/just_put`, which has X4's own aim on a
+//! locked target, too.
+//! Not covered: X4's own aim on a locked target that lives, and where a shot begins, both from X4's copy; a player who joins a
+//! running game within those steps.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -23,7 +25,7 @@ use super::c_api;
 use super::state::STATE;
 use super::types::SLOTS;
 use crate::determinism::attention::region_camera::relative;
-use crate::perf::sector_owner::shots;
+use crate::perf::sector_owner::{just_put, shots};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_AIM_PLACE";
@@ -149,6 +151,12 @@ fn live_place(thing: Address, space: Address) -> Option<[f32; 16]> {
 /// simulation's.
 pub(super) fn frame(slot: u32, ship: Address, thing: Address, space: Address) -> [f32; 16] {
     let copy = c_api::frame_of(thing, space);
+    // The picture's own questions (quiet) are about what it shows.
+    if STATE.quiet.get() == 0
+        && let Some(live) = just_put::of_a_wreck(thing, &copy, || live_place(thing, space))
+    {
+        return live;
+    }
     let left = LEFT_OUT.get((slot as usize).wrapping_sub(1)).map_or(0, Cell::get);
     let tick = c_api::issued();
     // The picture's own questions (quiet) are about what it shows.

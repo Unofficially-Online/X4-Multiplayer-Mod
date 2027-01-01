@@ -12,6 +12,7 @@ mod chains_read;
 mod gates_count;
 mod lua_export;
 mod original_view_write;
+pub(crate) mod places_kept;
 mod rows_write;
 mod sites_arm;
 mod speed_read;

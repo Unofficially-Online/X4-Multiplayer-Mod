@@ -1,5 +1,6 @@
 //! The Lua methods gate.path_parallel, gate.path_keyed and gate.path_parallel_status (UI thread; C:
 //! path_parallel/path_parallel_lua.h). gate.path_parallel also arms path_lean, path_stamp and path_pass.
+use x4::Row;
 use x4::float::{floor, to_u32_c, to_u64_c};
 use x4::lua::Lua;
 
@@ -7,7 +8,8 @@ use super::c_api;
 use super::site_patch::{arm, keyed_arm};
 use super::status_write::write_status;
 use super::types::{ALTS, MAX_HELPERS, ORDER_FORWARD, ORDER_REVERSE, ORDER_SIZE};
-use crate::perf::pipe_path::update_marks::{self, Whose};
+use crate::determinism::flight::spline_phase::ways_kept;
+use crate::perf::pipe_path::update_marks::{self, What, Whose};
 
 /// The status method's buffer (C's `char out[4096]`, twice that: `PERF_ENGINE` leaves out a section that does not fit,
 /// and the counters of all stations together pass 4096).
@@ -133,15 +135,30 @@ enum StatusKind {
 }
 
 /// The marks of a ship (see `path_parallel_status`).
-fn marks(lua: &mut Lua) -> i32 {
+fn marks(lua: &mut Lua, what: What) -> i32 {
     let whose = lua.text(2).and_then(Whose::of);
     let [from, to, behind] = [3, 4, 5].map(|at| lua.number(at));
     let behind = if whole(behind, 4e9) { to_u32_c(behind) } else { 0 };
     let whose = whose.filter(|_| c_api::accept_ui() != 0 && whole(from, 4e9) && whole(to, 4e9));
     let mut out = [0u8; OUT];
     lua.push_status_row(c"path_parallel_status", &mut out, |row| {
-        if let Some(whose) = whose {
-            update_marks::lines(row, whose, to_u32_c(from), to_u32_c(to), behind);
+        if let Some(whose) = &whose {
+            update_marks::lines(row, what, whose, to_u32_c(from), to_u32_c(to), behind);
+        }
+        row.end()
+    });
+    1
+}
+
+/// What `lines` has of all ships from one step to another (see `path_parallel_status`).
+fn routes(lua: &mut Lua, lines: impl Fn(&mut Row<'_>, u64, u64, u64)) -> i32 {
+    let [from, to, behind] = [2, 3, 4].map(|at| lua.number(at));
+    let may = c_api::accept_ui() != 0 && whole(from, 4e9) && whole(to, 4e9);
+    let behind = if whole(behind, 4e9) { behind as u64 } else { 0 };
+    let mut out = [0u8; OUT];
+    lua.push_status_row(c"path_parallel_status", &mut out, |row| {
+        if may {
+            lines(row, from as u64, to as u64, behind);
         }
         row.end()
     });
@@ -180,7 +197,23 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     // every ship; 'far': of every far one) began with and left in the steps FROM to TO, a line each (`perf/pipe_path/update_marks`), or nil; with
     // BEHIND, the number a line ended with (at=), those behind that line.
     if lua.text(1) == Some(b"marks".as_slice()) {
-        return marks(lua);
+        return marks(lua, What::Marks);
+    }
+    // gate.path_parallel_status('whole', KEYS, FROM, TO[, BEHIND]): the same, and behind each mark what that update asked the world
+    // for (`perf/pipe_path/update_asks`).
+    if lua.text(1) == Some(b"whole".as_slice()) {
+        return marks(lua, What::Whole);
+    }
+    // gate.path_parallel_status('shorts', FROM, TO[, BEHIND]): the marks of all ships in these steps, in short.
+    if lua.text(1) == Some(b"shorts".as_slice()) {
+        return routes(lua, |row, from, to, behind| {
+            update_marks::shorts(row, from as u32, to as u32, behind as u32)
+        });
+    }
+    // gate.path_parallel_status('routes', FROM, TO[, BEHIND]): the ways of these steps that every PC worked out by itself, some
+    // lines each (`determinism/flight/spline_phase/ways_kept`), or nil; BEHIND as for the marks.
+    if lua.text(1) == Some(b"routes".as_slice()) {
+        return routes(lua, ways_kept::lines);
     }
     // gate.path_parallel_status('marks_hold'): no new marks for the rest of the session; the step they ended at, or nil.
     if lua.text(1) == Some(b"marks_hold".as_slice()) {

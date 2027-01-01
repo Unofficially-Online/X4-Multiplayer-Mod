@@ -1,7 +1,9 @@
 //! Tests of the tow that outlives its pilot's scripts. X4's own part runs in the game only.
 use core::cell::Cell;
 
-use super::tows::{is_with, jump, names, put, told, unless};
+use x4::Row;
+
+use super::tows::{is_with, jump, names, next_fields, put, tells, told, unless};
 
 /// THE FAULT (s76-long, step 5,077): the old order of a tug's pilot was broken off behind the record that said what it tows,
 /// and let go of it on one PC.
@@ -66,4 +68,17 @@ fn a_load_that_is_put_somewhere_is_named_when_it_would_have_turned() {
     assert_eq!(asked.get(), 0, "without a spin it flies on alike");
     put(named, 2_960);
     assert_eq!(asked.get(), 1);
+}
+
+/// Row 523: what put a load on a highway to a place stands in the row as it was told, the step in tens and the rest in sixteens.
+#[test]
+fn a_load_on_a_highway_is_named() {
+    tells([6262, 0x84a27], 0x61, 0x4247_ff16, 0x3f3c_a989);
+    let mut text = [0; 512];
+    let mut row = Row::begin(&mut text);
+    next_fields(&mut row);
+    let length = row.len();
+    let text = core::str::from_utf8(&text[..length]).expect("a row");
+    assert!(text.contains("sown_tow_ways="), "{text}");
+    assert!(text.contains("6262:84a27:61:4247ff16:3f3ca989"), "{text}");
 }

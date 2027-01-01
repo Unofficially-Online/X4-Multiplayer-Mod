@@ -11,12 +11,12 @@ use x4::{Cell, Row, gate, guard, lockstep, os, tls};
 use super::events::Kinds;
 use super::{
     aboard, afoot, again, berths, borders, builders, built, choices, claims, clicks_wait, computers, crews,
-    crystals, doings, drops, empties, equal, every_step, expands, fleets, flown, found, gives, hands, job_notes,
-    job_ships, key_aboard, known, laid_out, landed, launched, leaders, leave, lent, local, loot, lots, melts,
-    mend, mined, nearby, newborn, newer, news, numbers, octrees, open_zones, order_lists, parts, passing,
-    people, pieces, promised, purse, quick, region_things, relations, rock_ore, salvage, saves, settled,
-    skills, standing, stores, suit_home, taken_in, takers, throttles, trade, travel, truths, turned, turns,
-    wanted, yards,
+    crystals, doings, drops, empties, equal, every_step, expands, fleets, flown, found, gives, hands,
+    job_notes, job_ships, key_aboard, known, laid_out, landed, launched, leaders, leave, lent, local, loot,
+    lots, melts, mend, mined, nearby, newborn, newer, news, numbers, octrees, open_zones, order_lists, parts,
+    passing, people, pieces, promised, purse, quick, region_things, relations, rock_ore, salvage, saves,
+    settled, skills, standing, stores, suit_home, taken_in, takers, throttles, trade, travel, truths, turned,
+    turns, wanted, yards,
 };
 use crate::determinism::attention::view_points;
 
@@ -237,6 +237,14 @@ pub(super) const CHIPPED: u8 = 148;
 /// Enough of a player's ships have come to a coordination point, and they go on (`released`).
 pub(super) const RELEASE: u8 = 149;
 
+/// A player's ship explores a sector (`explored`),
+pub(super) const EXPLORES: u8 = 150;
+/// and cells of such a sector that are known.
+pub(super) const CELLS: u8 = 151;
+
+/// How many hold some rocks and wrecks of a sector that stands (`holders`).
+pub(super) const HOLDERS: u8 = 152;
+
 /// What became of the crystals on some rocks, or how long a sector's rare ones are not to follow each other (`crystals`).
 pub(super) const CRYSTAL: u8 = 141;
 
@@ -277,7 +285,7 @@ pub(super) struct Door {
 }
 
 /// Every door. Kinds 1 to 31: trades; 32 to 63: news to scripts outside; 64 and up: the sectors themselves.
-pub(super) static DOORS: [Door; 78] = [
+pub(super) static DOORS: [Door; 81] = [
     Door {
         first: trade::KINDS[0],
         last: trade::KINDS[1],
@@ -409,6 +417,27 @@ pub(super) static DOORS: [Door; 78] = [
         own_numbers: false,
         of_whom: OfWhom::Gives,
         go: super::released::go,
+    },
+    Door {
+        first: EXPLORES,
+        last: EXPLORES,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::explored::explores,
+    },
+    Door {
+        first: CELLS,
+        last: CELLS,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::explored::cells,
+    },
+    Door {
+        first: HOLDERS,
+        last: HOLDERS,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::holders::go,
     },
 ];
 
@@ -1210,8 +1239,11 @@ fn message(tick: u64, out: &mut [u8]) -> usize {
     region_things::tell(tick); // as well
     calls.next();
     super::leave::tell_aside();
+    super::with_a_drone::by_test(gate::tick());
+    super::dies_docked::shoots();
     calls.next();
     super::known::tell_finds();
+    super::standing::tell_named();
     calls.next();
     takers::look();
     calls.next();

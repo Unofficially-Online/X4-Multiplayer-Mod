@@ -138,6 +138,9 @@ static int pstk_slot_record_ok(const pstk_record *r, unsigned slot) {
         if (r->events[i].kind == PSTK_SPACE && slot >= 2 && r->events[i].id != 8) {
             return 0; /* FIRST_PERSON: slot 1's only */
         }
+        if (r->events[i].kind == PSTK_SPACE && slot < 2 && r->events[i].value > 1) {
+            return 0; /* the menu hold: slots 2..N only */
+        }
         if (r->events[i].kind == PSTK_ACTION && r->events[i].value && r->events[i].id != PSTK_ACTION_SETA &&
             (slot < 2 || !pfslot_armed)) {
             return 0; /* the seat click: slots 2..N only */

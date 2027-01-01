@@ -9,7 +9,7 @@ use x4::data::sector;
 use x4::{Address, image};
 
 use super::plan::NAMED_MAX;
-use super::{PLAN, leave, owner_now, paused, requested};
+use super::{Decides, PLAN, decides, leave, local, owner_now, paused, requested};
 use crate::perf::pipe_path::update_marks;
 
 /// Where the sectors with an owner are in memory, in rising order: for the pass that runs, or is released next.
@@ -47,6 +47,12 @@ pub(super) fn before_pass() {
 #[inline]
 pub(crate) fn has(ship: Address) -> bool {
     !requested() || is_nobodys(&OWNED[..COUNT.load(Relaxed)], paused::sector_of(ship, SECTORS.load(Relaxed)))
+}
+
+/// Between two passes, and where a script works: every PC works out the place of the live `thing` by itself. True for each in a
+/// game whose sectors have no owners.
+pub(crate) fn is(thing: Address) -> bool {
+    !requested() || decides(local::sector_key(thing.value())) == Decides::Everyone
 }
 
 /// The sector at `own` (0: none) is not among `owned`, which rise.

@@ -21,9 +21,9 @@
 //! stood otherwise and were put right, above 0 says that this was needed, and `sown_gs_last`, the key of the last one's room.
 //! Must stay 0: `sown_gs_full`, there was no room for a chair, and `sown_gs_left`, X4's events could not be sent.
 //! Not covered: a chair nobody has spoken to since sectors have owners (it stands as X4 made it, on every PC alike unless
-//! somebody sat down there by themselves), one a player sits in or has left (`chairs`; the scripts say nothing to those), what a
-//! script says while the chair still turns (X4 drops it, READING of the states), and a word for later that has not come yet at
-//! the second posing.
+//! somebody sat down there by themselves), one a player sits in or has left (`chairs`; what scripts say to it while a player of
+//! places 2 to 8 sits there: `helm_chairs`), what a script says while the chair still turns (X4 drops it, READING of the states),
+//! and a word for later that has not come yet at the second posing.
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::call::vtable_entry_of_live;
@@ -31,7 +31,7 @@ use x4::data::{animation, component, connection_record};
 use x4::{Address, Cell, Row, gate, image, lockstep, registry};
 
 use super::events::count;
-use super::{attention, fences, leave, loops, poses};
+use super::{attention, fences, helm_chairs, leave, loops, poses};
 
 /// X4 turns a chair: the thing it is in, that and the connection of the seat, what to do, the kind of chair the person has (may
 /// be null), and in how many seconds, less than 0: now.
@@ -166,7 +166,7 @@ pub(super) fn place<'a>(
 }
 
 /// Where X4 has the name of the part the live connection at `seat` belongs to.
-fn name_at(seat: Address) -> Option<Address> {
+pub(super) fn name_at(seat: Address) -> Option<Address> {
     let known = |at: Address| at.read::<Address>().filter(|own| !own.is_null());
     let record = known(known(seat.offset(HANGS_ON))?.offset(RECORD))?;
     known(record.offset(connection_record::proposed::NAME))
@@ -216,8 +216,11 @@ pub(super) extern "C" fn on_turn<const AT: u32>(
     config: Address,
     delay: f64,
 ) {
+    let [_, seat] = slot.load_plain::<[Address; 2]>();
+    if helm_chairs::holds(room, seat, action) {
+        return;
+    }
     if attention::is_on() {
-        let [_, seat] = slot.load_plain::<[Address; 2]>();
         note(room, seat, action, config, delay);
     }
     let own = image::address(AT).as_c_fn::<TurnFn>().expect("script_chairs: X4's turn of a chair");

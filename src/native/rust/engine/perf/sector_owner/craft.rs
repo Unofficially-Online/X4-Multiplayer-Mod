@@ -58,9 +58,25 @@
 //! ships that ended at a hand-over, `sown_cf_refused`: how often X4 got none until the opening. `sown_cf_seen_go`: those of them
 //! that were within 10 km of a player's ship, `sown_cf_seen_end`: the same of the ships that end when a sector opens.
 //! What its owner alone has made meanwhile ends there alone (`sown_cf_alone`): the others never had it.
+//! WHAT IS LEFT OF ONE THAT DIED (row 532). A ship that dies beside a player leaves a wreck (`wrecks`), and X4 says of a
+//! wreck that it is no ship (`pilot::is_or_was_ship`), so nobody asked for it here: it stayed on the PC that had had the ship, and
+//! the others never had either. MEASURED (yardwork522-0595w2-yard2): two repair drones, made in 1,279 and 1,389 beside player 2,
+//! had died by 1,460 and lay there as wrecks (that the fight beside them did it is INFERENCE).
+//! At the hand-over in 4,185 twelve ships of the traffic ended on that PC and twelve numbers were given back, not those two; the
+//! looks found them alone there from 4,211 on (`equal`), and the sector opened out of step in 5,035.
+//! So such a wreck ends with the ships of the traffic, in the step of a hand-over and in that of an opening. A wreck all PCs have
+//! stays, and so does one of a ship that came from no traffic.
+//! WHAT IS SEEN: the wreck of a small ship that died beside a player goes as another player comes near, with the small ships
+//! around it. `X4MP_WRECKS_GO=0` lets it lie, for a game that is to show the fault.
+//! In `PERF_NEXT`, each PC's own: `sown_cf_wrecks`, such wrecks found at a hand-over or an opening, and `sown_cf_wrecks_go`, those
+//! that ended then: above 0 this stands. `sown_cf_wrecks_else`: wrecks of ships with a number of this PC's own that came from no
+//! traffic, such as a drone its ship sent out; all PCs may have these. `sown_cf_wrecks_taken`: those of `_go` that a ship had on
+//! its rope, had claimed or was cutting up: each goes from under it, as a wreck does whose time is over, and the order for it ends
+//! (READING, X4's order.salvage.collect). One that was let go of earlier in the same step is not in it.
 //! Not covered: X4 begins a zone's traffic only
 //! when it has the octrees of all large objects there. Where a PC has to build them first (seconds) it begins there later
 //! than on the others: determinism/navigation/nav_octree agrees on them only while all PCs ask for the same.
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::c::Opaque;
@@ -72,12 +88,13 @@ use x4::data::{
 };
 use x4::hook::Code;
 use x4::sync::X4Lock;
-use x4::{Address, Cell, Row, gate, image, lockstep, patch, registry};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, patch, registry};
 
 use super::events::count;
 use super::plan::NAMED_MAX;
 use super::{
-    Decides, PLAN, built, decides, equal, gives, laid_out, leave, local, pilot, quotas, share, traffic,
+    Decides, PLAN, built, decides, equal, gives, laid_out, leave, local, pilot, quotas, share, takers,
+    traffic, undone, wreck_ends,
 };
 use crate::determinism::navigation::highway_players::tunnel_fills;
 use crate::perf::pipe_path;
@@ -151,6 +168,18 @@ static CLAIMED_LOST: AtomicU64 = AtomicU64::new(0);
 static SEEN_GO: AtomicU64 = AtomicU64::new(0);
 /// and as it opened.
 static SEEN_END: AtomicU64 = AtomicU64::new(0);
+/// See the head of this file.
+const SWITCH: &CStr = c"X4MP_WRECKS_GO";
+/// It is not `0`.
+static WRECKS_GO: AtomicBool = AtomicBool::new(true);
+/// See `sown_cf_wrecks`,
+static WRECKS: AtomicU64 = AtomicU64::new(0);
+/// `sown_cf_wrecks_go`
+static WRECKS_ENDED: AtomicU64 = AtomicU64::new(0);
+/// `sown_cf_wrecks_taken`
+static WRECKS_TAKEN: AtomicU64 = AtomicU64::new(0);
+/// and `sown_cf_wrecks_else`.
+static WRECKS_ELSE: AtomicU64 = AtomicU64::new(0);
 /// Ships X4's traffic asked after that ended so, or were gone.
 static LET_GO: AtomicU64 = AtomicU64::new(0);
 /// There was no room for so many. Must be none.
@@ -171,6 +200,9 @@ pub(super) fn forget() {
     let tubes = TUBES.iter().chain([&TUBE_ENDED, &TUBE_LEFT, &TUBE_FILLS, &TUBE_SUM]);
     UNTIL.iter().chain([&LAST, &SUM]).chain(tubes).for_each(|own| own.store(0, Relaxed));
     RESTS.iter().for_each(|own| own.store(false, Relaxed));
+    let mut text = [0_u8; 2];
+    let length = net::environment_variable(SWITCH, &mut text) as usize;
+    WRECKS_GO.store(text.get(..length) != Some(b"0"), Relaxed);
 }
 
 /// X4's entry is ours from the first step on in which sectors may have owners.
@@ -271,7 +303,7 @@ fn kept() -> Address {
 }
 
 /// The live `object` is a ship of the mass traffic, and no player has claimed it.
-fn is_traffics(object: Address) -> bool {
+pub(super) fn is_traffics(object: Address) -> bool {
     is_still_from(object, traffics_table(), is_claimed)
 }
 
@@ -286,13 +318,18 @@ fn is_claimed(ship: Address) -> bool {
 }
 
 /// `ship` is one of the players'.
-fn is_a_players(ship: Address) -> bool {
+pub(super) fn is_a_players(ship: Address) -> bool {
     faction_present::is_a_players(Opaque::of_value(ship.value()))
 }
 
 /// X4 made the live `object` of its mass traffic, whoever has it now.
 fn is_from_traffic(object: Address) -> bool {
     comes_from(object, traffics_table())
+}
+
+/// The live `object` is what is left of a ship that only this PC had (`is_alone`).
+pub(super) fn is_left(object: Address, is_alone: impl FnOnce() -> bool) -> bool {
+    undone::is_wreck(object) && pilot::is_or_was_ship(object) && is_alone()
 }
 
 /// The table of what the ships of the mass traffic come from.
@@ -307,7 +344,7 @@ fn comes_from(object: Address, its: Address) -> bool {
 }
 
 /// The live `object` was made for the tunnel of a highway: what it comes from is made anew by a function no other kind has.
-fn is_tunnels(object: Address) -> bool {
+pub(super) fn is_tunnels(object: Address) -> bool {
     is_made_anew_by(object, image::address(highway_traffic_spawn_source::proposed::function::CLONE.rva))
 }
 
@@ -459,8 +496,10 @@ fn end_all(
     let mut all = [(0_u64, 0_u64); MOST];
     let mut used = 0;
     for runtime in objects.iter().map(Cell::get) {
-        let ship = registry::find(runtime).map(Address::of).filter(|&own| pilot::is_ship(own));
-        if ship.is_some_and(&ends) {
+        let goes = registry::find(runtime)
+            .map(Address::of)
+            .is_some_and(|own| if pilot::is_ship(own) { ends(own) } else { wreck_goes(own, runtime) });
+        if goes {
             match all.get_mut(used) {
                 Some(free) => *free = (leave::key_of(runtime).unwrap_or(0), runtime),
                 None => count(&FULL),
@@ -475,12 +514,30 @@ fn end_all(
     for &(key, runtime) in &*all {
         let Some(ship) = registry::find(runtime).map(Address::of) else { continue };
         seen.fetch_add(is_in_sight(ship).into(), Relaxed);
+        wreck_ends::asked(ship); // the end of a wreck waits for its owner's word otherwise
         if is_by_some(key) {
             local::by_some(|| leave::ends(ship, REMOVED));
         } else {
             leave::ends(ship, REMOVED);
         }
     }
+}
+
+/// The live `own`, no ship by X4's word, with this runtime ID is the wreck of a ship of the traffic that this PC alone had: it ends
+/// with the traffic.
+fn wreck_goes(own: Address, runtime: u64) -> bool {
+    if !is_left(own, || leave::only_here(runtime)) {
+        return false;
+    }
+    if !is_from_traffic(own) {
+        count(&WRECKS_ELSE);
+        return false;
+    }
+    count(&WRECKS);
+    let goes = WRECKS_GO.load(Relaxed);
+    WRECKS_ENDED.fetch_add(goes.into(), Relaxed);
+    WRECKS_TAKEN.fetch_add((goes && takers::is_taken(own)).into(), Relaxed);
+    goes
 }
 
 /// X4's traffic in the sector at `place` asks no longer after the ships that end now (`ends`, by runtime ID), nor after those that
@@ -574,6 +631,13 @@ pub(super) fn now_fields(row: &mut Row<'_>) {
     row.hex64("sown_cf_tube_sum", TUBE_SUM.load(Relaxed));
     row.u64("sown_cf_claimed", CLAIMED.load(Relaxed));
     row.u64("sown_cf_claimed_lost", CLAIMED_LOST.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_cf_wrecks", WRECKS.load(Relaxed)).u64("sown_cf_wrecks_go", WRECKS_ENDED.load(Relaxed));
+    row.u64("sown_cf_wrecks_taken", WRECKS_TAKEN.load(Relaxed));
+    row.u64("sown_cf_wrecks_else", WRECKS_ELSE.load(Relaxed));
 }
 
 /// Into the row of the players' hands, for its own is full.

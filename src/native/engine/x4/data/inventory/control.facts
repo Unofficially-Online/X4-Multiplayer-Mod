@@ -668,6 +668,8 @@ const probe_due_reader  0xea7bef  status=proposed  -- the probe deadline's only 
 site probe_near  0xea7c0b  in=update  status=audited  -- jb ->near (72 42): 'far' nop (66 90), 'every' jmp (eb 42)
 site probe_far  0xea7c21  in=update  status=audited  -- jae ->far (73 17): 'far' jmp (eb 17)
 site exact_reciprocal_window_ea7eff_site  0xea7eff  in=update  status=proposed  -- rsqrtss + copy in NavigationController::vfunc33 +0x70f
+site look_ahead_cast  0xea8084  in=update  kind=call  target=0xbc4d0  status=proposed  -- call CastRayClosest for each of the 18 rays of the look ahead: group 1, filter 0x1e or 0x1f (READING)
+site look_ahead_cast_far  0xea815b  in=update  kind=call  target=0xbc4d0  status=proposed  -- the same for a ray ahead that met nothing: filter 0x21, group 14 alone (READING)
 site create_ea8cf0  0xea8cf0  in=create  status=proposed  -- bytes=48 8b c4 48 89 58 18; entry prologue copied into thunk 3264 (7 bytes)
 site create_event_query_call_site  0xea9060  in=create  status=proposed  -- original bytes of the event_query hook word (16 bytes): 16-byte word whose call at +9 (SendEventImmediate) is retargeted to thunk 3520
 site create_post_event_call_site  0xea9100  in=create  status=proposed  -- original bytes of the post hook word (16 bytes): 16-byte word whose call at +5 (PostEvent) is retargeted to thunk 3552

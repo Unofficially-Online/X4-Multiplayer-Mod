@@ -468,6 +468,7 @@ site generate_loadout_pick_call_14  0x508ed9  in=generate_loadout  kind=call  ta
 global vtable  0x2ae1fc0  status=verified  -- vtable of U::Defensible
 
 class destructible
+slot work_out_size  978  status=proposed  -- vtable byte offset 0x1e90: works the size out of a thing that is as big as what hangs in it; nothing for the others (READING)
 function set_movement_controller  0x51b710  status=proposed  -- SHA-256 pin of its 32 bytes (924d84d3...)
 pin create_physics_bodies  0x51bb90  len=0xef  status=proposed  -- SHA-256 pin of its first 0xef bytes on 9.00
 function enqueue_physics  0x51c790  status=proposed  -- pin 0x11b; queues an object for the pass (takes a reference)
@@ -637,5 +638,8 @@ site world_position_outer_transform_return  0xc6fb4d  in=world_position_outer  s
 global vtable  0x2b30a08  status=verified  -- vtable of U::Positional
 
 class walkable_module
+rva get_bounds  0x354470  status=proposed  -- slot 662 of it, a dock area and a build module: its second box
+field boxes  0x360  status=proposed  -- four of them, 48 bytes each: half a size, a middle, half the diagonal (READING, 0x810860)
+function work_out_size  0x810860  pin=0  status=proposed  -- slot 978 of it, a dock area and a build module: their size from what hangs in them (READING)
 site vacate_docking_bays_call_container_may_take_ship  0x8104e4  status=audited  -- in slot 982 of WalkableModule (vacates the module's docking bays: stores docked ships or force-undocks them): the call of 0x418250, the core of X4's CanPutShipIntoStorage export
 global vtable  0x2b6a740  status=verified  -- vtable of U::WalkableModule

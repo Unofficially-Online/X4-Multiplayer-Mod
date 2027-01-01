@@ -63,6 +63,19 @@ class CollectorTests(unittest.TestCase):
         part(1, 'bp_a', slot=3)                      # a slot without a row of its own: heard, not kept
         self.assertEqual(sorted(self.keeper.slot_rows[(1, NAME, 541)]), [2])
 
+    def test_the_remembered_stations_make_one_list_once_all_parts_are_there(self):
+        self.keeper.line(1, slot_row(541, 2, 502, 1002), self.profiles[1])
+        row = self.keeper.slot_rows[(1, NAME, 541)][2]
+        part = lambda i, prices, of=3, parts=2, slot=2: self.assertTrue(self.keeper.line(
+            1, f'[X4LAN] NATIVE_GATE SAVE_SLOT_PRICES name={NAME} tick=541 slot={slot} part={i}/{parts} of={of} prices={prices} at=516', self.profiles[1]))
+        one, two, three = (f'{station:x}:40e8fac78f4aef16' for station in (0xd6024, 0xb3825, 7))
+        part(2, three)
+        self.assertNotIn('prices', row)
+        part(1, f'{one},{two}')
+        self.assertEqual(row['prices'], [f'{one} {two}', three])
+        part(1, 'none', of=0, parts=1)               # it remembers none: known, and not the same as a save without the row
+        self.assertEqual(row['prices'], [])
+
     def test_a_persons_save_is_collected_with_who_asked(self):
         body = b'world after player 2 pressed quick save'
         (self.profiles[1] / 'mpsave/s361.xml.gz').write_bytes(body)
@@ -523,7 +536,8 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual((session['player_ship'], session['hulls'], session['fixture'], session['fixture_form']),
                          ('0000000000069534', {'2': '000000000003ce11'}, [], 'none'))
         self.assertIsNone(session['slots']['2']['kit'])
-        self.assertEqual(session['slots']['2']['plots'], FIRST['slots']['2']['plots'])   # the story copies stay the slot's
+        # the story copies stay the slot's; on a PC with the game a headquarters of its own comes to them (milestone.shared_plots)
+        self.assertEqual([e for e in session['slots']['2']['plots'] if e['id'] != 'hq'], FIRST['slots']['2']['plots'])
         block = session['continue']
         self.assertEqual((block['format'], block['name'], block['tick']), ('X4LAN_CONTINUE_1', NAME, 541))
         self.assertEqual(block['slots'], {'2': {'inventory': [{'ware': 'weapon_x', 'amount': 4}],   # the probe's row wins
@@ -616,6 +630,29 @@ class ContinueTests(unittest.TestCase):
             session['continue']['slots']['2']['throttle'] = wrong
             with self.assertRaisesRegex(tool.MilestoneError, 'slot 2: throttle'):
                 tool.continue_lines(session)
+
+    def test_what_a_company_remembers_goes_to_the_session(self):
+        """Own companies, row 544: the stations whose prices player 2 knew at the save; [] none, no list: a save from before."""
+        session = dict(FIRST, mode='factions')
+        session['slots'] = json.loads(json.dumps(FIRST['slots']))
+        tool = __import__('native_gate_milestones')
+        list1 = 'd6024:40e8fac78f4aef16 b3825:bff0000000000000'
+        for prices, want in (([list1, '7:40e8fac78f4aef16'], f"prices={{'{list1}','7:40e8fac78f4aef16'}}"), ([], 'prices={}'), (None, None)):
+            with self.subTest(prices):
+                shutil.rmtree(self.root / 'new', ignore_errors=True)
+                slots = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
+                         '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': [],
+                               **({'prices': prices} if prices is not None else {})}}
+                with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+                    self.prepare(self.milestone(slots=slots, session=session, recipe=dict(RECIPE, mode='factions')))
+                made = json.loads((self.root / 'new/session.json').read_text())
+                self.assertEqual(made['continue']['slots']['2'].get('prices'), prices)
+                line = next(x for x in tool.continue_lines(made) if 'native_gate_continue' in x)
+                self.assertIn(want, line) if want else self.assertNotIn('prices=', line)
+        for wrong in ('d6024:1', ["d6024:40e8fac78f4aef16'"], ['d6024'], [''], [7]):
+            made['continue']['slots']['2']['prices'] = wrong
+            with self.assertRaisesRegex(tool.MilestoneError, 'slot 2: prices'):
+                tool.continue_lines(made)
 
     def test_a_slot_saved_in_travel_mode_flies_in_it_again(self):
         """X4 writes the mode into every player's own line; player 1's stays there, players 2..N's goes to the session (26 Dec)."""

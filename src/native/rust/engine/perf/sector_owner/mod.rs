@@ -33,6 +33,10 @@ mod agents_tests;
 mod ahead;
 #[cfg(test)]
 mod ahead_tests;
+pub(crate) mod aim_rows;
+pub(crate) mod aimed;
+#[cfg(test)]
+mod aimed_tests;
 mod alike;
 #[cfg(test)]
 mod alike_tests;
@@ -42,11 +46,14 @@ mod all_jobs_tests;
 mod anew;
 #[cfg(test)]
 mod anew_tests;
+mod answered_rocks;
+#[cfg(test)]
+mod answered_rocks_tests;
 mod answers;
 pub(crate) mod around;
 #[cfg(test)]
 mod around_tests;
-mod arrivals;
+pub(crate) mod arrivals;
 #[cfg(test)]
 mod arrivals_tests;
 pub(crate) mod asked;
@@ -124,6 +131,9 @@ mod borders_tests;
 mod bound_for;
 #[cfg(test)]
 mod bound_for_tests;
+pub(crate) mod box_sizes;
+#[cfg(test)]
+mod box_sizes_tests;
 pub(crate) mod boxes;
 #[cfg(test)]
 mod boxes_tests;
@@ -131,6 +141,9 @@ mod broken_off;
 #[cfg(test)]
 mod broken_off_tests;
 mod broken_ore;
+mod broken_since;
+#[cfg(test)]
+mod broken_since_tests;
 #[cfg(test)]
 mod broken_ore_tests;
 mod budgets;
@@ -220,6 +233,9 @@ mod computers_tests;
 mod copied;
 #[cfg(test)]
 mod copied_tests;
+mod courses;
+#[cfg(test)]
+mod courses_tests;
 pub(crate) mod craft;
 #[cfg(test)]
 mod craft_tests;
@@ -256,6 +272,9 @@ mod dock_lets_go_tests;
 mod dock_notes;
 #[cfg(test)]
 mod dock_notes_tests;
+mod dock_pairs;
+#[cfg(test)]
+mod dock_pairs_tests;
 mod dock_watch;
 #[cfg(test)]
 mod dock_watch_tests;
@@ -266,6 +285,8 @@ mod doorways;
 #[cfg(test)]
 mod doorways_tests;
 mod drained;
+#[cfg(test)]
+mod drained_tests;
 mod drops;
 #[cfg(test)]
 mod drops_tests;
@@ -311,6 +332,9 @@ mod exits_tests;
 mod expands;
 #[cfg(test)]
 mod expands_tests;
+mod explored;
+#[cfg(test)]
+mod explored_tests;
 pub(crate) mod facing;
 #[cfg(test)]
 mod facing_tests;
@@ -389,6 +413,9 @@ mod found_tests;
 mod fronts;
 #[cfg(test)]
 mod fronts_tests;
+mod fresh_looks;
+#[cfg(test)]
+mod fresh_looks_tests;
 pub(crate) mod full_pace;
 #[cfg(test)]
 mod full_pace_tests;
@@ -398,6 +425,9 @@ mod given_back_tests;
 mod gives;
 #[cfg(test)]
 mod gives_tests;
+pub(crate) mod gives_order;
+#[cfg(test)]
+mod gives_order_tests;
 mod gives_way;
 #[cfg(test)]
 mod gives_way_tests;
@@ -425,6 +455,9 @@ mod guided_tests;
 mod hand_models;
 #[cfg(test)]
 mod hand_models_tests;
+mod handed_near;
+#[cfg(test)]
+mod handed_near_tests;
 mod hands;
 #[cfg(test)]
 mod hands_tests;
@@ -444,6 +477,9 @@ mod held_tests;
 mod helm_banks;
 #[cfg(test)]
 mod helm_banks_tests;
+mod helm_chairs;
+#[cfg(test)]
+mod helm_chairs_tests;
 pub(crate) mod highways;
 #[cfg(test)]
 mod highways_tests;
@@ -454,6 +490,12 @@ pub(crate) mod hold;
 mod hit_here;
 #[cfg(test)]
 mod hit_here_tests;
+mod holders;
+#[cfg(test)]
+mod holders_tests;
+mod home_hears;
+#[cfg(test)]
+mod home_hears_tests;
 mod homeward;
 #[cfg(test)]
 mod homeward_tests;
@@ -466,6 +508,9 @@ mod how_hard_tests;
 mod hulls;
 #[cfg(test)]
 mod hulls_tests;
+mod hung_sizes;
+#[cfg(test)]
+mod hung_sizes_tests;
 mod hurt;
 #[cfg(test)]
 mod hurt_tests;
@@ -484,6 +529,9 @@ mod in_order_tests;
 pub(crate) mod in_wait;
 #[cfg(test)]
 mod in_wait_tests;
+mod in_zone;
+#[cfg(test)]
+mod in_zone_tests;
 mod indoors;
 #[cfg(test)]
 mod indoors_tests;
@@ -520,7 +568,7 @@ mod jumps_tests;
 mod just_open;
 #[cfg(test)]
 mod just_open_tests;
-mod just_put;
+pub(crate) mod just_put;
 #[cfg(test)]
 mod just_put_tests;
 mod kept;
@@ -560,6 +608,9 @@ mod last_save;
 mod lasts;
 #[cfg(test)]
 mod lasts_tests;
+pub(crate) mod last_word;
+#[cfg(test)]
+mod last_word_tests;
 pub(crate) mod late;
 #[cfg(test)]
 mod late_tests;
@@ -569,6 +620,9 @@ mod launch_ends_tests;
 mod launch_over;
 #[cfg(test)]
 mod launch_over_tests;
+mod later_places;
+#[cfg(test)]
+mod later_places_tests;
 mod launched;
 #[cfg(test)]
 mod launched_tests;
@@ -587,6 +641,9 @@ mod learned_tests;
 pub(crate) mod leave;
 #[cfg(test)]
 mod leave_tests;
+mod left_over;
+#[cfg(test)]
+mod left_over_tests;
 pub(crate) mod left_out;
 #[cfg(test)]
 mod left_out_tests;
@@ -642,12 +699,18 @@ mod melts_tests;
 mod mend;
 #[cfg(test)]
 mod mend_tests;
+pub(crate) mod menu_word;
+#[cfg(test)]
+mod menu_word_tests;
 pub(crate) mod menus_told;
 #[cfg(test)]
 mod menus_told_tests;
 mod might;
 #[cfg(test)]
 mod might_tests;
+mod minds;
+#[cfg(test)]
+mod minds_tests;
 mod mined;
 #[cfg(test)]
 mod mined_tests;
@@ -657,6 +720,9 @@ mod misfits_tests;
 pub(crate) mod missed;
 #[cfg(test)]
 mod missed_tests;
+mod missile_bodies;
+#[cfg(test)]
+mod missile_bodies_tests;
 mod missiles;
 #[cfg(test)]
 mod missiles_tests;
@@ -676,6 +742,9 @@ mod nameless_ends;
 #[cfg(test)]
 mod nameless_ends_tests;
 mod near;
+mod near_parts;
+#[cfg(test)]
+mod near_parts_tests;
 mod near_row;
 #[cfg(test)]
 mod near_row_tests;
@@ -715,6 +784,9 @@ mod offered_tests;
 pub(crate) mod older;
 #[cfg(test)]
 mod older_tests;
+pub(crate) mod on_ropes;
+#[cfg(test)]
+mod on_ropes_tests;
 pub(crate) mod one_sum;
 mod onward;
 #[cfg(test)]
@@ -825,6 +897,9 @@ mod powers_tests;
 mod pressed;
 #[cfg(test)]
 mod pressed_tests;
+pub(crate) mod price_memory;
+#[cfg(test)]
+mod price_memory_tests;
 mod promised;
 #[cfg(test)]
 mod promised_tests;
@@ -899,6 +974,9 @@ mod remains_tests;
 mod reserved;
 #[cfg(test)]
 mod reserved_tests;
+mod returning;
+#[cfg(test)]
+mod returning_tests;
 mod rests;
 #[cfg(test)]
 mod rests_tests;
@@ -920,6 +998,9 @@ mod roads_tests;
 pub(crate) mod rock_ore;
 #[cfg(test)]
 mod rock_ore_tests;
+mod rock_sums;
+#[cfg(test)]
+mod rock_sums_tests;
 mod rolls;
 #[cfg(test)]
 mod rolls_tests;
@@ -935,6 +1016,9 @@ mod rooms_ready;
 mod rooms_ready_tests;
 #[cfg(test)]
 mod rooms_tests;
+mod rounds;
+#[cfg(test)]
+mod rounds_tests;
 mod rubble;
 #[cfg(test)]
 mod rubble_tests;
@@ -999,7 +1083,12 @@ mod sighted_tests;
 mod sights;
 #[cfg(test)]
 mod sights_tests;
+pub(crate) mod sign_bodies;
+#[cfg(test)]
+mod sign_bodies_tests;
 mod signs;
+#[cfg(test)]
+mod signs_tests;
 pub(crate) mod since;
 #[cfg(test)]
 mod since_tests;
@@ -1105,6 +1194,9 @@ mod targets;
 mod targets_tests;
 #[cfg(test)]
 mod tests;
+mod their_drives;
+#[cfg(test)]
+mod their_drives_tests;
 mod theirs;
 #[cfg(test)]
 mod theirs_tests;
@@ -1149,9 +1241,15 @@ mod traffic_tests;
 mod travel;
 #[cfg(test)]
 mod travel_tests;
+pub(crate) mod triggers;
+#[cfg(test)]
+mod triggers_tests;
 mod truths;
 #[cfg(test)]
 mod truths_tests;
+pub(crate) mod tunnel_ends;
+#[cfg(test)]
+mod tunnel_ends_tests;
 mod tunnels;
 #[cfg(test)]
 mod tunnels_tests;
@@ -1161,6 +1259,9 @@ mod turned_tests;
 pub(crate) mod turns;
 #[cfg(test)]
 mod turns_tests;
+pub(crate) mod unattended;
+#[cfg(test)]
+mod unattended_tests;
 pub(crate) mod unbegun;
 #[cfg(test)]
 mod unbegun_tests;
@@ -1186,13 +1287,20 @@ mod unsaid;
 mod unseen;
 #[cfg(test)]
 mod unseen_tests;
+mod unsteered;
+#[cfg(test)]
+mod unsteered_tests;
 mod vacant;
 #[cfg(test)]
 mod vacant_tests;
 mod values;
 #[cfg(test)]
 mod values_tests;
+pub(crate) mod views_apart;
 mod waits;
+mod waits_first;
+#[cfg(test)]
+mod waits_first_tests;
 #[cfg(test)]
 mod waits_tests;
 pub(crate) mod walked;
@@ -1204,6 +1312,10 @@ mod wanted_tests;
 mod was_afoot;
 #[cfg(test)]
 mod was_afoot_tests;
+mod warmth;
+#[cfg(test)]
+mod warmth_tests;
+pub(crate) mod way_around;
 mod way_out;
 #[cfg(test)]
 mod way_out_tests;
@@ -1219,6 +1331,12 @@ mod wheeled_tests;
 mod whereto;
 #[cfg(test)]
 mod whereto_tests;
+pub(crate) mod who_asks;
+#[cfg(test)]
+mod who_asks_tests;
+mod who_crosses;
+#[cfg(test)]
+mod who_crosses_tests;
 mod whole_words;
 #[cfg(test)]
 mod whole_words_tests;
@@ -1237,6 +1355,7 @@ mod wings_tests;
 mod wishes;
 #[cfg(test)]
 mod wishes_tests;
+mod with_a_drone;
 mod woken;
 #[cfg(test)]
 mod woken_tests;
@@ -1290,6 +1409,7 @@ use x4::{Address, Row, gate, image, net, registry};
 
 use crate::determinism::attention::view_points;
 use crate::determinism::creation::runtime_ids::routes_resolve;
+use crate::determinism::flight::spline_phase::ways_kept;
 use crate::perf::v3_events::touches as event_touches;
 use crate::session::seta;
 use plan::{Named, Plan};
@@ -1373,6 +1493,7 @@ fn read() -> u32 {
     spent::forget();
     by_sector::forget();
     late::forget();
+    later_places::forget();
     stock::forget();
     records::forget();
     reached::forget();
@@ -1390,7 +1511,9 @@ fn read() -> u32 {
     borders::forget();
     meanwhile::forget();
     flies::forget();
+    triggers::forget();
     missed::forget();
+    minds::forget();
     homeward::forget();
     able::forget();
     anew::forget();
@@ -1399,6 +1522,8 @@ fn read() -> u32 {
     level::forget();
     against::forget();
     told::forget();
+    on_ropes::forget();
+    with_a_drone::forget();
     worn::forget();
     workers::forget();
     idles::forget();
@@ -1419,6 +1544,7 @@ fn read() -> u32 {
     unnamed::forget();
     over_border::forget();
     newborn::forget();
+    tunnel_ends::forget();
     unsaid::forget();
     unseen::forget();
     near_words::forget();
@@ -1438,6 +1564,7 @@ fn read() -> u32 {
     banks::forget();
     missiles::forget();
     lone::forget();
+    last_word::forget();
     shots::forget();
     signs::forget();
     highways::forget();
@@ -1446,6 +1573,9 @@ fn read() -> u32 {
     near::forget();
     picked::forget();
     sights::forget();
+    aimed::forget();
+    way_around::forget();
+    sign_bodies::forget();
     landed::forget();
     moors::forget();
     clips::forget();
@@ -1461,6 +1591,7 @@ fn read() -> u32 {
     undone::forget();
     whereto::forget();
     computers::forget();
+    courses::forget();
     full_pace::forget();
     arrivals::forget();
     reach::forget();
@@ -1480,17 +1611,23 @@ fn read() -> u32 {
     how_hard::forget();
     exhaust::forget();
     exits::forget();
+    explored::forget();
+    unattended::forget();
+    price_memory::forget();
+    rounds::forget();
     road_signs::forget();
     beyond::forget();
     facing::forget();
     lead_on::forget();
     in_order::forget();
     heard_order::forget();
+    gives_order::forget();
     throttles::forget();
     goals::forget();
     bailed::forget();
     ends_stay::forget();
     in_fields::forget();
+    holders::forget();
     field_finds::forget();
     call_persons::forget();
     flown_by::forget();
@@ -1514,9 +1651,15 @@ fn read() -> u32 {
     thrust::forget();
     gives_way::forget();
     guided::forget();
+    missile_bodies::forget();
     grazes::forget();
     passes::forget();
     passes_end::forget();
+    dock_pairs::forget();
+    home_hears::forget();
+    who_asks::forget();
+    handed_near::forget();
+    views_apart::forget();
     touched::forget();
     played_waits::forget();
     points::forget();
@@ -1524,8 +1667,10 @@ fn read() -> u32 {
     who_moved::forget();
     kid_lines::forget();
     was_afoot::forget();
+    warmth::forget();
     afoot::forget();
     again::forget();
+    left_over::forget();
     resumes::forget();
     saves::forget();
     last_save::forget();
@@ -1538,9 +1683,12 @@ fn read() -> u32 {
     salvos::forget();
     fired::forget();
     slot_places::forget();
+    menu_word::forget();
+    their_drives::forget();
     solid::forget();
     craft::forget();
     quotas::forget();
+    returning::forget();
     ends::forget();
     tunnels::forget();
     powers::forget();
@@ -1592,6 +1740,13 @@ fn read() -> u32 {
     poses::forget();
     part_order::forget();
     far_parts::forget();
+    near_parts::forget();
+    box_sizes::forget();
+    hung_sizes::forget();
+    broken_since::forget();
+    unsteered::forget();
+    fresh_looks::forget();
+    answered_rocks::forget();
     mounts::forget();
     decks::forget();
     doorways::forget();
@@ -1672,6 +1827,8 @@ fn read() -> u32 {
     tows::forget();
     people::forget();
     people_list::forget();
+    who_crosses::forget();
+    helm_chairs::forget();
     taken_in::forget();
     suit_home::forget();
     key_aboard::forget();
@@ -2797,7 +2954,7 @@ pub(crate) fn fresh_fields(row: &mut Row<'_>) {
     quiet_looks::fields(row);
 }
 
-/// Those since: the `PERF_SINCE` row, ahead of the guns' numbers. New ones go into `now_fields`.
+/// Those since: the `PERF_SINCE` row, ahead of the guns' numbers, which take up to 2,000 bytes. New ones go into `next_fields`.
 pub(crate) fn since_fields(row: &mut Row<'_>) {
     doorways::since_fields(row);
     hand_models::since_fields(row);
@@ -2820,6 +2977,7 @@ pub(crate) fn since_fields(row: &mut Row<'_>) {
     rooms_go::since_fields(row);
     script_ends::fields(row);
     leave::since_fields(row);
+    later_places::since_fields(row);
     nameless_ends::fields(row);
     loot::since_fields(row);
     crates_whole::fields(row);
@@ -2840,35 +2998,92 @@ pub(crate) fn since_fields(row: &mut Row<'_>) {
     again::since_fields(row);
     zones::since_fields(row);
     tows::since_fields(row);
+    on_ropes::since_fields(row);
+    with_a_drone::since_fields(row);
 }
 
 /// What came after `PERF_NOW` was nearly full (MEASURED, tunnel466b-0595t, step 6,300: 3,516 of 4,096 bytes): the `PERF_NEXT` row.
-/// New ones come here.
+/// It was nearly full, too (MEASURED, r60on-dayB-0595w14-1: 7,440 of 8,192 bytes late in an hour; one byte too many and the whole
+/// part is left out), so its youngest went into `since_fields`, and from there, with eight new ones behind them, into `now_fields`
+/// (MEASURED, r60on-dayB-0595w14-2: 3,669 of 8,192 bytes late in an hour). New ones come here.
 pub(crate) fn next_fields(row: &mut Row<'_>) {
     passes::since_fields(row);
+    forts::next_fields(row);
     passes_end::since_fields(row);
+    dock_pairs::next_fields(row);
+    home_hears::next_fields(row);
+    waits_first::next_fields(row);
+    who_asks::next_fields(row);
+    handed_near::next_fields(row);
+    views_apart::next_fields(row);
+    crate::perf::oos_stride::given_back::next_fields(row);
+    glides::next_fields(row);
     touched::since_fields(row);
     influences::now_fields(row);
     how_hard::now_fields(row);
+    decks::next_fields(row);
+    orders::now_fields(row);
+    trade::refits::fields(row);
+    supplied::next_fields(row);
     mounts::fields(row);
     broken_ore::now_fields(row);
     in_fields::now_fields(row);
     wing_notes::next_fields(row);
+    open_zones::next_fields(row);
+    octrees::next_fields(row);
+    tunnel_ends::next_fields(row);
     whereto::now_fields(row);
     jumps::now_fields(row);
     salvos::fields(row);
+    minds::fields(row);
+    standing::next_fields(row);
+    relations::next_fields(row);
     rooms_go::now_fields(row);
     crate::determinism::random::people_throw::fields(row);
+    crate::determinism::random::money_word::fields(row);
+    crate::determinism::random::flare_word::fields(row);
     hired::now_fields(row);
     points::fields(row);
     fired::fields(row);
     far_people::fields(row);
+    missile_bodies::fields(row);
+    who_crosses::fields(row);
+    helm_chairs::fields(row);
+    last_word::fields(row);
+    holders::fields(row);
+    wheeled::next_fields(row);
+    bends::next_fields(row);
+    signs::next_fields(row);
+    strewn::next_fields(row);
     heard_order::fields(row);
     played_waits::fields(row);
+    gives_order::fields(row);
+    explored::fields(row);
+    unattended::fields(row);
+    tows::next_fields(row);
+    top_speeds::next_fields(row);
+    rounds::fields(row);
     slot_places::fields(row);
+    kept::next_fields(row);
+    menu_word::fields(row);
+    their_drives::fields(row);
+    aimed::fields(row);
+    just_put::next_fields(row);
+    way_around::fields(row);
+    sign_bodies::fields(row);
+    courses::fields(row);
+    ways_kept::fields(row);
+    quotas::next_fields(row);
+    drained::next_fields(row);
+    traffic::next_fields(row);
+    poses::next_fields(row);
+    struck::next_fields(row);
+    ways::next_fields(row);
+    lone::next_fields(row);
+    takers::next_fields(row);
 }
 
-/// The newest before those: the `PERF_NOW` row, nearly full.
+/// The newest before those: the `PERF_NOW` row, and behind them what `PERF_SINCE` had no room for.
 pub(crate) fn now_fields(row: &mut Row<'_>) {
     crate::determinism::random::noise_word::fields(row);
     crate::determinism::random::tunnel_word::fields(row);
@@ -2913,4 +3128,29 @@ pub(crate) fn now_fields(row: &mut Row<'_>) {
     missiles::now_fields(row);
     chipped::fields(row);
     greetings::now_fields(row);
+    // From here on they were in `PERF_SINCE` (see `next_fields`).
+    returning::fields(row);
+    launched::next_fields(row);
+    near_parts::fields(row);
+    box_sizes::fields(row);
+    hung_sizes::fields(row);
+    broken_since::fields(row);
+    unsteered::fields(row);
+    fresh_looks::fields(row);
+    answered_rocks::fields(row);
+    craft::next_fields(row);
+    cells_anew::next_fields(row);
+    dice::next_fields(row);
+    warmth::fields(row);
+    hit_here::next_fields(row);
+    dies_docked::next_fields(row);
+    aboard::next_fields(row);
+    absent::next_fields(row);
+    flies::next_fields(row);
+    zones::next_fields(row);
+    vacant::next_fields(row);
+    persons::next_fields(row);
+    turns::next_fields(row);
+    triggers::next_fields(row);
+    arrivals::next_fields(row);
 }

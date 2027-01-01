@@ -151,6 +151,45 @@
    <conditions><event_player_started_control/></conditions>
    <actions>
     <include_actions ref="X4LAN_PlayerSlot"/>
+    <!-- EVERY WAIT FOR A PLAYER WHO GOT UP ENDS AS A PLAYER SITS DOWN, wherever it stands in the ship's list, for every player,
+         player 1, too (row 603). X4 knows the one wait it made for its player by its ID and ends that one; ours, for players
+         2..N, was ended only while it was the order the ship was at. With another one in front of it, the captain's take-off
+         above all, it stayed for good, and the next time one more came behind it. MEASURED (the owner, place 2, 0.29.9.3, two
+         saves): two "dock and wait" and one "wait for signal" so in their fighter. At any other dock the captain then wanted to
+         leave for an old wait's dock as soon as they had got up.
+         HOW A WAIT IS TOLD FROM AN ORDER THE PLAYER GAVE: by the release signal. It is an internal parameter of X4's two orders:
+         no menu shows it or sets it, and without a word it is null (READING; MEASURED in the same saves: the owner's own "dock
+         and wait" has none). In X4's scripts and ours three places give it 'playerownedship_proceed': the two waits of
+         orders.base, which are these, and "wait here" as the answer to a captain who has found a lockbox. That one is the
+         player's own word and stays: it aligns with the ecliptic, as orders.base's alone does not. The captain's take-off has
+         the signal, too, but is no wait.
+         native_gate_waits_end=false ($X4LAN_WaitsStay): as before, for the red twin of a test.
+         The row: how many such waits stood there and how many ended, and whether the captain's take-off was there. -->
+    <do_if value="$X4LAN_K and @event.param.isclass.ship and not event.param.isclass.spacesuit">
+     <set_value name="$Waits" exact="0"/>
+     <set_value name="$Ended" exact="0"/>
+     <set_value name="$Leaves" exact="0"/>
+     <set_value name="$Orders" exact="event.param.orders.count"/>
+     <set_value name="$Current" exact="@event.param.order.id"/>
+     <do_all exact="$Orders" counter="$N" reverse="true">
+      <set_value name="$Order" exact="event.param.orders.{$N}"/>
+      <do_if value="@$Order.$releasesignal == ['playerownedship_proceed']">
+       <do_if value="$Order.id == 'DockAndWait' or ($Order.id == 'WaitForSignal' and not @$Order.$alignwithecliptic)">
+        <set_value name="$Waits" operation="add"/>
+        <do_if value="not @global.$X4LAN_WaitsStay">
+         <cancel_order order="$Order"/>
+         <set_value name="$Ended" operation="add"/>
+        </do_if>
+       </do_if>
+       <do_elseif value="$Order.id == 'Undock'">
+        <set_value name="$Leaves" operation="add"/>
+       </do_elseif>
+      </do_if>
+     </do_all>
+     <do_if value="$Waits or $Leaves">
+      <debug_text text="'[X4LAN] SEAT_ORDERS slot=%s ship=%s docked=%s orders=%s waits=%s ended=%s leaves=%s current=%s time=%s'.[$X4LAN_K, event.param.idcode, event.param.dock != null, $Orders, $Waits, $Ended, $Leaves, $Current, player.age]"/>
+     </do_if>
+    </do_if>
     <do_if value="$X4LAN_K gt 1 and @event.param.isclass.ship and not event.param.isclass.spacesuit">
      <set_value name="$Last" exact="global.$X4LAN_LastShips.{$X4LAN_K}"/>
      <do_if value="$Last != event.param">
@@ -178,6 +217,11 @@
   <cue name="X4LAN_PlayerGroupsWaits" instantiate="true" namespace="this">
    <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Waits'"/></conditions>
    <actions><set_value name="global.$X4LAN_WaitsNew" exact="event.param3.clone"/></actions>
+  </cue>
+  <!-- The session's word (native_gate_waits_end), once; a save keeps it. -->
+  <cue name="X4LAN_PlayerGroupsWaitsEnd" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'WaitsEnd'"/></conditions>
+   <actions><set_value name="global.$X4LAN_WaitsStay" exact="event.param3 == 'off'"/></actions>
   </cue>
   <!-- The numbers of the players the next naming brings, when they are not 1, 2, 3 and so on: one of them left, or one
        has not come yet. -->

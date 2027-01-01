@@ -67,7 +67,7 @@ class DesyncRecordTests(unittest.TestCase):
           ticklog = {DESYNC = {parts = 600, after = 120, first_whole = 10}, MOTION_LOOKS = {-64, 64, 128}, last = 2000, parts_ring = {},
                      emit = function(rows) for _, r in ipairs(rows) do emitted[#emitted + 1] = r end end,
                      write = function(r) emitted[#emitted + 1] = r end, rid_ring_live = function() return false end,
-                     update_marks = function() end}   -- its own test: test_native_gate_desync_rid_ring.py
+                     update_marks = function() end, route_marks = function() end, marks_short = function() end}   -- their own tests: test_native_gate_desync_rid_ring.py
           gate = {damage_ring_dump = function() dumps[#dumps + 1] = 'damage'; return 'ok=1 rows=3 torn=0 file=x4lan-damage-ring.txt' end,
                   rows_dump = function(kind, path) dumps[#dumps + 1] = kind .. '|' .. path
                     if kind == 'view' then return nil, 'refused=not_armed' end

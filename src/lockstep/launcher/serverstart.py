@@ -335,7 +335,7 @@ def stop(at, say=print, sleep=time.sleep, ask=None, wait=None):
     say('The game is saved, then the server ends. This takes some seconds, longer while a friend is on the way in.')
     asked = time.time()
     (ask or serverkeep.ask)(at, LANE, 'STOP')
-    got = (wait or serverkeep.wait_answer)(at, LANE, asked)
+    got = wait(at, LANE, asked) if wait else serverkeep.wait_answer(at, LANE, asked, word='STOP')
     if (got or {}).get('what') == 'stopped':
         for _ in range(60):
             if running(at) is None:

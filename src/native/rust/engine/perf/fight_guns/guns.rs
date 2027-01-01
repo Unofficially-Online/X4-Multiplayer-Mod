@@ -42,6 +42,8 @@ type AimAt = extern "C" fn(usize, usize, usize, usize);
 type LetGo = extern "C" fn(usize, usize, usize) -> usize;
 /// A macro's data block.
 pub(super) type Data = extern "C" fn(usize) -> usize;
+/// A controller's word on what the line of fire met (`n::RULE_SLOT`).
+type Rule = extern "C" fn(usize, usize, usize, usize, u8) -> u32;
 
 /// Seed domain of a weapon's part 1 and of a due Turret's Move.
 const DOMAIN: u64 = 0x4647_5f47_554e_5331;
@@ -129,6 +131,8 @@ static MODE: AtomicU32 = AtomicU32::new(0);
 static ENTRIES: Cell<u32> = Cell::new(0);
 /// The controller entries we hold (bits).
 static DROPS: Cell<u32> = Cell::new(0);
+/// And their rulings' entries.
+static RULES: Cell<u32> = Cell::new(0);
 /// The re-routed sites (bits).
 static ROUTED: Cell<u32> = Cell::new(0);
 
@@ -302,6 +306,20 @@ fn compare(i: usize, ours: (u8, u8), real: (u8, u8)) {
         FIRST_DIFFERENT[0].store(gate::tick(), Relaxed);
         FIRST_DIFFERENT[1].store(GUNS.item(i).key, Relaxed);
     }
+}
+
+/// The ruling's entry, with the guns' log alone: what the line of fire of a gun met, and X4's word on it.
+extern "C" fn rule(controller: usize, met: usize, target: usize, ship: usize, along: u8) -> u32 {
+    let word = game::<Rule>(n::RULE)(controller, met, target, ship, along);
+    if let Some(i) = GUNS.mine(Part::Serial).or_else(|| GUNS.mine(Part::Parallel)) {
+        aim_trace::ruled(i, GUNS.item(i).object, met, word, along);
+    }
+    word
+}
+
+/// The key of the gun this thread is at work with.
+pub(super) fn at_work() -> Option<u64> {
+    GUNS.mine(Part::Serial).or_else(|| GUNS.mine(Part::Parallel)).map(|i| GUNS.item(i).key)
 }
 
 /// StopFiring's call sites (two in Move, one in the decision: the target is in another sector, dropped).
@@ -842,6 +860,11 @@ fn drop_entry(v: usize) -> Address {
     image::address(n::CONTROLLERS[v]).offset(n::DROP_TARGET_SLOT)
 }
 
+/// Controller vtable `v`'s ruling entry.
+fn rule_entry(v: usize) -> Address {
+    image::address(n::CONTROLLERS[v]).offset(n::RULE_SLOT)
+}
+
 /// Frame thread, between two steps, the page ready: take every site or none. `mode` 1 verify, 2 on.
 pub(super) fn install(page: Page, mode: u32) -> bool {
     if !intact(page) {
@@ -862,6 +885,16 @@ pub(super) fn install(page: Page, mode: u32) -> bool {
         ok = ok && patch::swap_entry(drop_entry(v), image::address(n::DROP_TARGET[v]), drop_stub(v));
         if ok {
             DROPS.set(DROPS.get() | (1 << v));
+        }
+        if aim_trace::on()
+            && image::mapped(n::CONTROLLERS[v])
+            && patch::swap_entry(
+                rule_entry(v),
+                image::address(n::RULE),
+                Address::new(rule as *const () as usize),
+            )
+        {
+            RULES.set(RULES.get() | (1 << v));
         }
     }
     for (e, &entry) in n::MOVE_ENTRIES.iter().enumerate() {
@@ -904,6 +937,15 @@ pub(super) fn restore(page: Page) -> bool {
         {
             DROPS.set(DROPS.get() & !bit);
         }
+        if RULES.get() & bit != 0
+            && patch::swap_entry(
+                rule_entry(v),
+                Address::new(rule as *const () as usize),
+                image::address(n::RULE),
+            )
+        {
+            RULES.set(RULES.get() & !bit);
+        }
     }
     if ROUTED.get() != 0 {
         let Some(held) = patch::freeze() else { return false };
@@ -916,7 +958,7 @@ pub(super) fn restore(page: Page) -> bool {
         }
         held.thaw();
     }
-    ROUTED.get() == 0 && DROPS.get() == 0 && ENTRIES.get() == 0
+    ROUTED.get() == 0 && DROPS.get() == 0 && RULES.get() == 0 && ENTRIES.get() == 0
 }
 
 /// Fields fg_* of the guns.

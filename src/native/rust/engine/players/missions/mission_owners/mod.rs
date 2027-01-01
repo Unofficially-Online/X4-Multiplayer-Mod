@@ -49,7 +49,7 @@ mod ties_apply;
 mod trees_latch;
 mod types;
 
-pub(crate) use active_apply::{active_guidance_record, display_guidance_record, missions_look};
+pub(crate) use active_apply::{active_guidance_record, display_guidance_record, missions_look, shown_entry};
 pub(crate) use caller_find::{Caller, caller_of_person, caller_of_script};
 pub(crate) use calls_apply::{as_player, open_scope};
 pub(crate) use frames_resolve::{acting_slot, show_slot};

@@ -1,6 +1,7 @@
 /* Gate, part: the stop: finish(reason), X4's bytes back module by module in a fixed order. */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (stops_finish) */
 static int psave_quit(int held, uint64_t completed); /* session/periodic_save.h */
+static int closed_window(void);                      /* core/gate.c */
 #ifdef X4_RUST_BRIDGE
 extern void x4sown_world_ends(void); /* perf/sector_owner: what it holds of X4's world goes while that stands */
 extern void x4sown_behind_the_end(void); /* perf/sector_owner: X4's scripts rest from the end on */
@@ -8,6 +9,18 @@ extern void x4sown_behind_the_end(void); /* perf/sector_owner: X4's scripts rest
 static void x4sown_world_ends(void) {}
 static void x4sown_behind_the_end(void) {}
 #endif
+/* The note says at once that X4's window was closed: the launcher counts from here on (launcher/closehang.py), for this stop takes
+ * back our own limit on X4's last wait, and the watch in X4 is blind behind it. Not where X4's own menu ends the game, which is the
+ * same stop (session/leave.h): such an X4 goes on to its start menu, and however long that takes, nobody has closed it. */
+static void finish_says_closed(void) {
+    char line[96];
+    const int n = snprintf(line, sizeof(line), "[X4LAN] NATIVE_GATE EXIT_NOTE what=window_closed tick=%llu\r\n",
+                           (unsigned long long)stats.issued);
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        crash_note_write(line, n);
+    }
+    crash_note_write_out(); /* now: what comes next may halt every thread for good */
+}
 /* X4's bytes back, module by module in a fixed order; stats.restored is 0 when any did not come back.
  * With the portable wire or the GetUp transport a second stop returns at once: the first owns the restore. */
 static void finish(unsigned reason) {
@@ -15,6 +28,9 @@ static void finish(unsigned reason) {
     pin_stride_close(); /* a stop inside the frame's checks: every later pin call is full */
     check_split_stop(); /* cut 4's verify: a stop on a step whose checks N would have strided out */
     leave_tell(reason); /* first: the connection and the active flag are still there */
+    if (reason == 6u && closed_window()) { /* its message is in the queue still: nobody took it out */
+        finish_says_closed();
+    }
     gate_split_reset(); /* the next session starts in sync (core/gate/split_hold.h) */
     if (reason == 6u && GetCurrentThreadId() == main_thread) {
         /* X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs
@@ -459,7 +475,7 @@ static void finish(unsigned reason) {
         stats.restored = 0; /* interrupt_restore owns the shared deadline word */
     }
     restore_dt();
-    if (reason != 6u && reason != 2u) {
+    if (reason != 2u) { /* a closed window, too: X4 steps the world once more before it takes the close */
         x4sown_behind_the_end(); /* last: all else of X4's is X4's again */
     }
     if (!portable_wire_draining) {

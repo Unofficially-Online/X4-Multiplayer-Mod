@@ -174,6 +174,8 @@ pub struct RowRecord {
     pub id: u64,
     /// The parent's ID.
     pub parent: u64,
+    /// The runtime ID of what got the ID, its generation too (0 in any other row).
+    pub number: u64,
     /// ROW_*.
     pub kind: u32,
     /// The tick.
@@ -189,7 +191,7 @@ pub struct RowRecord {
     /// The struct's tail padding, zero.
     pub pad: [u8; 4],
 }
-x4::plain_struct!(RowRecord { id, parent, kind, tick, r#type, ordinal, thread, r#macro, pad });
+x4::plain_struct!(RowRecord { id, parent, number, kind, tick, r#type, ordinal, thread, r#macro, pad });
 
 /// A class cache entry (C's created_class_t).
 #[repr(C)]

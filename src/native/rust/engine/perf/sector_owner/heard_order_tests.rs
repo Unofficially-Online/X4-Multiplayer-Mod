@@ -16,7 +16,7 @@ fn the_drone_stands_in_one_place_on_both_pcs() {
             own if own == drone => Some(0x8009),
             _ => None,
         };
-        let lined = line(&mut ids, &mut ROOM.clone(), key_of).unwrap();
+        let lined = line(&mut ids, &mut ROOM.clone(), key_of, |_| false).unwrap();
         (ids.map(|own| key_of(own).unwrap()), lined)
     };
     let (one, was_one) = heard(65_187_921, [35_480_059, 35_487_928, 65_187_921]);
@@ -32,15 +32,26 @@ fn the_drone_stands_in_one_place_on_both_pcs() {
 #[test]
 fn who_has_no_key_is_heard_of_last() {
     let mut ids = [5, 70, 6, 90, 7];
-    let lined = line(&mut ids, &mut ROOM.clone(), |own| (own >= 10).then_some(own)).unwrap();
+    let key_of = |own: u64| (own >= 10).then_some(own);
+    let lined = line(&mut ids, &mut ROOM.clone(), key_of, |_| false).unwrap();
     assert_eq!(ids, [90, 70, 5, 6, 7]);
-    assert_eq!(lined.nameless, 3);
+    assert_eq!((lined.nameless, lined.others), (3, 5));
+}
+
+/// Row 463: the signs beside a highway are there on one PC alone. They stand behind all, and the numbers are those of the PC without.
+#[test]
+fn a_sign_is_in_no_number() {
+    let key_of = |own: u64| (own >= 10).then_some(own);
+    let with = |ids: &mut [u64]| line(ids, &mut ROOM.clone(), key_of, |own| own < 3).unwrap();
+    let (mut one, mut two) = ([1, 70, 2, 90, 7], [70, 90, 7]);
+    assert_eq!(with(&mut one), with(&mut two));
+    assert_eq!((&one[..3], two), (&[90, 70, 7][..], [90, 70, 7]));
 }
 
 /// A list that finds no room is left as it is.
 #[test]
 fn a_list_without_room_stays() {
     let mut ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-    assert_eq!(line(&mut ids, &mut ROOM.clone(), Some), None::<Lined>);
+    assert_eq!(line(&mut ids, &mut ROOM.clone(), Some, |_| false), None::<Lined>);
     assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }

@@ -66,28 +66,71 @@ static void pstk_space(unsigned char active) {
 /* The menu hold. A slot 2..N at its controls, flying by hand in travel (or its travel drive running), with
  * 'stop ship in menus' off: a menu's off edge keeps the flight control on, so the ship keeps its drive and
  * speed as X4's own player's ship does; the on edge that closes the menu leaves it so. Only the HUD's own
- * edge runs both times. The rule reads the slot's simulation store only, the same on every client. Counted:
- * menu_hold=holds/ends. */
+ * edge runs both times. Counted: menu_hold=holds/ends.
+ * Whether the ship travels and its autopilot is off the player's own PC says, as it writes the edge into its record
+ * (PSTK_SPACE_HELD): in an owned sector each PC has its own copy of the ship (perf/sector_owner/menu_word.rs, why and
+ * what is counted). The flight control and the option come from the records, the same on every client. */
 static volatile LONG64 pstk_menu_holds, pstk_menu_hold_ends;
 static int pstk_menu_hold_on = 1; /* always on in a session; tests switch it off */
 /* presentation/ui/replay/ui_replay.h: slot k at its controls, in travel or its drive running */
 static int uirep_menu_hold_travel(unsigned k);
+#ifdef X4_RUST_BRIDGE
+extern uint32_t x4sown_menu_one(void); /* 0, the red game: every client asks its own copy of the ship */
+/* the player's own PC: the hands stay on the controls; the ship travels here; a press is done so many steps later */
+extern uint32_t x4sown_menu_keeps(uint32_t slot, uint32_t travels, uint32_t delay);
+extern void x4sown_menu_done(uint32_t slot, uint32_t said, uint32_t held, uint32_t own);
+#else
+static uint32_t x4sown_menu_one(void) {
+    return 1u;
+}
+static uint32_t x4sown_menu_keeps(uint32_t slot, uint32_t travels, uint32_t delay) {
+    (void)slot;
+    (void)delay;
+    return travels;
+}
+static void x4sown_menu_done(uint32_t slot, uint32_t said, uint32_t held, uint32_t own) {
+    (void)slot;
+    (void)said;
+    (void)held;
+    (void)own;
+}
+#endif
 static int pstk_menu_hold_wanted(unsigned slot, unsigned char flight, uint64_t autopilot,
                                  unsigned char stopship, int travel) {
     return pstk_menu_hold_on && slot >= 2 && slot <= PILOT_SLOTS && flight && !autopilot && !stopship &&
            travel;
 }
 
+/* The player's own PC, before its record goes out: its answer goes into every SPACE edge in it. */
+static void pstk_menu_answer(pstk_record *r, unsigned slot) {
+    int keeps = -1;
+    for (unsigned i = 0; i < r->count; i++) {
+        pstk_event *x = &r->events[i];
+        if (x->kind != PSTK_SPACE || x->id != 8) {
+            continue;
+        }
+        if (keeps < 0) {
+            keeps = slot >= 2 && slot <= PILOT_SLOTS && x4sown_menu_one() &&
+                    x4sown_menu_keeps(slot, uirep_menu_hold_travel(slot) != 0, pilot_delay);
+        }
+        x->value = (x->value & 1u) | (keeps ? PSTK_SPACE_HELD : 0u);
+    }
+}
+
 /* ---- The replayed edge ---- */
 
 static void pstk_space_edge(unsigned slot, unsigned char active, double now, int hud);
-static void pstk_space_replay_slot(unsigned slot, unsigned char active, double now) {
+static void pstk_space_replay_slot(unsigned slot, unsigned char said, double now) {
+    const unsigned char active = said & 1u;
     if (slot >= 2 && slot <= PILOT_SLOTS && pstk_menu_hold_on) {
-        const unsigned char flight = *PNAT_U8(PNAT_FLIGHT);
+        const unsigned char flight = *PNAT_U8(PNAT_FLIGHT), stopship = *PNAT_U8(PNAT_STOP_IN_MENU);
         /* a held menu's on edge finds the flight control on: X4's own off edge always clears it */
-        const int hold =
-                pstk_menu_hold_wanted(slot, flight, *(volatile uint64_t *)(X4B(pnat_base, PNAT_AUTOPILOT)),
-                                      *PNAT_U8(PNAT_STOP_IN_MENU), uirep_menu_hold_travel(slot));
+        const int own = pstk_menu_hold_wanted(slot, flight, *(volatile uint64_t *)(X4B(pnat_base, PNAT_AUTOPILOT)),
+                                              stopship, uirep_menu_hold_travel(slot));
+        const int hold = x4sown_menu_one() ? pstk_menu_hold_wanted(slot, flight, 0, stopship,
+                                                                  (said & PSTK_SPACE_HELD) != 0)
+                                           : own;
+        x4sown_menu_done(slot, said, hold != 0, own != 0);
         if (hold) {
             InterlockedIncrement64(active ? &pstk_menu_hold_ends : &pstk_menu_holds);
             pstk_slot_frames[slot - 1].flight = 1u;

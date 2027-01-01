@@ -83,6 +83,9 @@ pub const KIND_STATE: u8 = 1;
 pub const KIND_RANGE: u8 = 2;
 /// An event's kind: the SPACE context edge (PSTK_SPACE).
 pub const KIND_SPACE: u8 = 3;
+/// In the value of a SPACE edge of a menu, beside 0 or 1: its player's own PC says that the hands stay on the controls
+/// (PSTK_SPACE_HELD).
+pub const SPACE_HELD: u32 = 2;
 
 /// A verdict: the id runs on this client only (PSTK_LOCAL).
 pub const LOCAL: u32 = 0;

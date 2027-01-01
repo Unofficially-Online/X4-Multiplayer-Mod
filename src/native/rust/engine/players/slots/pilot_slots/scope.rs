@@ -198,7 +198,7 @@ pub fn enter(k: u32) -> bool {
     let canonical = live_canonical_controller();
     let global = !canonical.is_null() && scope_store::global_part(canonical.as_c().cast::<c_void>());
     c_api::g1_set(u8::from(global));
-    c_api::scope_hash_set(scope_store::hash());
+    c_api::scope_hash_set(scope_store::mark());
     if scope_store::exchange(c_api::record_store(s), c_api::record_length(s)) < 0 {
         c_api::record_refused_add(s);
         return false;
@@ -317,7 +317,7 @@ pub fn leave(k: u32) -> bool {
     }
     c_api::scope_slot_set(0);
     c_api::in_scope_set(0);
-    if scope_store::hash() != c_api::scope_hash() {
+    if scope_store::mark() != c_api::scope_hash() {
         fail_with(HASH); // the canonical bytes came back unchanged
     }
     c_api::leave_last_set(bad.unwrap_or_default());

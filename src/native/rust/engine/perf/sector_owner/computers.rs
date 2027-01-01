@@ -65,7 +65,7 @@ use crate::players::missions::mission_owners;
 use crate::players::slots::pilot_slots;
 
 /// X4's scripts for the ship a player flies, from 1; 0: none.
-const SCRIPTS: [&[u8]; 3] = [b"move.autopilot", b"move.undock", b"order.dock"];
+pub(super) const SCRIPTS: [&[u8]; 3] = [b"move.autopilot", b"move.undock", b"order.dock"];
 /// The number of the first.
 const AUTOPILOT: u8 = 1;
 /// Another script than those.
@@ -313,7 +313,7 @@ pub(super) fn prepared() -> bool {
 }
 
 /// The computer of `player`; None: there is none.
-fn computer_of(player: Address) -> Option<Address> {
+pub(super) fn computer_of(player: Address) -> Option<Address> {
     let mut found = Address::NULL;
     player::proposed::function::FIND_SPEAKER.as_c_fn::<ComputerFn>()(player, &mut found);
     Some(found).filter(|own| !own.is_null())
@@ -325,7 +325,7 @@ fn runs(computer: Address) -> u64 {
 }
 
 /// The script `computer` began first: its place on the call stack, and itself.
-fn first(computer: Address) -> Option<(Address, Address)> {
+pub(super) fn first(computer: Address) -> Option<(Address, Address)> {
     let state = rests::stack(computer).last()?;
     rests::context(state).map(|own| (state, own))
 }

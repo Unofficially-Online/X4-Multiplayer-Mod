@@ -23,14 +23,25 @@
 //! One a ship is to go into is told also when it is gone on its owner's PC by now: then he makes it again (`whereto`,
 //! `sown_oz_back`).
 //!
+//! ONE THAT X4 HAS LET GO BUT THAT HAS ITS NAME STILL IS NONE (row 525). X4 takes a zone off its sector, ends it two seconds later, and
+//! keeps it for as long as anything holds it; until then it is found by its name, and hangs on nothing. So a record found it here,
+//! nothing was made, and X4 puts nobody into such a zone (READING, 0x6cf760). MEASURED (nat-0595w1-1, kit 0595w1, both logs): PC 1
+//! works 770 out and let the zone 8002e56412968f78 go in 13,164; no turn had said so when a script put player 2 into 770 in
+//! 13,500, and PC 2 told that zone. In 13,633 the ship was sent there on both PCs, came on PC 2 alone, and the games parted.
+//! Now the name goes from the old one to a new one that is made at the told place, as where nothing was left of it
+//! (`begins_anew`). `sown_oz_fading`: how often a record found such a zone; `sown_oz_anew`: how often its name went to a new one;
+//! each PC's own, and above 0 this was needed. Goal 0: `sown_oz_saved`, those whose name is one of the save, which nothing that is
+//! made can have: there it is as before. `X4MP_ZONE_ANEW=0`: all of them as before, for the red twin of a test; the same on every PC.
+//!
 //! `sown_oz_done` counts the records and `sown_oz_sum` is made of them: the same on every PC, and above 0 this stands. `_told`
 //! is each PC's own. Goal 0: `_short`, zones this PC could not make, and `_full`, zones there was no room for, whose ship is
 //! told as before.
 //! Not covered: a player who comes into a sector right into open space, by no gate, is in no zone for scripts until the first
 //! record is done. And a zone that is new when the last turns before a hand-over have begun waits for the last of them.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use x4::{Address, Cell, Row, gate, guard, lockstep, registry};
+use x4::{Address, Cell, Row, gate, guard, lockstep, net, registry};
 
 use super::attention::runtime_of;
 use super::events::count;
@@ -39,7 +50,10 @@ use super::{
     Decides, PLAN, bays, decides, flies, hangs, known, leave, local, share, travel, turns, whereto, zones,
 };
 use crate::determinism::attention::view_points;
+use crate::determinism::creation::world_created;
 
+/// 0: a zone X4 has let go keeps its name.
+const SWITCH: &CStr = c"X4MP_ZONE_ANEW";
 /// Zones told and not handed over yet, of all players, at most.
 const MOST: usize = 512;
 /// Records that must have room left for others.
@@ -108,17 +122,25 @@ static SHORT: AtomicU64 = AtomicU64::new(0);
 static FULL: AtomicU64 = AtomicU64::new(0);
 /// Zones of this PC's sectors that were gone when another PC's record told them.
 static BACK: AtomicU64 = AtomicU64::new(0);
-/// Those X4 was taking away in that step: it takes a zone off its sector two seconds before it ends it. Goal 0.
+/// See `SWITCH`.
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// Those X4 had let go, and that had their names still:
 static FADING: AtomicU64 = AtomicU64::new(0);
+/// the name went to a new one,
+static ANEW: AtomicU64 = AtomicU64::new(0);
+/// or it is one of the save, and can not.
+static SAVED: AtomicU64 = AtomicU64::new(0);
 /// Turns that said a zone is gone which a record had told since they were read.
 static OLDER: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
     [&HAVE, &LINE].into_iter().for_each(|own| own.end(|_, _| true));
-    [&TOLD, &DONE, &SUM, &SHORT, &FULL, &BACK, &FADING, &OLDER]
+    [&TOLD, &DONE, &SUM, &SHORT, &FULL, &BACK, &FADING, &ANEW, &SAVED, &OLDER]
         .into_iter()
         .for_each(|own| own.store(0, Relaxed));
+    let mut text = [0u8; 4];
+    IS_ON.store(net::environment_variable(SWITCH, &mut text) == 0 || text[0] != b'0', Relaxed);
 }
 
 /// Every PC has the zone with the key `key`, for a record told it.
@@ -219,6 +241,29 @@ pub(super) fn place_in(numbers: &Numbers) -> [f32; 3] {
     [numbers[2], numbers[2] >> 32, numbers[3]].map(|part| f32::from_bits(part as u32))
 }
 
+/// Whether a told zone is made anew here although it has its name still: X4 `has_let_it_go`, and a PC works its sector out, as `who`
+/// says. In a sector that is everybody's all PCs have the same zones, the one that told it, too, and none makes one alone.
+pub(super) const fn begins_anew(who: Decides, has_let_it_go: bool) -> bool {
+    has_let_it_go && !matches!(who, Decides::Everyone)
+}
+
+/// X4 has let the zone at `own` go, which has the name `key`; None: what has that name is in no world.
+fn is_over(own: Option<Address>, key: u64) -> bool {
+    own.map_or_else(
+        || world_created::runtime_of(key) != 0,
+        |own| zones::is_let_go(true, hangs::parent_of(own)),
+    )
+}
+
+/// What has the name `key` here gives it up for the zone a record tells.
+fn gives_up(key: u64) {
+    count(&FADING);
+    if IS_ON.load(Relaxed) {
+        world_created::lets_go(leave::runtime_of(key));
+        count(if leave::here(key).is_none() { &ANEW } else { &SAVED });
+    }
+}
+
 /// Every PC in the same step: the zone of a record that slot `slot` told is here from now on.
 pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
     let &[key, sector, xy, z, ..] = numbers;
@@ -229,11 +274,11 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
         LINE.end(|own, _| own == key);
     }
     if !is_ours || decides(sector) == Decides::Elsewhere {
-        // NOT CURED: a zone that is fading has its name still, so it is not made again, and the ship is lost here all the same.
-        match leave::here(key).filter(|_| decides(sector) == Decides::Here) {
-            Some(own) if zones::is_let_go(true, hangs::parent_of(own)) => count(&FADING),
-            None if decides(sector) == Decides::Here => count(&BACK),
-            _ => {}
+        let (own, who) = (leave::here(key), decides(sector));
+        if begins_anew(who, is_over(own, key)) {
+            gives_up(key);
+        } else if own.is_none() && who == Decides::Here {
+            count(&BACK);
         }
         whereto::is_named(numbers[NUMBER], key, sector, place_in(numbers));
         // Also when it is here: a ship that crossed may have brought it, and only this notes that its owner has it.
@@ -255,10 +300,16 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
 
 /// X4 makes the zone `key` at the place `at` in the sector `sector`, unless it is here, and it stays as one its owner told
 /// (`zones::stays`). That PC has it, so nobody hears of it, and what X4 makes has numbers of this PC's own.
-fn make(key: u64, sector: u64, at: [f32; 3]) {
+pub(super) fn make(key: u64, sector: u64, at: [f32; 3]) {
     let before = local::is_written();
     local::written(true);
     guard::finally(|| known::by_itself(|| turns::make_zone(key, sector, &at)), || local::written(before));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_oz_anew", ANEW.load(Relaxed));
+    row.u64("sown_oz_saved", SAVED.load(Relaxed));
 }
 
 /// The part of the row for the newest.

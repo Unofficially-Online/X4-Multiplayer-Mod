@@ -141,14 +141,15 @@ class Lists(unittest.TestCase):
         self.assertTrue(switches.allowed('X4MP_PIPE_PATH', '1'))
 
     def test_the_early_pass_is_one_value_or_its_two_forms_by_client(self):
-        """The forms 1 and 2 of X4MP_PATH_EARLY and X4MP_TRAFFIC_EARLY are the same simulation (the first has a 3, too), 0 is another: never side by side."""
-        for name in ('X4MP_PATH_EARLY', 'X4MP_TRAFFIC_EARLY'):
+        """The forms 1 and 2 of X4MP_PATH_EARLY, X4MP_TRAFFIC_EARLY and X4MP_ROUTES_BESIDE are the same simulation (the first has a 3, too), 0 is another: never side by side."""
+        for name in ('X4MP_PATH_EARLY', 'X4MP_TRAFFIC_EARLY', 'X4MP_ROUTES_BESIDE'):
             for value in ('0', '1', '2', '1/2', '2/1/2'):
                 self.assertTrue(switches.allowed(name, value))
             for value in ('4', '0/2', '1/0', '1/', ''):
                 self.assertFalse(switches.allowed(name, value))
         self.assertTrue(switches.allowed('X4MP_PATH_EARLY', '3') and switches.allowed('X4MP_PATH_EARLY', '1/3'))
         self.assertFalse(switches.allowed('X4MP_TRAFFIC_EARLY', '3'))
+        self.assertFalse(switches.allowed('X4MP_ROUTES_BESIDE', '3'))
 
     def test_a_long_or_strange_name_does_not_fill_the_log(self):
         self.take({'x' * 5000 + '\n' + str(k): '1' for k in range(50)})
@@ -287,10 +288,10 @@ class Defaults(unittest.TestCase):
         self.assertIn('X4MP_PIPE_HUD="4"', switches.config_lines(joiner))
         self.assertIn('X4MP_PIPE_HUD="1"', switches.config_lines({'X4MP_PIPE_HUD': '1'}))
 
-    def test_the_scripts_run_beside_the_radar_where_no_sector_is_shared(self):
+    def test_the_scripts_run_beside_the_radar_with_shared_sectors_and_without(self):
         """Another simulation than with 0 (a script is told what the radar knew one step before), so the host's list says it."""
-        for host, value in (({}, '0'), ({switches.LOADING: '0'}, '2'), ({'X4MP_SECTOR_OWNER': '0'}, '2'),
-                            ({switches.LOADING: '0', self.RADAR: '0'}, '0'), ({self.RADAR: '2'}, '2')):
+        for host, value in (({}, '2'), ({switches.LOADING: '0'}, '2'), ({'X4MP_SECTOR_OWNER': '0'}, '2'),
+                            ({switches.LOADING: '0', self.RADAR: '0'}, '0'), ({self.RADAR: '0'}, '0')):
             with self.subTest(host=host):
                 joiner = {self.RADAR: '0' if value == '2' else '2'}
                 sent = switches.host_list(self.rows.append, dict(host))
@@ -334,22 +335,71 @@ class Defaults(unittest.TestCase):
                     self.assertIn(f'{name}="{value}"', switches.config_lines(joiner))
                 self.clean()
 
-    def test_a_part_without_a_measured_gain_is_off_and_the_host_alone_turns_it_on(self):
-        name = 'X4MP_SCRIPT_CUTS'
-        for host, value in (({}, '0'), ({name: '2'}, '2')):
-            joiner = {name: '2' if value == '0' else '0'}
-            sent = switches.host_list(self.rows.append, dict(host))
-            self.assertEqual(sent[name], value)
-            switches.take(sent, self.rows.append, joiner)
-            self.assertIn(f'{name}="{value}"', switches.config_lines(joiner))
+    def test_the_speed_pack_is_on_and_the_host_alone_turns_a_part_off(self):
+        for name, on in (('X4MP_SCRIPT_CUTS', '2'), ('X4MP_PIPE_VIEW', '2'), ('X4MP_SECTOR_WAIT', '1'), ('X4MP_ROUTES_BESIDE', '2'),
+                         ('X4MP_V4_RADAR', '2')):
+            for host, value in (({}, on), ({name: '0'}, '0')):
+                with self.subTest(part=name, value=value):
+                    joiner = {name: on if value == '0' else '0'}
+                    sent = switches.host_list(self.rows.append, dict(host))
+                    self.assertEqual(sent[name], value)
+                    switches.take(sent, self.rows.append, joiner)
+                    self.assertIn(f'{name}="{value}"', switches.config_lines(joiner))
+                self.clean()
+
+    def test_one_switch_of_the_host_takes_the_whole_speed_pack_back(self):
+        for host, off in (({}, False), ({switches.PACK: '1'}, False), ({switches.PACK: '0'}, True)):
+            with self.subTest(host=host):
+                joiner = {'X4MP_SCRIPT_CUTS': '2'}
+                sent = switches.host_list(self.rows.append, dict(host))
+                switches.take(sent, self.rows.append, joiner)
+                line = switches.config_lines(joiner)
+                for name, value in {**switches.PACK_OFF, **switches.PACK_OWN}.items():
+                    plays = value if off else {**switches.DEFAULTS, **switches.OWN_DEFAULTS}.get(name)
+                    if plays is None:   # the library's own value
+                        self.assertNotIn(f'{name}="', line)
+                    else:
+                        self.assertIn(f'{name}="{plays}"', line)
+                self.assertEqual({name for name in switches.PACK_OFF if sent.get(name) == '0'},
+                                 {name for name in switches.PACK_OFF if off or switches.DEFAULTS[name] == '0'})
             self.clean()
+        sent = switches.host_list(self.rows.append, {switches.PACK: '0', 'X4MP_ROUTES_BESIDE': '2'})   # one part by itself
+        self.assertEqual((sent['X4MP_ROUTES_BESIDE'], sent['X4MP_PIPE_VIEW']), ('2', '0'))
+        self.clean()
+        unshared = switches.host_list(self.rows.append, {switches.PACK: '0', switches.LOADING: '0'})
+        self.assertEqual(unshared[self.RADAR], '2')   # without shared sectors the radar's part was on before the pack
+
+    def test_the_host_alone_says_whether_places_are_kept(self):
+        name = 'X4MP_PLACES_KEPT'
+        for host, value in (({}, switches.DEFAULTS[name]), ({name: '0'}, '0'), ({name: '2'}, '2')):
+            with self.subTest(value=value):
+                joiner = {name: '1'}
+                sent = switches.host_list(self.rows.append, dict(host))
+                self.assertEqual(sent[name], value)
+                switches.take(sent, self.rows.append, joiner)
+                self.assertEqual(switches.config_lines(joiner).count(f'{name}='), 1)
+                self.assertIn(f'{name}="{value}"', switches.config_lines(joiner))
+            self.clean()
+
+    def test_these_two_are_off_and_the_host_alone_turns_them_on_for_every_pc_of_its_game(self):
+        for name, host, value in (('X4MP_HUD_ON_FOOT', {}, '0'), ('X4MP_HUD_ON_FOOT', {'X4MP_HUD_ON_FOOT': '1'}, '1'),
+                                  ('X4MP_QUICK_PLACE', {}, '0'), ('X4MP_QUICK_PLACE', {'X4MP_QUICK_PLACE': '2'}, '2')):
+            with self.subTest(part=name, value=value):
+                joiner = {name: '0' if value != '0' else '1'}   # what a joiner has set by itself does not count
+                sent = switches.host_list(self.rows.append, dict(host))
+                self.assertEqual(sent[name], value)
+                switches.take(sent, self.rows.append, joiner)
+                self.assertIn(f'{name}="{value}"', switches.config_lines(joiner))
+            self.clean()
+
+    def test_a_part_with_wrong_answers_stays_off(self):
         self.assertNotIn('X4MP_V3_CARRY', switches.host_list(self.rows.append, {}))   # unset: off in the library
 
     def test_a_pcs_own_speed_parts_are_on_and_each_pc_turns_its_own_off(self):
-        """The menus' still parts and the wake of a job thread: what a player sets on his own PC counts there, whatever the host has."""
+        """The menus' still parts: what a player sets on his own PC counts there, whatever the host has."""
         text = (ROOT / 'src/native/rust/engine/perf/stations.rs').read_text(encoding='utf-8')
         library = dict(re.findall(r'\(c"(X4MP_\w+)", c"(\w+)"\)', re.search(r'(?s)const VALUES: .*?\];', text)[0]))
-        for name, default, other, own in (('X4MP_V4_MENU', '2', '0', '2'), ('X4MP_JOB_WAKE', '0', '1', None)):   # own: the library's
+        for name, default, other, own in (('X4MP_V4_MENU', '2', '0', '2'),):   # own: the library's
             with self.subTest(part=name):
                 self.assertEqual(library.get(name), own)
                 sent = switches.host_list(self.rows.append, {name: other})
@@ -360,6 +410,12 @@ class Defaults(unittest.TestCase):
                 switches.take(sent, self.rows.append, joiner)
                 self.assertEqual(joiner[name], other)
             self.clean()
+
+    def test_the_wake_of_a_job_thread_is_the_librarys_own_unless_a_player_sets_it(self):
+        name = 'X4MP_JOB_WAKE'   # on under Wine and Proton alone (perf/job_wake): a row here would say one thing for every PC
+        for own in ({}, {name: '0'}):   # a player's own value is in X4's environment, as for every switch without a row
+            self.assertNotIn(name + '="', switches.config_lines(own))
+        self.assertNotIn(name, switches.host_list(self.rows.append, {name: '1'}))
 
     def test_the_hosts_own_value_wins_on_every_pc(self):
         for value in '01':
@@ -411,8 +467,8 @@ class Defaults(unittest.TestCase):
                 self.clean()
 
     def test_the_radars_default_goes_with_the_scripts_default(self):
-        self.assertEqual(switches.DEFAULTS[self.RADAR], '0')   # off with shared sectors until the radar's results are compared there
-        both = {**switches.DEFAULTS, self.RADAR: '2'}
+        self.assertEqual(switches.DEFAULTS[self.RADAR], '2')
+        both = dict(switches.DEFAULTS)
         for rows, env in (({name: value for name, value in both.items() if name != self.SCRIPTS}, {}),
                           (both, {self.SCRIPTS: '0'})):
             with mock.patch.object(switches, 'DEFAULTS', rows):
@@ -568,8 +624,8 @@ class Launcher(unittest.TestCase):
         every = lua.eval('(function() local n=0 for _ in pairs(X4LAN_CONFIG.host_switches) do n=n+1 end return n end)()')
         self.assertEqual(dict(lua.globals().env), {'X4MP_PIPE_FAR': '2', 'PATH': 'kept', **switches.OWN_DEFAULTS})
         self.assertEqual(list(lua.globals().logs.values()), [
-            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=12 '
-            'X4MP_HEAP_SEARCH=2 X4MP_HOLO_MAP_STRIDE=0 X4MP_JOB_WAKE=0 X4MP_NAMES_KEPT=2 X4MP_PARTICLES_BESIDE=2 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_PIPE_HUD=4 '
+            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=11 '
+            'X4MP_HEAP_SEARCH=2 X4MP_HOLO_MAP_STRIDE=0 X4MP_NAMES_KEPT=2 X4MP_PARTICLES_BESIDE=2 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_PIPE_HUD=4 '
             'X4MP_SAVE_LANES=sorq X4MP_V3_SCRIPTS=unset X4MP_V4_MENU=2'])
         self.assertGreater(every, 70)
         lua.execute(self.probe_part())   # the UI's reload in the same game

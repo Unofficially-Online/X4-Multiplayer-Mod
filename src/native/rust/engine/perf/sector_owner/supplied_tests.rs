@@ -1,6 +1,6 @@
 //! Tests of what a station's supplies are for everybody.
 use super::stores::Thing;
-use super::supplied::{Kept, are_apart, covers, more_out, on_top, packed, unpacked};
+use super::supplied::{Kept, are_apart, covers, more, more_out, on_top, packed, unpacked};
 
 /// `all` of the thing `name`, `out` of them out.
 const fn thing(name: u64, all: u32, out: u32) -> Thing {
@@ -17,6 +17,15 @@ fn none(_: u64) -> bool {
 fn three_properties_come_from_what_was_told() {
     assert!([0x29, 0x532, 0x48].into_iter().all(covers));
     assert!(![0, 0x28, 0x49, 0x4e9].into_iter().any(covers)); // `supplies` is the same everywhere
+}
+
+/// What somebody made alone is what there is more of, and not what went meanwhile.
+#[test]
+fn only_what_is_new_was_made() {
+    let before = [thing(5, 20, 3), thing(6, 1, 0)];
+    assert_eq!(more(&before, &before), 0);
+    assert_eq!(more(&[thing(5, 22, 3), thing(7, 4, 0)], &before), 6);
+    assert_eq!(more(&[thing(5, 19, 3)], &before), 0);
 }
 
 /// A station is found with what was kept last, in the sector it was kept with, and no other one.

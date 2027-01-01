@@ -1,7 +1,7 @@
 //! What the guns' workers read, call and re-route of X4 (9.00 RVAs, relocated per build by `image::address`; read from
 //! Weapon::Move 0x8132d0 and its shoot decision 0x816d20 with the atlas, 23 Dec). Every site is checked at the install
 //! to hold X4's call of the named function in the running build; nothing is touched when one does not.
-use x4::data::{bullet, component, missile_launcher, missile_turret, turret, weapon};
+use x4::data::{basic_shoot_controller, bullet, component, missile_launcher, missile_turret, turret, weapon};
 
 /// The shoot decision (weapon, out aimable) -> bool.
 pub(super) const DECISION: u32 = 0x816d20;
@@ -123,6 +123,12 @@ pub(super) const CONTROLLERS: [u32; 4] = [0x2b7fcc0, MULTIPLE, 0x2b7d088, 0x2b7c
 pub(super) const DROP_TARGET_SLOT: usize = 0xc0;
 /// That entry's functions, per CONTROLLERS entry.
 pub(super) const DROP_TARGET: [u32; 4] = [0x7e5e10, 0x7ea6e0, 0x7e5e10, 0x7e5e10];
+
+/// A controller's vtable entry (byte offset): its word on what its gun's line of fire met (controller, what was met or NULL,
+/// target, the target's ship, whether the ray went along the barrel) -> 1 free, 2 in the way, 0 ask once more at another point.
+pub(super) const RULE_SLOT: usize = 0xe8;
+/// That entry's function, the same for all of CONTROLLERS.
+pub(super) const RULE: u32 = basic_shoot_controller::proposed::function::RULE_LINE_OF_FIRE.rva;
 
 /// The Move entries with X4's Weapon::Move: Turret, MissileTurret, Weapon, MissileLauncher (the last two are usually
 /// held by determinism/physics/weapon, whose hook asks us first).

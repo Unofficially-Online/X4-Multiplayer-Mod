@@ -158,7 +158,7 @@ fn drop_over(zone: Address) {
 }
 
 /// The sensors in the list of the live zone `own`.
-fn listed(own: Address) -> impl Iterator<Item = Address> {
+pub(super) fn listed(own: Address) -> impl Iterator<Item = Address> {
     let [first, end] = own.offset(zone::proposed::SENSORS).load_plain::<[usize; 2]>();
     let many = (end.saturating_sub(first) / size_of::<usize>()).min(LISTED);
     let all = (0..many).map(move |at| Address::new(first).offset(at * size_of::<usize>()));

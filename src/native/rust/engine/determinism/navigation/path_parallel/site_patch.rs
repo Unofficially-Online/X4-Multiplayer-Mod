@@ -13,6 +13,8 @@ use super::types::{
     ALTS, MAX_HELPERS, ORDER_REVERSE, ORDER_SIZE, PAGE_SIZE, PERIOD_MAX, TOKENS, WAIT_CALL_BYTES,
     WAIT_CALL_OPCODE, WAIT_IAT, WAIT_WORD, wait_site,
 };
+use crate::determinism::flight::spline_phase::beside;
+use crate::determinism::navigation::path_transforms::places_kept;
 
 /// The wait's word's bytes.
 const WORD_BYTES: usize = 8;
@@ -116,6 +118,14 @@ pub fn check() -> bool {
         fail_at(c"traffic_site"); // X4MP_TRAFFIC_EARLY's calls and its place before the job engine
         return false;
     }
+    if !beside::owned() {
+        fail_at(c"routes_site"); // X4MP_ROUTES_BESIDE's place before the job engine
+        return false;
+    }
+    if !places_kept::owned() {
+        fail_at(c"places_site"); // X4MP_PLACES_KEPT's call in AvoidanceCacheRefresh
+        return false;
+    }
     if let Some(station) = crate::perf::stations::refused() {
         fail_at(station);
         return false;
@@ -199,6 +209,8 @@ fn install(helpers: u32, order: i32) -> bool {
     crate::perf::background::arm();
     crate::perf::pipe_path::arm(crate::perf::background::armed());
     crate::perf::traffic_early::arm();
+    beside::arm();
+    places_kept::arm();
     stage_set(c"armed");
     true
 }

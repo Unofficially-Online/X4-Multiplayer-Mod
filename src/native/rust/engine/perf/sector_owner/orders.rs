@@ -5,7 +5,20 @@
 //! An order made anew is the same order: it keeps its number, by which missions know it, and nobody hears that the old
 //! one was called off. One the owner's scripts gave has a number no other PC knows; it gets a new one, the same on all.
 //! A trade belongs to more than its order (`trade`): it is taken out of the old order and put into the new one.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+//! WHAT IS GONE COUNTS AS NOTHING WHERE THE PCS COMPARE ORDERS (`is_gone`). X4 leaves the number of a target in an order's list when the
+//! target ends, and a name of ours outlives its object. A PC that is told such an order finds no object by that name and has
+//! nothing in its place. MEASURED (yardmaimed-0595w14-1 and -2, both logs, and both saves of the first): a fighting drone's order to
+//! attack named eight turrets and engines of a big ship that had been shot off on both PCs, on its owner's by their numbers and as
+//! nothing on the other, so all eight looks at its sector found that drone otherwise in this, no put could help, and it opened loud. X4's script asks each
+//! of them only whether it can be attacked. Each PC leaves out what has ended there and no more: what one PC still has, and the
+//! other not, is otherwise as before. Not left out: a rock or what hangs on it, which goes back into its field on one PC alone, what came
+//! with the save, whose number all PCs know for good, and what a pilot's scripts keep in mind.
+//! `X4MP_GONE_IS_NOTHING=0`, the host's, as before. `sown_or_gone`, each PC's own: how often one was left out; above 0 this was needed and
+//! stands. `sown_or_gone_last`: the last one's key and the kind of the order, `-` for one that was left out as a whole (`Fate::Lone`).
+//! NOT MENDED: behind the opening the old owner's order still has the dead numbers, and the others' nothing. A script that asks whether
+//! there is anything in such a place, and not only what it can do with it, hears another answer on one PC: the kind says which.
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{ai_order, component, controllable, order, std_string, value, value_vector};
 use x4::{Address, Cell, Row, gate, lockstep, registry, require};
@@ -17,9 +30,12 @@ use super::values::{self, Maker, Reader, VALUE, Writer};
 use super::wanted::x4s;
 use super::{
     Decides, asks, boards, bound_for, decides, failed, leave, lent, local, newer, numbers, order_names,
-    pilot, points, rests, sent_out, trade, travel,
+    pilot, points, rests, sent_out, trade, travel, turns,
 };
+use crate::determinism::creation::world_created;
 
+/// See the file's head.
+const GONE: &CStr = c"X4MP_GONE_IS_NOTHING";
 /// Words of one ship's orders, at most: a busy trader has some 200.
 const ROOM: usize = 1 << 14;
 /// Orders of one ship, at most.
@@ -38,7 +54,7 @@ const NO_LOOP: u64 = u64::MAX;
 /// An order's states: ready to run,
 pub(super) const READY: u32 = 4;
 /// ending, or later: its script has nothing more to do.
-const ENDING: u32 = 7;
+pub(super) const ENDING: u32 = 7;
 /// One whose ship must not be taken away from what it does: a trader sets it just before its goods move.
 const CRITICAL: u32 = 6;
 /// In the word behind a written order's state, above its two turns: it has come to such a point. The state does not say so, for
@@ -114,6 +130,14 @@ pub(super) const CALLED_OFF: u32 = 0x107_a2b0;
 /// (value).
 pub(super) type ReleaseFn = extern "C" fn(Address);
 
+/// See `GONE`.
+static LEAVES_GONE: AtomicBool = AtomicBool::new(true);
+/// Objects that have ended here, left out of what the PCs compare,
+static GONE_OUT: AtomicU64 = AtomicU64::new(0);
+/// the key of the last one,
+static GONE_LAST: AtomicU64 = AtomicU64::new(0);
+/// and the kind of its order, zeros behind it.
+static GONE_IN: Cell<[u8; NAME]> = Cell::new([0; NAME]);
 /// Plans of mines and towers (`lent`) that went with the orders of this PC's own ships.
 static PLANS: AtomicU64 = AtomicU64::new(0);
 /// Types of the values in lists, and of the things only this PC has, that went as "nothing" with the orders of this PC's own
@@ -200,6 +224,7 @@ pub(crate) fn prepared() -> bool {
 /// Another session begins.
 pub(super) fn forget() {
     LOST.store(0, Relaxed);
+    LEAVES_GONE.store(turns::number(GONE) != Some(0), Relaxed);
 }
 
 /// What could not be done. More than 0: out of step.
@@ -392,7 +417,7 @@ enum Fate {
 /// complains, and the order is done (MEASURED, two ships at the hand-over of s76-new, on both PCs). So the order is left out
 /// at once, and the ship looks for its next wreck.
 /// Not covered: a player's ship told to take one wreck of a far scrap field apart forgets it when that sector changes hands.
-fn fate(order: Address, key: fn(u64) -> Option<u64>, course: impl Fn(u64) -> trade::Course) -> Fate {
+fn fate(order: Address, key: impl Fn(u64) -> Option<u64>, course: impl Fn(u64) -> trade::Course) -> Fate {
     let state = state(order);
     if state >= ENDING {
         return Fate::Ended;
@@ -490,9 +515,39 @@ pub(super) fn take(
     Some(at)
 }
 
+/// `key` is a name of ours for what was made in this session, and a PC finds nothing by it once that has ended. A rock's stays.
+pub(super) const fn ends_with_it(key: u64) -> bool {
+    key & world_created::CREATED_BIT != 0 && !world_created::is_by_place(key)
+}
+
+/// The object with this runtime ID and key has ended here. See the file's head.
+fn is_gone(runtime: u64, key: u64) -> bool {
+    let is_out = LEAVES_GONE.load(Relaxed) && ends_with_it(key) && registry::find(runtime).is_none();
+    if is_out {
+        GONE_OUT.fetch_add(1, Relaxed);
+        GONE_LAST.store(key, Relaxed);
+        GONE_IN.set([0; NAME]);
+    }
+    is_out
+}
+
+/// An order's `name` for a row: a mod may have given it any letters.
+pub(super) fn kind_shown(name: &[u8]) -> [u8; NAME] {
+    let mut kind = [0; NAME];
+    for (to, &letter) in kind.iter_mut().zip(name) {
+        *to = if letter.is_ascii_alphanumeric() { letter } else { b'_' };
+    }
+    kind
+}
+
+/// A writer into `room` of orders the PCs compare.
+pub(super) fn comparing(room: &[Cell<u32>]) -> Writer<'_> {
+    Writer::new(room, leave::key_by_all, |_| ()).for_comparing().without(is_gone)
+}
+
 /// One number for the orders of `ship`; 0: more than are sent.
 pub(super) fn sum(ship: Address) -> u64 {
-    let mut to = Writer::new(&WORDS, leave::key_by_all, |_| ()).for_comparing();
+    let mut to = comparing(&WORDS);
     let words = write_all(ship, |_| boards::NOTED, &mut to).and_then(|()| to.end()).unwrap_or(0);
     values::sum(&WORDS[..words])
 }
@@ -531,7 +586,8 @@ pub(super) fn write(ship: Address, to: &mut Writer<'_>, course: impl Fn(u64) -> 
 /// What `write` writes of the orders of `ship` for a comparison, each by itself, as a `writer` writes it, the one by default
 /// last: `note` gets the number all PCs know it by and one for what it says.
 pub(super) fn each<'a>(ship: Address, writer: impl Fn() -> Writer<'a>, mut note: impl FnMut(u64, u64)) {
-    let sent = |order: &Address| fate(*order, leave::key_by_all, trade::course) == Fate::Sent;
+    let key = writer().namer();
+    let sent = |order: &Address| fate(*order, key, trade::course) == Fate::Sent;
     let orders = || queue(ship).filter(sent).chain(default_of(ship));
     let place = |asked: u64| orders().position(|order| number_here(order) == asked);
     for order in orders() {
@@ -544,6 +600,7 @@ pub(super) fn each<'a>(ship: Address, writer: impl Fn() -> Writer<'a>, mut note:
 /// Write the orders of `ship` and what its pilot's scripts keep; `keeps` says what goes beside that. None: more than are sent.
 fn write_all(ship: Address, keeps: impl Fn(Address) -> boards::Keeps, to: &mut Writer<'_>) -> Option<()> {
     write(ship, to, trade::course)?;
+    to.with_all();
     let pilot = pilot::of(ship)?;
     boards::write(pilot, keeps(pilot), to)
 }
@@ -567,6 +624,7 @@ pub(super) fn write_order(
         return None;
     }
     to.letters(name.bytes());
+    let left_out = GONE_OUT.load(Relaxed);
     to.word(state(order).min(READY));
     let byte = |at: usize| u32::from(order.offset(at).load_plain::<u8>());
     let critical = if is_critical(order) && !to.is_compared() { AT_CRITICAL } else { 0 };
@@ -630,6 +688,9 @@ pub(super) fn write_order(
             KEPT.fetch_add(1, Relaxed);
             KEPT_TYPE.store(u64::from(kind), Relaxed);
         }
+    }
+    if GONE_OUT.load(Relaxed) != left_out {
+        GONE_IN.set(kind_shown(name.bytes()));
     }
     Some(())
 }
@@ -1104,7 +1165,7 @@ impl X4 {
         // Fewer than sent, when a trade is still on its way.
         let made = queue(ship).count() as u64;
         let current = if current < made { current } else { 0 };
-        let end = if end == 0 && *left > 0 { NO_LOOP } else { end };
+        // X4's own removal leaves the mark at the first place, also of an empty queue: what comes into it is done again and again.
         ship.offset(controllable::CURRENT_ORDER_INDEX).store_plain::<u64>(current);
         ship.offset(controllable::proposed::ORDERS_LOOP_END).store_plain::<u64>(end);
         if let Some(order) = queue(ship).nth(current as usize) {
@@ -1286,6 +1347,15 @@ pub(super) fn name_nameless(ship: u64, number: u64) {
     let before = NAMELESS.load(Relaxed) as usize;
     let tick = if cfg!(test) { 0 } else { gate::tick() }; // a unit test has no gate
     NAMELESS_BY[before % NAMELESS_KEPT].set((tick, ship, number));
+}
+
+/// The part of `PERF_NEXT`, each PC's own numbers. See the file's head.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_or_gone", GONE_OUT.load(Relaxed));
+    row.hex_u64("sown_or_gone_last", GONE_LAST.load(Relaxed)).append_char(b':');
+    let kind = GONE_IN.get();
+    let letters = kind.iter().take_while(|&&letter| letter != 0).count();
+    row.append_chars(if letters == 0 { b"-" } else { &kind[..letters] });
 }
 
 /// The part of the PERF_FRESH row: STEP:SHIP:NUMBER of the last orders that had ended here before their owner named them, the

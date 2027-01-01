@@ -6,7 +6,34 @@
      last ship is player 1's (global.$LastPlayerShip): the pilot of a player 2..N who had just got up freed the ship it
      was to hold (native_gate_player_waiting.xml). Here a ship that is any player's last one
      (global.$X4LAN_LastShips, native_gate_player_groups.xml) is left alone, and a company's ship is a player's ship.
-     Without the list: X4's own condition. Our own expression only, patched in memory by X4's own diff loading. -->
+     Without the list: X4's own condition. Our own expression only, patched in memory by X4's own diff loading.
+
+     The captain keeps out of the chair of a player who steers, for players 2 to 8 as for player 1 (row 524, the owner,
+     31 Dec: "the captains chair turns when I am sitting in it and the npc captain goes in"). Before its captain goes to
+     his post, and when he has come there, X4 asks whether the player steers that ship: it means player 1. MEASURED (that
+     game's rows): player 2 sat at the controls and hired a captain for that ship; 342 steps later the captain sat down in
+     the same chair, and his order script began some 150 steps behind that. READING: so did one who was told to come back
+     as his player got up, when the player sat down again on his way.
+     So each of these questions counts the ships the players 2 to 8 steer now, too, read from the players themselves. Not
+     from $X4LAN_Pilots: that is written at a naming only, and a captain who is sent for as his player gets up would
+     still find the player at the controls, and not come.
+       ENTER_ai_pilot, in control already:  he leaves the post, as beside player 1
+       ENTER_ai_pilot, not in control:      he stands by, as one who is busy
+       ENTER_ai_pilot_move_to_post:         he does not set out, and stands by
+       ENTER_ai_pilot_move_to_post_finished: he has come there: he is not given the ship, and leaves
+     And in md/conversations.xml (native_gate_player_askway.xml) one who is assigned to such a ship is busy from the start.
+     As for player 1 he comes to his post when the player gets up. -->
 <diff>
  <replace sel="//cue[@name='ENTER_ai_pilot_at_post']/actions/do_if/do_if[@value='$NPC.isplayerowned and global.$LastPlayerShip? and @global.$LastPlayerShip != $NPC.controlled']/@value">($NPC.isplayerowned and global.$LastPlayerShip? and @global.$LastPlayerShip != $NPC.controlled and not @global.$X4LAN_LastShips.indexof.{$NPC.controlled}) or (global.$X4LAN_LastShips? and (@global.$X4LAN_Companies.{'$' + $NPC.owner.id} == true) and not global.$X4LAN_LastShips.indexof.{$NPC.controlled})</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot']/actions/do_if/do_if[@value='$NPC.controlled == player.controlled']/@value">$NPC.controlled == player.controlled or [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$NPC.controlled}</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot']/actions/do_else/do_if/do_if[@value='$NPC.isbusy']/@value">$NPC.isbusy or [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{this.$AssignedControlled}</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot_move_to_post']/actions/do_elseif/do_if[@value='$Assigned.pilot and $Assigned.pilot != $NPC']/@value">($Assigned.pilot and $Assigned.pilot != $NPC) or [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$Assigned}</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot_move_to_post']/actions/do_elseif/do_if/do_if[@value='$Assigned.pilot == player.entity']/@value">$Assigned.pilot == player.entity or [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$Assigned}</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot_move_to_post_finished']/actions/set_entity_traits/@busy">$NPC.assignedcontrolled and [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$NPC.assignedcontrolled}</replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot_move_to_post_finished']/actions/initialise_control_entity">
+  <do_if value="not ($NPC.assignedcontrolled and [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$NPC.assignedcontrolled})">
+   <initialise_control_entity actor="$NPC"/>
+  </do_if>
+ </replace>
+ <replace sel="//cue[@name='ENTER_ai_pilot_move_to_post_finished']/actions/signal_cue_instantly/@param">if $NPC.assignedcontrolled and [@global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$NPC.assignedcontrolled} then STATE_ai_pilot_leave_post else STATE_ai_pilot_at_post</replace>
 </diff>

@@ -481,6 +481,8 @@ navigation_controller.params_far	0xea7977	0x0	-	0xea7a97	-
 navigation_controller.probe_near	0xea7c0b	0x0	-	0xea7d2b	-
 navigation_controller.probe_far	0xea7c21	0x0	-	0xea7d41	-
 navigation_controller.exact_reciprocal_window_ea7eff_site	0xea7eff	0x0	-	0xea801f	-
+navigation_controller.look_ahead_cast	0xea8084	0x0	-	0xea81a4	-
+navigation_controller.look_ahead_cast_far	0xea815b	0x0	-	0xea827b	-
 navigation_controller.create_ea8cf0	0xea8cf0	0x0	-	0xea8e10	-
 navigation_controller.create_event_query_call_site	0xea9060	0x0	-	0xea9180	-
 navigation_controller.create_post_event_call_site	0xea9100	0x0	-	0xea9220	-
@@ -497,6 +499,8 @@ room.on_airlock_cycled	0x773340	0x0	-	0x773460	-
 room.compute_attention_universe_load_site	0x76e572	0x0	-	0x76e692	-
 room.vtable	0x2b26a78	0x0	-	0x2b26ab8	-
 walkable_module.compute_attention	0x80e590	0x209	4c05a45b34784429976b691519fca6929d80a458de0955c54a3a89c878fb2893	0x80e6b0	1a8ec26d978b77613dba3f8c8d18da4ddfece983cb4b1481f2711f52c37dffd8
+walkable_module.get_bounds	0x354470	0x0	-	0x354590	-
+walkable_module.work_out_size	0x810860	0x0	-	0x810980	-
 walkable_module.vacate_docking_bays_call_container_may_take_ship	0x8104e4	0x0	-	0x810604	-
 walkable_module.vtable	0x2b6a740	0x0	-	0x2b6a478	-
 cutscene_anchor.compute_attention	0x4b9cc0	0x83	2a311784726ca10a6ec90e989db2f0cf3b1ebc874849b833b92451f1585974b0	0x4b9de0	f22e4f00f59d444800381d4d9dabe3308d6146dbe7a78e980a1a953209320b98
@@ -2641,6 +2645,7 @@ linear_deceleration_controller.rebase	0xe28a00	0x0	-	0xe28b20	-
 linear_deceleration_controller.base_set_transform	0xe83c60	0x0	-	0xe83d80	-
 linear_deceleration_controller.vtable	0x2c3f5f0	0x0	-	0x2c3eb70	-
 linear_deceleration_controller.base_vtable	0x2c3f788	0x0	-	0x2c3eb38	-
+station.work_out_size	0x8013f0	0x0	-	0x801510	-
 station.hack_module	0x443850	0x0	-	0x443970	-
 station.get_bounds	0x7eb460	0x0	-	0x7eb580	-
 station.exact_reciprocal_window_7f79aa_site	0x7f79aa	0x0	-	0x7f7aca	-
@@ -4805,6 +4810,8 @@ nav_beacon.on_touch	0x6b6600	0x0	-	0x6b6720	-
 nav_beacon.on_touch_sound_call	0x6b67f0	0x0	-	0x6b6910	-
 nav_beacon.vtable	0x2b3cf48	0x0	-	0x2b3ce28	-
 nav_beacon.vtable_touch_slot	0x2b3e020	0x0	-	0x2b3df00	-
+nav_context.get_bounds	0x6b7100	0x0	-	0x6b7220	-
+nav_context.work_out_size	0x6b79d0	0x0	-	0x6b7af0	-
 nav_context.on_nav_helper	0x6b8550	0x0	-	0x6b8670	-
 nav_context.vtable	0x2b3f228	0x0	-	0x2b3f148	-
 nav_graph.search	0x108cc00	0x0	-	0x108cd20	-
@@ -4922,6 +4929,8 @@ body_class.exact_reciprocal_window_3831f7_site	0x3831f7	0x0	-	0x383317	-
 body_class.exact_reciprocal_window_38333c_site	0x38333c	0x0	-	0x38345c	-
 body_class.default_character_handle	0x2f53260	0x0	-	0x2f53260	-
 body_lock_interface.read	0xb6950	0x92	e44c0a5c4e371ac3fd0d3a11aef0c2ce91278b085732a7c1ddef9c15888198e5	0xb6950	e44c0a5c4e371ac3fd0d3a11aef0c2ce91278b085732a7c1ddef9c15888198e5
+collision_group_filter.can_touch	0xb71d0	0x0	-	0xb71d0	-
+collision_group_filter.can_touch_slot	0x2a2aad0	0x0	-	0x2a2aac0	-
 contact_listener.on_contact_added	0xb7230	0x1d	7a528abe5d453d86f4755a82afec551e75b7fab3e4791e870cb00ed486610d75	0xb7230	7a528abe5d453d86f4755a82afec551e75b7fab3e4791e870cb00ed486610d75
 contact_listener.on_contact_persisted	0xb7250	0x1d	7058941a117d0b6ef7e0cb35bca789d317f1759696a2af94577cd068cb7db720	0xb7250	7058941a117d0b6ef7e0cb35bca789d317f1759696a2af94577cd068cb7db720
 contact_listener.record_contact	0xb75a0	0x0	-	0xb75a0	-
@@ -5074,6 +5083,7 @@ physics_system.ready_shape_file	0xbdac0	0xd5	d6bd613ed0f3cc4f7ea2681c1cb36a82b70
 physics_system.ready_mesh_file	0xbdba0	0xd5	21dc99edeed3e587ca0771485a93c9f5bacf1fb5d2743cafd82cb8f5c2edbc85	0xbdba0	21dc99edeed3e587ca0771485a93c9f5bacf1fb5d2743cafd82cb8f5c2edbc85
 physics_system.get_bodies_b4540	0xb4540	0x0	-	0xb4540	-
 physics_system.update	0x13d3460	0x0	-	0x13d35d0	-
+shape_holder.box_anew	0xc2f90	0x0	-	0xc2f90	-
 turret.post_stance_event	0x80ca10	0x0	-	0x80cb30	-
 turret.vtable	0x2b6e910	0x0	-	0x2b6ebe0	-
 turret.vtable_make_shot_slot	0x2b70840	0x0	-	0x2b70b10	-

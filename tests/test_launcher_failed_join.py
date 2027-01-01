@@ -84,11 +84,43 @@ class Count(unittest.TestCase):
         door.keep_out(self.fails.out())
         room.here = [safe.friend(5, name=''), safe.friend(6, name='Tom')]
         door.look('play', True)
+        self.assertEqual((room.away, room.words[-1], [one['name'] for one in door.friends]), ([], ('out', 5010), ['Tom']))   # he reads it first
+        self.clock.now += letin.OUT_TOLD_S
+        door.look('play', True)
         self.assertEqual((room.away, [one['name'] for one in door.friends]), ([5], ['Tom']))
         self.clock.now += 601
         room.away.clear()
         door.look('play', True)
         self.assertEqual((room.away, len(door.friends)), ([], 2))
+
+    def test_the_players_own_line_stands_for_a_minute_all_the_same(self):
+        now = [1000.0]
+        door = letin.Door(safe.FakeRoom(), clock=lambda: now[0], log=self.lines.append)
+        door.tell(now[0], 'lets Ben in')
+        now[0] += 55
+        self.assertEqual(door.view(now[0]).get('text'), 'lets Ben in')   # their X4 reads it every few seconds
+        now[0] += 10
+        self.assertNotIn('text', door.view(now[0]))
+
+    def test_he_reads_from_when_on_he_may_come_again(self):
+        room, now = safe.FakeRoom(), [1000.0]
+        door = letin.Door(room, clock=lambda: now[0], wall=lambda: 1.8e9 + now[0], log=self.lines.append)
+        door.keep_out({'ben': 600.0, 'ann': 1800.0})
+        room.here = [dict(safe.friend(4, name='Ben'), key='ben'), dict(safe.friend(5, name='Ann'), key='ann')]
+        for _ in range(60):
+            door.keep_out({'ben': 1600.0 - now[0], 'ann': 2800.0 - now[0]})     # (at each look of the session)
+            door.look('play', True)
+            now[0] += 0.5
+        self.assertEqual(([word for word in room.words if word[0] == 'out'], room.away), ([('out', 4010), ('out', 5030)], [4, 5]))
+        said = [line for line in self.lines if 'come in again at' in line]
+        self.assertEqual(len(said), 2)                                          # once for each
+        for line in said:
+            self.assertRegex(line, r'^waiting room: the friend in place [45] is told that he may come in again at [1-9]\d?:\d\d [AP]M$')
+        line = netjoin.again_line(waitroom.says_of('x4mp-room:out:4010'), 4)
+        self.assertRegex(line, r"^This server lets you in again at [1-9]\d?:\d\d [AP]M: everybody had waited for your PC, or your game did not "
+                               r"match the others'\. Press Try again then\.$")
+        self.assertFalse(netjoin.again_line(waitroom.says_of('x4mp-room:out:4010'), 5))     # it is another friend's
+        self.assertFalse(netjoin.again_line(('wait', 4010), 4))
 
     def test_the_place_of_one_who_left_is_not_his_any_more(self):
         self.fails.look([(2, 'ben')], None)
@@ -210,8 +242,7 @@ class AtAServer(safe.FastGame):
         with mock.patch.object(netjoin, 'OLD_ROOM_S', 1):
             third = self.back(old, 'Ben once more')
             self.wait_phase(third, 'error')
-        self.assertIn('did not match the others\' twice', ' '.join(third.state.lines))
-        self.assertIn('wait ten minutes', ' '.join(third.state.lines))
+        self.assertRegex(' '.join(third.state.lines), r'^This server lets you in again at [1-9]\d?:\d\d [AP]M: ')
 
     def test_with_a_host_at_the_page_all_stays_as_it_was(self):
         with mock.patch.dict(os.environ, {'X4LS_SERVER_SLOT': ''}):

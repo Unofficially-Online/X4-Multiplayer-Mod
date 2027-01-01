@@ -3951,6 +3951,83 @@ class OtherShipMenusReportTests(unittest.TestCase):
         self.assertIn(action_tests.OtherShipMenus, action_tests.SCENARIOS.values())
 
 
+class StreamBarReportTests(unittest.TestCase):
+    """action_tests.py streambar: the verdicts on synthetic logs, as a run writes them (no X4; the live run is owed)."""
+    BAR = 'open=TopLevelMenu docked=false top=true talks=false full=false scene=0 cancel=-'
+    GONE = 'open=- docked=false top=false talks=false full=false scene=0 cancel=-'
+    SCENE = 'open=- docked=false top=false talks=false full=true scene=%d cancel=-'
+
+    @staticmethod
+    def args(*extra):
+        import argparse
+        s = argparse.ArgumentParser()
+        action_tests.StreamBar.options(s)
+        return s.parse_args(list(extra))
+
+    def verdict(self, a, after, seat=None, other=None, closed=False):
+        """The names of the checks that failed."""
+        import contextlib
+        import io
+        p = a.presser
+
+        def row(tick, n, step, text):
+            return '[X4LAN] NATIVE_GATE UI_REPLAY_SCRIPT tick=%d op=chain ok=true result=step=%s n=%d at=%d ok=true %s' % (tick, step, n, tick, text)
+
+        def state(at, text):
+            return '[X4LAN] NATIVE_GATE MENU_STATE at=%s %s' % (at, text)
+
+        opened = '[X4LAN] NATIVE_GATE UI_REPLAY_LOCAL what=AddUITriggeredEvent args=TopLevelMenu/ why=ui_only'
+        close = '[X4LAN] NATIVE_GATE UI_REPLAY_APPLIED tick=%d slot=%d op=71 result=applied what=AddUITriggeredEvent(TopLevelMenu,menu_close)'
+        during = self.SCENE % p
+        mine = [state('before', self.BAR), row(400, 1, 'before', self.BAR), close % (560, p), row(620, 2, 'stream', 'opened rows=9 livestream:open clicked'), opened]
+        mine += [close % (630, p)] if closed else []
+        mine += [state('during', during), row(680, 3, 'during', during)]
+        mine += ['[X4LAN] NATIVE_GATE ' + seat] if seat else []
+        mine += [state('after', after), row(1080, 4, 'after', after), state('end', after), row(1380, 5, 'end', after)]
+        seen = [row(400 + 150 * i, i + 1, 'o%d' % i if i else 'before', text) for i, text in enumerate([self.BAR, self.BAR.replace('full=false', 'full=true')] + (other or [self.BAR]))]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(action_tests, 'PLAYERS', (1, 2)):
+            logs = [Path(tmp) / 'one.log', Path(tmp) / 'two.log']
+            logs[p - 1].write_text('\n'.join(mine), encoding='utf-8')
+            logs[2 - p].write_text('\n'.join(seen), encoding='utf-8')
+            check = action_tests.Checks()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                clients = {k: action_tests.parse(path) for k, path in zip((1, 2), logs)}
+                action_tests.StreamBar.report(check, clients, a)
+                action_tests.StreamBar.logs_report(check, logs, a)
+        failed = [line.split()[0] for line in out.getvalue().splitlines() if line.split()[1] == 'FAIL']
+        self.assertEqual(len(failed), check.failed)
+        return failed
+
+    def test_the_bar_back_passes_and_a_bar_that_stays_away_fails(self):
+        for p in (1, 2):
+            a = self.args('--presser', str(p))
+            seat = 'UI_REPLAY_SEAT tick=1005 slot=%d at=scene opened:TopLevelMenu' % p
+            self.assertEqual(self.verdict(a, self.BAR, seat), [])
+            self.assertEqual(self.verdict(a, self.GONE), ['after', 'end', 'asked', 'opened'])
+            self.assertEqual(self.verdict(a, self.BAR, seat, other=[self.GONE]), ['other'])       # the other player's own menus changed
+            self.assertEqual(self.verdict(a, self.BAR, seat.replace('opened:', 'menu:')), ['opened'])   # the bar had never gone
+
+    def test_the_red_twin_wants_the_fault_and_what_took_the_bar(self):
+        a = self.args('--cure', 'off')
+        self.assertEqual(action_tests.StreamBar.more_sets(a), ['native_gate_scene_bar=false'])
+        self.assertEqual(action_tests.StreamBar.more_sets(self.args()), [])
+        self.assertEqual(self.verdict(a, self.GONE), [])
+        self.assertEqual(self.verdict(a, self.BAR), ['red', 'red'])                 # the page of 31 Dec is wrong then
+        self.assertEqual(self.verdict(a, self.GONE, closed=True), ['took'])         # an ordinary close, not the stream's
+
+    def test_the_plan_is_a_persons_way(self):
+        for p in (1, 2):
+            a = self.args('--presser', str(p))
+            plans = action_tests.full_plan(action_tests.StreamBar, a)
+            steps = [s[2:] for s in next(e for e in plans[p - 1] if e[1] == 'chain')[3] if s[1] in ('op', 'poll')]
+            order = [next(i for i, s in enumerate(steps) if s[:len(want)] == want) for want in (
+                ('menu_state', 'before'), ('menu_open', 'MapMenu'), ('interact_do', p, 'livestream'), ('menu_state', 'during'),
+                ('input_local', 'action', 0xa5, 0), ('menu_state', 'after'))]
+            self.assertEqual(order, sorted(order))
+            self.assertTrue(all((100, 'sector_warp', 3 - p) + action_tests.LiveStream.APART in plan for plan in plans))
+        self.assertIn(action_tests.StreamBar, action_tests.SCENARIOS.values())
+
+
 class ScanHudReportTests(unittest.TestCase):
     def test_scan_events_stay_on_the_scanning_players_screen(self):
         import contextlib

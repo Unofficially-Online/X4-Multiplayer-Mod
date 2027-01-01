@@ -67,7 +67,8 @@ use x4::{Address, Cell, Row, image, tls};
 use super::events::count;
 use super::hangs::{parent_of, runtime_of, told_over};
 use super::{
-    Decides, answers, asks, decides, laid_out, leave, local, looks, mined, moves, persons, roads, told,
+    Decides, answers, asks, decides, laid_out, leave, local, looks, mined, moves, on_ropes, persons, roads,
+    told,
 };
 
 /// X4's function that works out an object's place in a space: the object, the place before and after, the time, the
@@ -434,7 +435,9 @@ fn looks_from(object: usize, other: usize) -> usize {
     if decides(sector) == Decides::Everyone || local::sector_key(other) != sector {
         return object;
     }
-    let ships = [object, other].map(|at| told_over(Address::new(at)));
+    // Nothing was told of what this PC alone has on a rope: for the others it is no ship.
+    let is_told_of = |own: &Address| !on_ropes::is_waiting(runtime_of(*own));
+    let ships = [object, other].map(|at| told_over(Address::new(at)).filter(is_told_of));
     let is_told = |ship: Address| matches!(told::parent_told(ship, sector), Some(Some(_)));
     let Some(space) = local::sector_of(object).filter(|own| ![object, other].contains(&own.value())) else {
         return object;
@@ -458,6 +461,7 @@ extern "C" fn common(
     c: usize,
 ) -> usize {
     let own = if stops & 0xff == 0 { looks_from(object, other) } else { object };
+    let [own, other] = if told::is_outside() { [own, other].map(on_ropes::as_others) } else { [own, other] };
     COMMON.as_c_fn::<CommonFn>()(own, answer, other, stops, a, b, c)
 }
 

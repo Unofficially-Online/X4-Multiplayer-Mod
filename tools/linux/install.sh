@@ -275,13 +275,15 @@ mkdir -p "$bin" "$apps"
 ln -sfn "$data/x4-online" "$bin/x4-online"
 exec_path=$(printf '%s' "$data/x4-online" | sed 's/[\\"`$]/\\&/g')
 desktop="$apps/x4-online.desktop"
+icon=applications-games
+if [ -f "$here/x4-online.png" ] && cp "$here/x4-online.png" "$data/x4-online.png"; then icon="$data/x4-online.png"; fi
 cat > "$desktop.new" <<EOF
 [Desktop Entry]
 Type=Application
 Name=X4 Online
 Comment=Multiplayer for X4: Foundations through Proton (an unofficial fan project)
 Exec="$exec_path"
-Icon=applications-games
+Icon=$icon
 Terminal=false
 Categories=Game;
 X-X4Online-Data=$data

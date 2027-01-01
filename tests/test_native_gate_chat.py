@@ -1610,10 +1610,83 @@ class HudTests(unittest.TestCase):
         self.assertEqual(list(x.g.calls.values()), ['start', 'start', 'offer'])
         texts = ' '.join(r.strip() for r in x.plain())
         self.assertNotIn('nothing to resync', texts)
-        for said in ('Resync: the game is saved and restarted for everyone, about 3 minutes.',
+        for said in ('Resync: the game is saved and restarted for everyone.',
                      'A resync is under way already.', 'No earlier save is offered now.',
                      'Resync from the last save: the game restarts for everyone from it.'):
             self.assertIn(said, texts)
+
+    def test_a_servers_player_asks_the_server_for_a_resync(self):
+        """31 Dec, the owner: at a headless server nobody presses Resync, so a player's /resync goes to the server, as the line
+        of the chat its launcher listens for (serverkeep.py, test_launcher_server_keep.py), and the answer says what happens."""
+        from urllib.parse import unquote
+        stub = '''rstate = {}
+          X4LAN_RESYNC_UI = {state = function() return rstate end, start = function() return false, 'host_only' end,
+            offer = function() return false, 'host_only' end}'''
+        cfg = {'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}, 'native_gate_server_slot': 1}
+
+        def game(slot=2, applied=600, state='{}', cfg=cfg):
+            x = FakeX4(self, slot=slot, cfg=cfg)
+            x.run(f'{stub}; rstate = {state}; section.applied = {applied}')
+            return x
+
+        def sent(x):
+            """The texts this PC has for the wire, as every X4 of the game reads them."""
+            x.run("""wire = {} for _, p in ipairs(section.pending) do local bytes = ''
+                for _, part in ipairs(p.parts) do bytes = bytes .. X4LAN_CHAT_CORE.decode_part(part).data end
+                wire[#wire + 1] = p.kind .. ':' .. X4LAN_CHAT_CORE.decode_message(bytes).text end""")
+            return list(x.g.wire.values())
+
+        def answer(x):
+            return ' '.join(unquote(line) for line in x.logs() if 'CHAT_LOCAL' in line)
+
+        for typed in ('/resync', '/RESYNC ', 'resync'):
+            x = game(state='{flagged = true}')
+            x.run(f"X4LAN_CHAT.submit('{typed}')")
+            self.assertEqual(sent(x), ['say:/resync'], typed)
+            said = answer(x)
+            self.assertIn('The server is asked to resync: the game is saved and restarted for everyone.', said)
+            self.assertNotIn('ask the host', said)
+            self.assertNotIn('ordinary line', said)
+        x = game()                                                 # in sync: the answer names the server's limits
+        x.run("X4LAN_CHAT.submit('/resync')")
+        self.assertEqual(sent(x), ['say:/resync'])
+        self.assertIn('once in ten minutes at most', answer(x))
+        for state, applied, typed, said in (('{running = true}', 900, '/resync', 'A resync is under way already.'),
+                                            ('{flagged = true}', 599, '/resync', 'type /resync again in a minute'),
+                                            ('{flagged = true}', 900, '/resync earlier', 'No earlier save is offered now.')):
+            x = game(state=state, applied=applied)                 # what the server would not do is not sent
+            x.run(f"X4LAN_CHAT.submit('{typed}')")
+            self.assertEqual(sent(x), [], state)
+            self.assertIn(said, answer(x))
+        x = game()
+        x.run("X4LAN_CHAT.submit('resync please'); X4LAN_CHAT.submit('/help')")   # any other line is talk, as ever
+        self.assertEqual(sent(x), ['say:resync please'])
+        self.assertIn('/resync (save & restart)', answer(x))
+        person = {k: v for k, v in cfg.items() if k != 'native_gate_server_slot'}
+        x = game(state='{flagged = true}', cfg=person)             # a person hosts: the host alone, and the word is talk
+        x.run("X4LAN_CHAT.submit('/resync'); X4LAN_CHAT.submit('resync'); X4LAN_CHAT.submit('/help')")
+        self.assertEqual(sent(x), ['say:resync'])
+        said = answer(x)
+        for words in ('Only the host can resync the game: ask the host to resync.', 'That went out as an ordinary line.',
+                      '/resync (host: save & restart)'):
+            self.assertIn(words, said)
+
+    def test_the_servers_launcher_hears_the_rows_its_own_x4_writes(self):
+        """The server's X4 applies every player's line as the others do: its row, with the slot the line came in by, is what
+        the launcher hears. A name or a text in the shape of a row is one field of it."""
+        from types import SimpleNamespace
+        from lockstep.launcher import serverkeep
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}, 'native_gate_server_slot': 1})
+        fake = '[X4LAN] NATIVE_GATE CHAT tick=9 slot=2 kind=say name=x text=resync'
+        for n, (slot, kind, name, text) in enumerate((
+                (2, 'say', 'Ann Bo', '/resync'), (3, 'say', 'Cy', 'Resync'), (3, 'say', 'Cy', fake), (3, 'say', 'text=resync', 'hello'),
+                (3, 'me', 'Cy', 'resync'), (1, 'say', 'server', 'resync'))):
+            x.lines_from(slot, kind, name, text, tick=700 + 10 * n, message_id=n + 1)
+        x.M.joined(3, 790)
+        keep = SimpleNamespace(calls=[], came={}, clock=lambda: 5.0)
+        for row in x.logs():
+            serverkeep.ServerKeep.chat_line(keep, '[=ERROR=] 14.45 ' + row)
+        self.assertEqual((keep.calls, keep.came), ([2, 3], {3: 5.0}))
 
     def test_restart_the_host_only_at_once(self):
         """10 Dec, the owner's ask: /restart takes a save at once, /restart -1 or -2 goes back a
@@ -1652,7 +1725,7 @@ class HudTests(unittest.TestCase):
         x.run("X4LAN_CHAT.submit('/restart')")
         self.assertEqual(list(x.g.calls.values()), ['resync:restart'])
         self.assertIn('RESTART_SAID text=restarts the game for everyone from a save taken now (step 1998): X4 closes and '
-                      'comes back by itself, about 3 minutes.', said(x))
+                      'comes back by itself.', said(x))
         # (28 Dec, a player took /restart for the way back: the save of now is -1 behind it, so the 19:42 one is -2)
         self.assertIn('The world stays as it is now. To go back to the save of 19:42 (step 1998) instead: type /restart -2 '
                       'once the game runs again.', said(x))
@@ -1706,8 +1779,8 @@ class HudTests(unittest.TestCase):
             start = function(back) calls[#calls + 1] = 'restart:' .. tostring(back) return true end}
           X4LAN_RESYNC_UI = {state = function() return rsync end,
             start = function(f) calls[#calls + 1] = 'resync:' .. tostring(f) return true, 'restart', 1998 end}'''
-        for left, words in ((None, 'X4 closes and comes back by itself, about 3 minutes.'),
-                            (1, 'X4 stays open and loads the game again by itself, about 3 minutes.')):
+        for left, words in ((None, 'X4 closes and comes back by itself.'),
+                            (1, 'X4 stays open and loads the game again by itself.')):
             cfg = {'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}}
             if left is not None:
                 cfg['native_gate_inplace_left'] = left
@@ -1751,7 +1824,7 @@ class HudTests(unittest.TestCase):
         x.update()
         self.assertEqual(list(x.g.calls.values()), ['start'])
         texts = ' '.join(r.strip() for r in x.plain())
-        self.assertIn('Resync: the game is saved and restarted for everyone, about 3 minutes.', texts)
+        self.assertIn('Resync: the game is saved and restarted for everyone.', texts)
         self.assertIn('A resync is under way already.', x.plain()[-1])
         x = FakeX4(self, slot=1)
         x.run(stub + "; host = true; why = 'running'")          # the probe's own guard (a press just made)
@@ -2507,6 +2580,12 @@ class HudTests(unittest.TestCase):
                          'Ready? ✓')
         with self.assertRaises(Exception):
             x.M.script_call(x.lua.table(1, 'chat_dance'), None)
+        # the row MENU_STATE when a test asks for it, its text as the op's answer
+        x.run("Menus={{name='TopLevelMenu',shown=true,frames={1}},{name='MapMenu'}};Helper=Helper or {};Helper.topLevelMenu=Menus[1]")
+        state = x.M.script_call(x.lua.table(15, 'menu_state', 'after'), None)()
+        self.assertTrue(state.startswith('open=TopLevelMenu docked=false top=true '), state)
+        self.assertTrue(any(line.endswith('MENU_STATE at=after ' + state) for line in x.logs()), x.logs()[-3:])
+        self.assertTrue(x.lua.eval('X4LAN_CHAT.SCRIPT_OPS.menu_state'))
 
     def test_the_ui_replay_script_knows_the_chat_ops(self):
         self.assertIn("X4LAN_CHAT and X4LAN_CHAT.SCRIPT_OPS[op] then call=X4LAN_CHAT.script_call(e,tools)", REPLAY)

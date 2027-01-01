@@ -77,6 +77,8 @@ enum { OWN_SNAP_REST_OFF = OWN_SNAP_GLIDE_WRECK + 1, OWN_SNAP_REST_BODY, OWN_SNA
 enum { OWN_SNAP_HULL_ON = OWN_SNAP_REST_NOT + 1, OWN_SNAP_HULL_NOT };
 /* And for a ship that is out of its dock and has had no order yet: it has the controller of its way out, or it could not. */
 enum { OWN_SNAP_GLIDE_OUT = OWN_SNAP_HULL_NOT + 1, OWN_SNAP_GLIDE_OUT_NOT };
+/* And for a thing that was told inside of a ship and hangs in a zone here (rests_of.h): it moves on. */
+enum { OWN_SNAP_REST_INSIDE = OWN_SNAP_GLIDE_OUT_NOT + 1 };
 static void (*own_snap_glide_did)(int32_t) = x4sown_glides_did;
 /* Why a ship did not get the controller of its way out, added up: what moves it here does not give way; its owner has it in another
  * place; it is not whole; X4 gave it none. */

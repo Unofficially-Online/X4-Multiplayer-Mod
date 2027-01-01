@@ -335,10 +335,12 @@ fn an_end_some_time_from_now_is_told_once_the_others_have_the_thing() {
 /// A crossing X4 asked for before the ship crossed is of the sector it left; one it asks for later counts.
 #[test]
 fn an_old_crossing_is_not_heard() {
-    leave::note_crossed(77, 100.5);
+    leave::note_crossed(77, 100.5, 41);
     assert!(leave::has_crossed(77, 100.0) && leave::has_crossed(77, 100.5));
     assert!(!leave::has_crossed(77, 100.6) && !leave::has_crossed(78, 100.0));
     assert!(!leave::has_crossed(77, 0.0), "the flight's own, asked for and delivered in this step");
+    assert!(leave::crossed_since(77, 41) && !leave::crossed_since(77, 42) && !leave::crossed_since(78, 0));
+    assert!(!leave::crossed_since(0, 0), "what has no name");
 }
 
 /// X4 kills one step behind the record: in both steps the victim stays where the record put it, and only it.

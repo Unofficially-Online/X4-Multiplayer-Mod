@@ -9,6 +9,7 @@ use super::scan;
 use super::state::STATE;
 use super::suit_state;
 use super::types::{CREATING, TICK_MAX};
+use crate::perf::sector_owner::arrivals;
 
 /// Arm with the respawn delay in ticks (0: a dead slot stays dead) and the suit rule, the pins and images
 /// first; an armed module answers again only for the same values. False: refused (pilot stock's why).
@@ -105,6 +106,7 @@ pub fn ship(k: u32, runtime: u64) -> bool {
     if c_api::armed() == 0 || k == 0 || k > c_api::slot_count() || runtime == 0 {
         return false;
     }
+    arrivals::has_ship(k, runtime);
     if c_api::slot_state(k) != CREATING || c_api::respawn_id(k) != 0 {
         return false;
     }

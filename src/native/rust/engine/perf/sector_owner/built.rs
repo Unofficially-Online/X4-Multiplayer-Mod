@@ -368,10 +368,12 @@ pub(crate) fn prepared() -> bool {
         && stores::prepared()
         && traffic::prepared()
         && launched::prepared()
+        && super::home_hears::prepared()
         && launch_over::prepared()
         && launch_ends::prepared()
         && super::passes_end::prepared()
         && super::touched::prepared()
+        && super::sign_bodies::prepared()
         && region_things::prepared()
         && drops::prepared()
         && super::chipped::prepared()
@@ -608,6 +610,14 @@ fn go_on(slot: Address, time: f64) -> u64 {
     progress_of(slot)
 }
 
+/// A stage goes on that no other PC knows of.
+static GOES_ALONE: AtomicBool = AtomicBool::new(false);
+
+/// See `GOES_ALONE`.
+pub(super) fn is_alone() -> bool {
+    GOES_ALONE.load(Relaxed)
+}
+
 /// X4 looks at the slots of a station once for each time: at `time`, when it has `looked` at them before, or never (below 0).
 pub(super) fn looks(looked: f64, time: f64, is_forced: bool) -> bool {
     is_forced || looked <= NONE || looked < time
@@ -705,7 +715,8 @@ fn look(station: Address, time: f64, is_own: bool) {
             TOLD.fetch_add(1, Relaxed);
             continue;
         }
-        let after = go_on(slot, due);
+        GOES_ALONE.store(true, Relaxed);
+        let after = guard::finally(|| go_on(slot, due), || GOES_ALONE.store(false, Relaxed));
         BY_ITSELF.fetch_add(1, Relaxed);
         if let Some(key) = key_of(slot).filter(|_| is_idle(after)) {
             OWN.remove(key);

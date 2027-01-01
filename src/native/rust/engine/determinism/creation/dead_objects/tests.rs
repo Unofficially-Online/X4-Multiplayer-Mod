@@ -7,7 +7,7 @@ use x4::{Address, registry};
 
 use super::told::clean;
 use super::words::HANDED;
-use super::{DEAD, DEAD_MARK, NOW, ON, SWITCHED, is_gone, read};
+use super::{DEAD, DEAD_MARK, NOW, ON, SWITCHED, is_gone, is_gone_but, read};
 use core::sync::atomic::Ordering::Relaxed;
 
 /// An event's word whose second value is an object X4 was handed.
@@ -88,9 +88,23 @@ fn who_is_gone() {
     assert_eq!(gone, [false, false, false, true]);
 }
 
-/// A story's actor whom no cue holds any longer is nobody once dead and off the world, as everybody is. Held or not, who
-/// lives or still has a place is found. That a dead one is found while a cue holds them is not shown here: the rule then
-/// asks X4's image for the two classes of actors, and a unit test has none.
+/// A story's actor who died with the ship a script ended speaks later: nobody only once the cue has let go. A count
+/// alone is not enough, for X4 holds ships and rocks so, too.
+#[test]
+fn an_actor_whom_a_cue_holds_is_not_gone() {
+    const ACTORS: [usize; 2] = [0x1_4000_1000, 0x1_4000_2000];
+    let [person, voice] = ACTORS;
+    let gone = [(person, 1), (voice, 1), (person, 0), (voice, 0), (person + 8, 1)].map(|(class, holds)| {
+        let object = Object::new(0x7a_5678, true, 0);
+        object.at().store_plain::<usize>(class);
+        object.at().offset(component::HOLD_COUNT).store_plain::<i32>(holds);
+        is_gone_but(object.at(), || ACTORS.map(Address::new))
+    });
+    assert_eq!(gone, [false, false, true, true, true]);
+}
+
+/// An actor whom no cue holds any longer is nobody once dead and off the world, as everybody is. Held or not, who lives or
+/// still has a place is found. X4 is not asked for its classes of actors then: here it would end the test.
 #[test]
 fn an_actor_whom_no_cue_holds_is_gone() {
     let gone = [(true, 0, 0), (false, 0, 1), (false, 7, 1), (true, 7, 1)].map(|(is_dead, parent, holds)| {

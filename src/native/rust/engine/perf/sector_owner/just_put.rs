@@ -19,6 +19,19 @@
 //! lay more than a centimetre (or a centimetre a second) elsewhere, each PC its own; above 0 says that this was needed.
 //! `sown_jt_full` must stay 0. In a test's log each such shot has a part in the row SECTOR_OWNER_SHOT: the gun, its level, 1 if X4
 //! would have asked the copy, where it begins, and where it would have by the copy.
+//! A WRECK IS ASKED SO IN EVERY STEP, whoever aims at it. MEASURED (row 561, fightin1-0595w10-1, both whole logs): player 2's
+//! guns were locked on a fighter they had just shot; from 2,229 on the point they aimed at was another one on each PC, in every
+//! step, while the wreck itself stood at one place on both, to the last bit, in 2,241. MEASURED in wreckaim561-0595wt1, with this
+//! cure and the row SECTOR_OWNER_AIM: the copies of such a wreck stayed elsewhere than the wreck, in 938 steps of 1,175 on one PC
+//! and in 81 of 1,264 on the other, and were unlike on the two in 936; the simulation had it at one place in all of them, and
+//! from the opening on the point X4 gave the first gun was alike in all, too. That game parted all the same, in 2,506: there
+//! player 2 took the aim into their own hands, and the test whether they point near enough to the wreck for the assist
+//! (`pilot_aim`, `cone_compute`) asks X4 by itself. It hears the same from here now (`of_a_wreck`), in every session. A wreck
+//! moves by a formula from a moment all PCs have (`adrift`), so what the simulation says of it is the same everywhere.
+//! `sown_jt_wrecks`: questions about one, and `sown_jt_wrecks_apart`, those whose copy was not that to the last bit: each PC its
+//! own, above 0 says that this was needed. Not covered: a gun or an engine that hangs on a wreck as the target, for only the
+//! thing itself is asked whether it is a wreck.
+//! `X4MP_WRECK_PLACE=0`, for the red game: X4's own answers for wrecks, counted all the same. The same on every PC.
 //! `X4MP_SHOT_PLACE=0`: X4's own answers, counted all the same, for a counter-proof. The same on every PC.
 //! Not covered: a bomb a player throws in those steps (`pilot_bomb` checks the bytes of its throw anew for each session); a ship
 //! put right by a look (`equal`); whether the gun may shoot at all, which goes by its level: the row says it.
@@ -31,7 +44,7 @@ use x4::{Address, Cell, Row, gate, lockstep, net, tls};
 use super::attention::{chain, runtime_of};
 use super::events::count;
 use super::wanted::x4s;
-use super::{Decides, asks, decides, leave, local, wrote};
+use super::{Decides, asks, decides, leave, local, undone, wrote};
 
 /// X4's question for the place of a thing in a space, by the copies: the thing, the pose that goes along and is the answer, the
 /// space, whether other ways up are looked at.
@@ -53,6 +66,8 @@ pub(super) const SHOT: u32 = 0x3e_2120;
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SHOT_PLACE";
+/// The switch for wrecks.
+const WRECK_SWITCH: &CStr = c"X4MP_WRECK_PLACE";
 /// So many steps behind a put, as for the aim of a player's guns (`ship_place_resolve`).
 const STEPS: u64 = 4;
 /// Ships and sectors put in so many steps, at most.
@@ -121,7 +136,7 @@ const fn is_behind(put: u64, tick: u64) -> bool {
 
 /// A place and three turned rows, or a speed, with X4's aligned stores.
 #[repr(C, align(16))]
-struct Aligned([f32; 16]);
+pub(super) struct Aligned([f32; 16]);
 
 impl Aligned {
     /// Where it is, for X4.
@@ -130,7 +145,7 @@ impl Aligned {
     }
 
     /// Its first three numbers.
-    const fn spot(&self) -> [f32; 3] {
+    pub(super) const fn spot(&self) -> [f32; 3] {
         [self.0[0], self.0[1], self.0[2]]
     }
 }
@@ -157,6 +172,12 @@ impl Shot {
 
 /// The switch is on.
 static IS_ON: AtomicBool = AtomicBool::new(true);
+/// See `WRECK_SWITCH`.
+static WRECKS_ON: AtomicBool = AtomicBool::new(true);
+/// See the head: `sown_jt_wrecks`
+static WRECKS: AtomicU64 = AtomicU64::new(0);
+/// and `_apart`.
+static WRECKS_APART: AtomicU64 = AtomicU64::new(0);
 /// What was put.
 static PUT: Puts<MOST> = Puts::new();
 /// The shots of this step,
@@ -186,9 +207,11 @@ pub(super) fn forget() {
     let mut text = [0; 4];
     let length = net::environment_variable(SWITCH, &mut text);
     IS_ON.store(!(length == 1 && text[0] == b'0'), Relaxed);
+    let length = net::environment_variable(WRECK_SWITCH, &mut text);
+    WRECKS_ON.store(!(length == 1 && text[0] == b'0'), Relaxed);
     PUT.clear();
     NOW.store(0, Relaxed);
-    for own in [&PUTS, &ASKED, &ELSEWHERE, &BEGUN, &SUM, &EARLY, &FULL, &STEP] {
+    for own in [&PUTS, &ASKED, &ELSEWHERE, &BEGUN, &SUM, &EARLY, &FULL, &STEP, &WRECKS, &WRECKS_APART] {
         own.store(0, Relaxed);
     }
 }
@@ -199,6 +222,31 @@ pub(super) fn puts(runtime: u64) {
     if !PUT.add(runtime, gate::tick()) {
         count(&FULL);
     }
+}
+
+/// Why the simulation is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// One of the two was put lately,
+    Put,
+    /// or one of them is a wreck.
+    Wreck,
+}
+
+/// Whether the simulation is asked, and why, where one of the two is a wreck or not, and was put lately or not. None: X4 goes on
+/// by itself.
+pub(super) fn why(is_wreck: bool, is_put: bool) -> Option<Why> {
+    if is_put { Some(Why::Put) } else { is_wreck.then_some(Why::Wreck) }
+}
+
+/// The game time and why, when the simulation is asked where the first of `ends` is in the second, and the step asks; what a
+/// picture
+/// asks is about the picture.
+fn time_and_why(ends: [Address; 2]) -> Option<(f64, Why)> {
+    let is_wreck = |own: &Address| !own.is_null() && undone::is_wreck(*own);
+    let is_wreck = super::requested() && !gate::on_hud_thread() && ends.iter().any(is_wreck);
+    let why = why(is_wreck, time_behind(ends).is_some())?;
+    Some((tls::block_load::<f64>(thread_state::GAME_TIME)?, why))
 }
 
 /// The game time, when one of the two at `ends` was put lately and the step asks; what a picture asks is about the picture.
@@ -219,24 +267,84 @@ pub(super) fn are_apart(a: [f32; 3], b: [f32; 3]) -> bool {
 
 /// One question behind a put: `copies` and `lives` give the two answers, each into what it is given, which begins as `own`. The
 /// answer that counts, X4's by its copies with the switch off.
-fn asked(own: [f32; 16], copies: impl FnOnce(Address), lives: impl FnOnce(Address)) -> [f32; 16] {
+fn asked(
+    own: [f32; 16],
+    why: Why,
+    copies: impl FnOnce(Address),
+    lives: impl FnOnce(Address),
+) -> [f32; 16] {
     let [mut copy, mut live] = [Aligned(own), Aligned(own)];
     copies(copy.at());
     lives(live.at());
-    count(&ASKED);
-    if are_apart(copy.spot(), live.spot()) {
-        count(&ELSEWHERE);
+    let is_on = match why {
+        Why::Put => {
+            count(&ASKED);
+            if are_apart(copy.spot(), live.spot()) {
+                count(&ELSEWHERE);
+            }
+            &IS_ON
+        }
+        Why::Wreck => {
+            count(&WRECKS);
+            if copy.spot().map(f32::to_bits) != live.spot().map(f32::to_bits) {
+                count(&WRECKS_APART);
+            }
+            &WRECKS_ON
+        }
+    };
+    if is_on.load(Relaxed) { live.0 } else { copy.0 }
+}
+
+/// Where `thing` is in `space`, by the copies and at the game time `now`. For a row.
+pub(super) fn places(thing: Address, space: Address, now: f64) -> [Aligned; 2] {
+    let mut own = [0.0; 16];
+    [own[4], own[9], own[14]] = [1.0; 3];
+    let [mut copy, mut live] = [Aligned(own), Aligned(own)];
+    x4s::<PlaceFn>(PLACE)(thing, copy.at(), space, 0);
+    component::function::TRANSFORM_RELATIVE_TO.as_c_fn::<LivePlaceFn>()(thing, live.at(), now, space, 0);
+    [copy, live]
+}
+
+/// How fast it is there, the same two.
+pub(super) fn speeds(thing: Address, space: Address, now: f64) -> [Aligned; 2] {
+    let [mut copy, mut live] = [Aligned([0.0; 16]), Aligned([0.0; 16])];
+    x4s::<SpeedFn>(SPEED)(thing, copy.at(), space, 0, 0);
+    let twin = component::proposed::function::VELOCITY.as_c_fn::<LiveSpeedFn>();
+    twin(thing, live.at(), now, space, 0, 0, Address::NULL);
+    [copy, live]
+}
+
+/// The aim of a player's own guns asks for the place of `thing` by itself (`pilot_aim`), and X4 says `copy`: when that is a
+/// wreck, what
+/// the simulation says, `live`. None: X4's answer counts.
+pub(crate) fn of_a_wreck(
+    thing: Address,
+    copy: &[f32; 16],
+    live: impl FnOnce() -> Option<[f32; 16]>,
+) -> Option<[f32; 16]> {
+    if !undone::is_wreck(thing) {
+        return None;
     }
-    if IS_ON.load(Relaxed) { live.0 } else { copy.0 }
+    told_of_a_wreck(copy, live()?, WRECKS_ON.load(Relaxed))
+}
+
+/// `live` in the place of `copy`, when the switch `is_on`, and it is counted.
+pub(super) fn told_of_a_wreck(copy: &[f32; 16], live: [f32; 16], is_on: bool) -> Option<[f32; 16]> {
+    count(&WRECKS);
+    if copy.iter().zip(&live).take(3).any(|(own, other)| own.to_bits() != other.to_bits()) {
+        count(&WRECKS_APART);
+    }
+    is_on.then_some(live)
 }
 
 /// A gun, a missile or a hit asks where `thing` is in `space`. In a step any thread of the guns.
 pub(super) extern "C" fn on_place(thing: Address, out: Address, space: Address, others: u8) -> usize {
     let x4 = x4s::<PlaceFn>(PLACE);
-    let Some(now) = time_behind([thing, space]) else { return x4(thing, out, space, others) };
+    let Some((now, why)) = time_and_why([thing, space]) else { return x4(thing, out, space, others) };
     let twin = component::function::TRANSFORM_RELATIVE_TO.as_c_fn::<LivePlaceFn>();
     let answer = asked(
         out.load_plain::<[f32; 16]>(),
+        why,
         |to| _ = x4(thing, to, space, others),
         |to| _ = twin(thing, to, now, space, others),
     );
@@ -253,13 +361,16 @@ pub(super) extern "C" fn on_speed(
     alone: u8,
 ) -> usize {
     let x4 = x4s::<SpeedFn>(SPEED);
-    let Some(now) = time_behind([thing, space]) else { return x4(thing, out, space, others, alone) };
+    let Some((now, why)) = time_and_why([thing, space]) else {
+        return x4(thing, out, space, others, alone);
+    };
     let twin = component::proposed::function::VELOCITY.as_c_fn::<LiveSpeedFn>();
     // Two threes, how fast it goes and how fast it turns, each with a fourth number.
     let mut own = [0.0; 16];
     own[..8].copy_from_slice(&out.load_plain::<[f32; 8]>());
     let answer = asked(
         own,
+        why,
         |to| _ = x4(thing, to, space, others, alone),
         |to| _ = twin(thing, to, now, space, others, alone, Address::NULL),
     );
@@ -279,11 +390,11 @@ pub(super) extern "C" fn on_ahead(
     by_copy: u8,
 ) -> usize {
     let x4 = x4s::<ShotFn>(SHOT);
-    if by_copy == 0 || time_behind([thing, space]).is_none() {
-        return x4(thing, out, space, time, speed, by_copy);
-    }
+    let why = time_and_why([thing, space]).filter(|_| by_copy != 0);
+    let Some((_, why)) = why else { return x4(thing, out, space, time, speed, by_copy) };
     let answer = asked(
         out.load_plain::<[f32; 16]>(),
+        why,
         |to| _ = x4(thing, to, space, time, speed, 1),
         |to| _ = x4(thing, to, space, time, speed, 0),
     );
@@ -364,4 +475,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_jt_apart", ELSEWHERE.load(Relaxed)).u64("sown_jt_shots", BEGUN.load(Relaxed));
     row.hex_u64("sown_jt_sum", SUM.load(Relaxed)).u64("sown_jt_full", FULL.load(Relaxed));
     row.u64("sown_jt_early", EARLY.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_jt_wrecks", WRECKS.load(Relaxed)).u64("sown_jt_wrecks_apart", WRECKS_APART.load(Relaxed));
 }

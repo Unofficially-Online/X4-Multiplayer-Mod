@@ -29,6 +29,7 @@ use super::types::{
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
 use super::{leavers, leavers_alone, posts_keep, sleep, thrown, writes_probe};
+use crate::determinism::navigation::path_transforms::places_kept;
 use crate::perf::pipe_path::{early, update_marks};
 use crate::perf::sector_owner::paused::{self, HELD};
 use crate::perf::sector_owner::spent;
@@ -495,6 +496,7 @@ pub fn work(t: Address) -> u32 {
     let saved = ThreadContext::save(tls);
     let (ran, hinted, stats, watch) = guard::finally(
         || {
+            places_kept::begin();
             let mut watch = Watch::begin(q0);
             let mut local_ran = 0u32;
             let mut local_hinted = 0i64;
@@ -550,6 +552,7 @@ pub fn work(t: Address) -> u32 {
             (local_ran, local_hinted, local_stats, Some(watch))
         },
         || {
+            places_kept::end();
             if ctx.lean {
                 c_api::hint_clear();
             }

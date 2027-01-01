@@ -12,6 +12,9 @@
 //! so that they got a new one everywhere; `sown_pm_sum`, a number of all that. `sown_pm_strange`: X4 could not be asked, or said
 //! what it never says; the goal is 0. Each PC's own: `sown_pm_made`, models made here; `sown_pm_steered`, ships, those of X4's
 //! pilots too, whose byte was the other way round here.
+//! A PLAYER WHO IS ABOARD AND NOT AT THE HELM: X4's pilot flies the ship, and nobody asks for a player's choice. It gets the model that
+//! was told, as any other ship (session/own_snap/steers_of.h, where the fault is MEASURED). `sown_pm_crew`: ships that got one so, each
+//! PC's own, above 0 THE CASE CAME AND THIS STANDS. `X4MP_CREW_MODEL=0`, the same on every PC: they keep their own, as before.
 //! THE LOOKS BEFORE A SECTOR OPENS COMPARE THAT BYTE, TOO, of every ship (session/own_snap/sums.h, `own_snap_forced_of`, where the
 //! fault is told). A ship that is otherwise in it is put again as the others are, and its record has it. `sown_pm_looked`, each PC's
 //! own: ships whose byte was the other way round here when a look had them put. `X4MP_LOOK_STEERED=0`: no look compares it, as
@@ -54,8 +57,14 @@ static STRANGE: AtomicU64 = AtomicU64::new(0);
 static MADE: AtomicU64 = AtomicU64::new(0);
 /// `sown_pm_steered`
 static STEERED: AtomicU64 = AtomicU64::new(0);
+/// `sown_pm_crew`
+static CREW: AtomicU64 = AtomicU64::new(0);
 /// and `sown_pm_looked`.
 static LOOKED: AtomicU64 = AtomicU64::new(0);
+/// See the head.
+const CREW_SWITCH: &CStr = c"X4MP_CREW_MODEL";
+/// See `CREW_SWITCH`.
+static BY_CREW: AtomicBool = AtomicBool::new(true);
 
 /// See the head.
 const SWITCH: &CStr = c"X4MP_LOOK_STEERED";
@@ -79,13 +88,14 @@ pub(super) fn forget() {
         if net::environment_variable(switch, &mut text) == 1 { text[0] } else { 0 }
     };
     LOOKS.store(says(SWITCH) != b'0', Relaxed);
+    BY_CREW.store(says(CREW_SWITCH) != b'0', Relaxed);
     let whose = match says(TEST) {
         b'1' => 1,
         b'2' => ALL,
         _ => 0,
     };
     TESTS.store(whose, Relaxed);
-    let all = [&ASKED, &ANEW, &SUM, &STRANGE, &MADE, &STEERED, &LOOKED, &GAP];
+    let all = [&ASKED, &ANEW, &SUM, &STRANGE, &MADE, &STEERED, &CREW, &LOOKED, &GAP];
     all.into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
@@ -114,6 +124,13 @@ fn chosen(object: usize, key: u64, told: i32) -> i32 {
         Relaxed,
     );
     own
+}
+
+/// The ship at `object`, which a player is in and whose model is another one than was told, has nobody at its helm: it gets the told one.
+fn by_crew(object: usize) -> bool {
+    let is_one = BY_CREW.load(Relaxed) && level::pilot_of(Address::new(object)) == 0;
+    CREW.fetch_add(is_one.into(), Relaxed);
+    is_one
 }
 
 /// What one state found otherwise here.
@@ -159,7 +176,7 @@ pub(super) fn player_fields(row: &mut Row<'_>) {
     row.hex_u64("sown_pm_sum", SUM.load(Relaxed));
     row.u64("sown_pm_strange", STRANGE.load(Relaxed));
     row.u64("sown_pm_made", MADE.load(Relaxed));
-    row.u64("sown_pm_steered", STEERED.load(Relaxed));
+    row.u64("sown_pm_steered", STEERED.load(Relaxed)).u64("sown_pm_crew", CREW.load(Relaxed));
 }
 
 /// For session/own_snap/steers_of.h, drives_of.h and sums.h.
@@ -167,6 +184,7 @@ mod to_c {
     x4::c_api_function! {
         [] x4sown hands_model(object: usize, key: u64, told: i32) -> i32 = super::chosen(object, key, told)
     }
+    x4::c_api_function! { [] x4sown hands_none(object: usize) -> i32 = i32::from(super::by_crew(object)) }
     x4::c_api_function! { [] x4sown hands_put(models: u64, steered: u64) = super::put(models, steered) }
     x4::c_api_function! { [] x4sown hands_look() -> i32 = i32::from(super::LOOKS.load(super::Relaxed)) }
 }

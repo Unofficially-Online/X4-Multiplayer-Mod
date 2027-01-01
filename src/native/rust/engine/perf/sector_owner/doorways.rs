@@ -68,18 +68,28 @@
 //! So whoever waits at a part that goes on to nothing, while no event that begins a motion is on its way to the thing, is thrown
 //! away, as X4 does it, in every step that sees to the doors. `sown_dw_strays`, in `PERF_SINCE`: how many, each PC's own, above 0
 //! says that this was needed; `sown_dw_stray`: the key of the last thing, and two digits of which of its parts.
+//! A DOOR IN A THING ITS PLAYER IS NOT IN IS IN NO NUMBER EITHER (row 577). X4 has two ways into a player's list: a room or a module of
+//! what that player is in, and a room with a locked door, in the moment somebody comes near it (0x76e6a0, 0x73b8e0), which then
+//! stays as long as its thing is near (0x739a80; READING). The second hangs on when each PC had somebody near there. MEASURED
+//! (yardmaimed-0595w14-2, both logs): two corridors of a destroyer, five doors, all shut, were in a list on player 2's PC in all 30
+//! looks from 4,173 to 4,988, and never on player 1's. The sector had opened meanwhile, `_seen` was 10 and 20 from 5,000 on, and the
+//! destroyer was posed in three steps more on one PC, so `sown_np_sum` and `sown_ie_sum` were unlike as well. Now such a door counts
+//! in `_aside`, and the thing it is in counts in the numbers of its bodies in the step all PCs pose it in (`is_only_beside`).
+//! Nothing else is done to it than before. In the log of a test a line `D`, the key and `.1` for each thing that is posed and has
+//! rooms with a locked door: for each room two digits of how near X4 has somebody to what it is in, and two to the room itself.
 //! In the log of a test a line `D` for each thing with such a door: what moves its parts, with two digits of when that began and
 //! two of what it does now and next; and from 1000 on the doors in the lists, with what each does.
 //! Not covered: a door that opens on every PC and is just on its way in the first step: it jumps to its end, once.
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::activation_state_listener::proposed::function::ON_STATE;
+use x4::data::class_id;
 use x4::data::player::proposed::function::UPDATE_TRIGGERS;
 use x4::data::sequence_control_unit::{global::VTABLE as UNIT_CLASS, slot::NEXT_STATE};
 use x4::guard::{Filter, catch};
 use x4::{Address, Cell, Row, image, lockstep};
 
-use super::attention::{self, are_together, chain, runtime_of};
+use super::attention::{self, are_together, chain, here, parent_of, runtime_of};
 use super::events::count;
 use super::fences::{self, BEGINS, END, FIRST, NEXT, NOW, OVER, UNIT};
 use super::poses::{self, Waiting};
@@ -153,10 +163,19 @@ const LETTER: u8 = b'D';
 /// and what stands above a door's number in it.
 const DOOR: u64 = 0x1000;
 
+/// What stands behind the key and a dot in the line for rooms with a locked door,
+const LOCKED_LINE: u8 = 1;
+/// and where a room has how many such groups of doors it has (0x76e6a0).
+const LOCKED: usize = 0x2f8;
+/// X4's class of rooms.
+const ROOM: i32 = 0x54;
+
 /// The things of this step.
 static ALL: [Cell<Address>; THINGS] = [const { Cell::new(Address::NULL) }; THINGS];
 /// What has a door in or on it that X4 looked at a moment ago.
 static AROUND: Around = Around::new();
+/// The same of doors no player is at whose list has them: one PC alone may have those.
+static BESIDE: Around = Around::new();
 /// Doors that were looked at,
 static SEEN: AtomicU64 = AtomicU64::new(0);
 /// which, and whether they stood open,
@@ -373,10 +392,12 @@ fn is_quiet(thing: Address) -> bool {
     !fences::hearers(thing).any(|own| waits(own, ends)) && !(0..WAITERS as usize).any(awaited)
 }
 
-/// `visit` is given each door in the lists of `players`, and its thing.
-fn each_door(players: impl Iterator<Item = Address>, mut visit: impl FnMut(Address, Address)) {
+/// `visit` is given each door in the lists of `players`: whose, its thing, and the door.
+fn each_door(players: impl Iterator<Item = Address>, mut visit: impl FnMut(Address, Address, Address)) {
     for player in players {
-        let all = catch(Filter::AccessViolation, || door_locks::walk(player, &mut visit));
+        let all = catch(Filter::AccessViolation, || {
+            door_locks::walk(player, |thing, door| visit(player, thing, door))
+        });
         LEFT.fetch_add(u64::from(!matches!(all, Ok(Some(_)))), Relaxed);
     }
 }
@@ -385,6 +406,20 @@ fn each_door(players: impl Iterator<Item = Address>, mut visit: impl FnMut(Addre
 /// station by one PC's word.
 fn is_everybodys(thing: Address) -> bool {
     decides(local::sector_key(thing.value())) == Decides::Everyone && !underway::is_by(thing)
+}
+
+/// X4 has the doors of `thing` in the list of `player` for what that player is in, and not only for a locked one: it takes the first
+/// object around them, and all in that.
+fn is_by_place(player: Address, thing: Address) -> bool {
+    let is_object =
+        |own: &Address| own.component().and_then(|at| at.is_class(class_id::proposed::OBJECT as i32));
+    let its = parent_of(player).and_then(|room| chain(room).find(|own| is_object(own) == Some(true)));
+    its.is_some_and(|its| chain(thing).any(|own| own == its))
+}
+
+/// `thing` is in a place of everybody's, and none of `players` is in what it belongs to: see the head.
+fn is_beside(thing: Address, mut players: impl Iterator<Item = Address>) -> bool {
+    is_everybodys(thing) && !players.any(|own| is_by_place(own, thing))
 }
 
 /// The motions of `thing` are over at `now` (`settle`), and are counted in `of`, too.
@@ -456,12 +491,23 @@ impl Around {
 
 /// The step `tick` begins here: whether what X4 looked at a moment ago is still to be seen to in it.
 pub(super) fn goes_on(tick: u64) -> bool {
-    AROUND.goes_on(tick)
+    let [around, beside] = [&AROUND, &BESIDE].map(|own| own.goes_on(tick));
+    around || beside
 }
 
 /// The live `own` has such a door in or on it: its bodies are posed in this step.
 pub(super) fn has_after(own: Address) -> bool {
-    AROUND.is_any() && AROUND.has(runtime_of(own))
+    [&AROUND, &BESIDE].into_iter().any(|all| all.is_any() && all.has(runtime_of(own)))
+}
+
+/// Of what `has_after` says yes to: only doors are meant that one PC alone may have in a list, so another PC may not pose it.
+pub(super) fn is_only_beside(own: Address) -> bool {
+    BESIDE.is_any() && is_of_one(&AROUND, &BESIDE, runtime_of(own))
+}
+
+/// What has this runtime ID is among those `beside`, and not among those `around`.
+pub(super) fn is_of_one(around: &Around, beside: &Around, runtime: u64) -> bool {
+    beside.has(runtime) && !around.has(runtime)
 }
 
 /// The same, and another step comes in which motions there are over at once: until then its parts may stand elsewhere on each PC.
@@ -477,14 +523,14 @@ pub(super) fn rest<P: Iterator<Item = Address>>(
     later: impl Fn(Address) -> bool,
 ) {
     let used = AtomicUsize::new(0);
-    let note = |thing: Address, door: Address| {
+    let note = |player: Address, thing: Address, door: Address| {
         let is_there = there(thing).is_some();
         if !is_there && !has_after(thing) {
             return;
         }
         let key = leave::key_by_all(runtime_of(thing)).unwrap_or(0);
         let is_open = is_open(door.offset(DOES).load_plain::<u32>());
-        if is_there && is_everybodys(thing) {
+        if is_there && is_everybodys(thing) && is_by_place(player, thing) {
             count(&SEEN);
             SUM.fetch_add(lockstep::mix(lockstep::mix(DOMAIN ^ key) ^ u64::from(is_open)), Relaxed);
         } else if is_there {
@@ -508,7 +554,7 @@ pub(super) fn rest<P: Iterator<Item = Address>>(
     let quiet = Cell::new((Address::NULL, false));
     let arrive = |is_done: bool| {
         quiet.set((Address::NULL, false));
-        each_door(players(), |thing, door| {
+        each_door(players(), |player, thing, door| {
             let turn = there(thing);
             if turn.is_none() && !has_after(thing) {
                 return;
@@ -523,7 +569,8 @@ pub(super) fn rest<P: Iterator<Item = Address>>(
                 arrives(door, to);
                 count(&ARRIVED);
             }
-            if is_done && turn.is_some_and(|turn| turn.is_last) && is_everybodys(thing) {
+            let counts = || is_everybodys(thing) && is_by_place(player, thing);
+            if is_done && turn.is_some_and(|turn| turn.is_last) && counts() {
                 let key = leave::key_by_all(runtime_of(thing)).unwrap_or(0);
                 STATE.fetch_add(lockstep::mix(lockstep::mix(!DOMAIN ^ key) ^ u64::from(to)), Relaxed);
             }
@@ -551,11 +598,11 @@ pub(super) fn rest<P: Iterator<Item = Address>>(
             Some(Do::Waits) if !ship_of(thing).is_some_and(&later) => {
                 ends(thing, now, &OVER_HERE, players());
             }
-            Some(own) => {
+            Some(own) if !is_beside(thing, players()) => {
                 count(&SLIDES);
                 LATER.fetch_add((own == Do::Waits).into(), Relaxed);
             }
-            None => {}
+            _ => {}
         }
     }
     let firsts = || all.iter().map(Cell::get).filter(|&thing| its(thing) == Some(Do::Looks));
@@ -563,8 +610,10 @@ pub(super) fn rest<P: Iterator<Item = Address>>(
         arrive(false); // X4 looks only at a door that has arrived
         looks(players());
         for thing in firsts() {
-            LOOKED.fetch_add(is_everybodys(thing).into(), Relaxed);
-            AROUND.sees_to(chain(thing).take_while(|&own| !attention::is_space(own)).map(runtime_of));
+            let is_beside = is_beside(thing, players());
+            LOOKED.fetch_add((!is_beside && is_everybodys(thing)).into(), Relaxed);
+            let all = if is_beside { &BESIDE } else { &AROUND };
+            all.sees_to(chain(thing).take_while(|&own| !attention::is_space(own)).map(runtime_of));
         }
     }
     arrive(true);
@@ -580,7 +629,7 @@ fn name(thing: Address, players: impl Iterator<Item = Address>) {
         let all = (0..IN_LINE).filter_map(|at| mover(thing, at, class).map(|its| (at as u64, word(its))));
         all.for_each(|(at, word)| write(at, word.into()));
         let mut number = DOOR;
-        each_door(players, |own, door| {
+        each_door(players, |_, own, door| {
             if own == thing && number < DOOR + IN_LINE as u64 {
                 write(number, door.offset(DOES).load_plain::<u32>().into());
                 number += 1;
@@ -589,12 +638,34 @@ fn name(thing: Address, players: impl Iterator<Item = Address>) {
     });
 }
 
+/// The lines of a test's log for the rooms with a locked door among `all`, what is in `thing`: how near X4 has somebody to the object
+/// each is in, and to the room itself. See the head.
+pub(super) fn name_locked(thing: Address, all: impl Iterator<Item = Address>) {
+    let is = |own: Address, class: i32| own.component().and_then(|at| at.is_class(class)) == Some(true);
+    let mut all = all.filter(|&own| is(own, ROOM) && own.offset(LOCKED).load_plain::<u64>() != 0).peekable();
+    if all.peek().is_none() {
+        return;
+    }
+    asks::of_part(LETTER, leave::key_by_all(runtime_of(thing)).unwrap_or(0), LOCKED_LINE, |write| {
+        for room in all.take(IN_LINE) {
+            let its = chain(room).find(|&own| is(own, class_id::proposed::OBJECT as i32)).map_or(0, here);
+            write(leave::key_by_all(runtime_of(room)).unwrap_or(0), levels(its, here(room)));
+        }
+    });
+}
+
+/// Two digits for each of the two.
+pub(super) fn levels(its: i32, room: i32) -> u64 {
+    let [its, room] = [its, room].map(|own| own.clamp(0, 0xff) as u64);
+    its << 8 | room
+}
+
 /// Another session begins.
 pub(super) fn forget() {
     let all = [&SEEN, &SUM, &STATE, &ARRIVED, &WISHES, &PATHS, &OVER_HERE, &LEFT, &ASIDE];
     let more = [&LOOKED, &PUT, &SLIDES, &LATER, &SNAPS, &STRAYS, &STRAY];
     all.into_iter().chain(more).for_each(|own| own.store(0, Relaxed));
-    AROUND.1.store(0, Relaxed);
+    [&AROUND, &BESIDE].into_iter().for_each(|own| own.1.store(0, Relaxed));
 }
 
 /// The part of the row.

@@ -44,6 +44,11 @@ pub fn step_frame() -> bool {
     c_api::frame_open() == 0 && c_api::mid_open() == 0
 }
 
+/// The frame running now is a midstep frame: it lies in the hold before the next step.
+pub fn in_hold() -> bool {
+    c_api::mid_open() != 0
+}
+
 /// The display window is open now (any thread): its overlays are in the view caches (the picture tripwire).
 pub fn window_open() -> bool {
     c_api::open() != 0

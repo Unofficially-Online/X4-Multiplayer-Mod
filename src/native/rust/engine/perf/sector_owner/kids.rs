@@ -35,6 +35,7 @@
 //! them in the step it opens. They were in `sown_ki_parts` until kit 0571. MEASURED (alone311-0571-pieces, 0571, 7b354 in 3,434):
 //! unlike with 6,812 | 6,851 things, 317 | 356 such places ended in that step (`sown_ro_shot_at`), and one step later both PCs
 //! had the same 6,495 things, key by key.
+//! NOR IS A CRYSTAL EACH PC HANGS BY THE NAME OF ITS ROCK (`last_word`): one PC may have it some steps before the others.
 //! A test's log (check=true) has a line for each object of a player's ship with parts that stay: `_` and its key, how many
 //! children, the number of them, and the first four; of so many objects at a time (`NOTED`). It says which one is unlike.
 //! And of each object whose parts stay as they are, when its sector opens: which children it has, in their order (`kid_lines`).
@@ -53,7 +54,10 @@ use x4::{Address, Cell, Row, os, registry};
 
 use super::events::count;
 use super::pieces::us_since;
-use super::{asks, built, craft, equal, granted, hangs, kid_lines, leave, persons, pilot, strewn};
+use super::{
+    asks, built, craft, equal, granted, hangs, kid_lines, last_word, leave, persons, pilot, strewn,
+    who_crosses,
+};
 use crate::perf::pipe_path;
 
 /// X4's two views of an object: where each has the children in one list, and its flags.
@@ -266,19 +270,23 @@ pub(super) fn comes_and_goes(child: Address) -> bool {
     pilot::is_or_was_ship(child) || persons::is_person(child)
 }
 
-/// Every PC in the same step: a ship leaves a sector with an owner, and these `objects` are it and all that is in it.
-pub(super) fn crosses(objects: &[Cell<u64>]) {
+/// Every PC in the same step: `ship` leaves the `sector`, which has an owner, and these `objects` are it and all that is in it.
+pub(super) fn crosses(ship: Address, sector: u64, objects: &[Cell<u64>]) {
     pipe_path::before_lock();
+    let (mut lists, mut all) = (0, 0u64);
     for own in objects.iter().filter_map(|own| registry::find(own.get())).map(Address::of) {
         let did = in_order(own, key_at, comes_and_goes, |_| true).unwrap_or_else(|| {
             count(&LEFT);
             Did::default()
         });
         if let Some(key) = key_at(own).filter(|_| did.sorted > 0) {
-            ABOARD.fetch_add(did.sorted as u64, Relaxed);
-            ABOARD_SUM.fetch_add(built::more(did.sum, key, 0, 0), Relaxed);
+            lists += did.sorted as u64;
+            all = all.wrapping_add(built::more(did.sum, key, 0, 0));
         }
     }
+    ABOARD.fetch_add(lists, Relaxed);
+    ABOARD_SUM.fetch_add(all, Relaxed);
+    who_crosses::crossed(ship, sector, objects, [lists, all]);
 }
 
 /// Every PC, in the step the sector `sector` with the `objects`, itself among them, is nobody's again; `step`: whether it opens.
@@ -295,7 +303,8 @@ pub(super) fn handed(sector: u64, objects: &[Cell<u64>], step: granted::Step) {
         let own = Address::of(own);
         // What ends in this step, and one PC alone may have, stands behind the others, in no number: a ship of the traffic,
         // and a place a miner shoots at.
-        let ends = |own: Address| craft::ends_here(own) || strewn::is_shot_at(own);
+        let hangs_late = |own: Address| strewn::is_shot_at(own) || last_word::is_by_name(own);
+        let ends = |own: Address| craft::ends_here(own) || hangs_late(own);
         let key = |child: Address| Some(child).filter(|&child| !ends(child)).and_then(key_at);
         let counts = |child: Address| !persons::goes_by_a_word(child, sector);
         let Some(did) = in_order(own, key, |child| is_space || comes_and_goes(child), &counts) else {
@@ -307,7 +316,7 @@ pub(super) fn handed(sector: u64, objects: &[Cell<u64>], step: granted::Step) {
         ALONE.fetch_add(did.alone as u64, Relaxed);
         OLDER.fetch_add(did.older as u64, Relaxed);
         STUCK.fetch_add(did.stuck as u64, Relaxed);
-        let is_over = || strewn::is_shot_at(own) || hangs::ship_over(own).is_some_and(craft::ends_here);
+        let is_over = || hangs_late(own) || hangs::ship_over(own).is_some_and(craft::ends_here);
         if let Some(key) = key_at(own).filter(|_| !is_over()) {
             // A room with nobody but walkers is as an empty one, which it is on another PC.
             if did.sum != 0 {

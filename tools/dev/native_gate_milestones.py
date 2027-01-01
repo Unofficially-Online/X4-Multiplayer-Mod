@@ -398,6 +398,8 @@ CONTINUE_FORMAT = 'X4LAN_CONTINUE_1'
 WARE = re.compile(r'[a-z][a-z0-9_]{0,63}')
 CONTINUE_WARES = 512      # wares (or research, blueprints) per slot a continued session gives back
 SAVED_ID = re.compile(r'[0-9a-f]{16}')
+CONTINUE_PRICES = 256    # lists of remembered stations per slot, 100 in each
+PRICES = re.compile(r'[0-9a-f]{1,16}:[0-9a-f]{16}(?: [0-9a-f]{1,16}:[0-9a-f]{16}){0,99}')
 FOOT_KEYS = ('x', 'y', 'z', 'fx', 'fz')   # a place in a room: metres, then the forward axis' x and z
 POST = re.compile(r'[a-z][a-z0-9_]{0,39}')   # a control post's name (gunnercontrol, engineeringcontrol, ...)
 ACTIVE_TYPE = re.compile(r'[A-Za-z0-9_]{1,40}|-')   # a slot's active mission: [its place in the mission list, its type]
@@ -455,6 +457,10 @@ def check_continue(block):
             wares = slot.get(part) or []
             if not isinstance(wares, list) or len(wares) > CONTINUE_WARES or not all(isinstance(w, str) and WARE.fullmatch(w) for w in wares)                     or len(set(wares)) != len(wares):
                 raise MilestoneError(f'continue: slot {k}: {part}')
+        prices = slot.get('prices')   # the stations whose prices it remembers: lists of 100, 'station:until' in hex
+        if prices is not None and not (isinstance(prices, list) and len(prices) <= CONTINUE_PRICES and all(
+                isinstance(part, str) and PRICES.fullmatch(part) for part in prices)):
+            raise MilestoneError(f'continue: slot {k}: prices')
         if slot.get('memory') is not None:   # what scripts kept on its person: the names reach the generated MD
             import native_gate_player_refs as player_refs
             try:
@@ -515,6 +521,8 @@ def continue_lines(session):
         slot = block['slots'][k]
         inventory = ','.join(f"{{'{i['ware']}',{i['amount']}}}" for i in slot.get('inventory') or [])
         fields = [f'inventory={{{inventory}}}'] + [f"{part}={{{','.join(repr(w) for w in slot.get(part) or [])}}}" for part in ('blueprints', 'research')]
+        if slot.get('prices') is not None:
+            fields.append(f"prices={{{','.join(repr(part) for part in slot['prices'])}}}")
         if slot.get('active'):
             fields.append(f"active={{{int(slot['active'][0])},'{slot['active'][1]}'}}")
         if slot.get('post'):

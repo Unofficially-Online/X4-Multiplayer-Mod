@@ -5,7 +5,7 @@ function create_order  0x463400  status=proposed  -- (ship, {name, its length}, 
 function remove_orders  0x463d10  status=proposed  -- (ship, 0, 0): every order of the queue goes, the last one first
 function remove_order  0x463a70  status=proposed  -- (ship, the order, 0, 0): it goes, wherever the ship has it
 field planned_default_order  0x500  status=proposed  -- a default order that is being planned in a menu; create_order puts a new default order here
-field orders_loop_end  0x4e8  status=proposed  -- orders before this one are done again and again; ~0: none
+field orders_loop_end  0x4e8  status=proposed  -- the first order of those that are done again and again, to the last of the queue; ~0: none
 
 class ai_order
 field active  0x25  status=proposed  -- byte: its turn has come

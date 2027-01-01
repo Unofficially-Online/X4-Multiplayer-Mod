@@ -269,6 +269,23 @@ fn a_record_names_a_promised_dock() {
     assert!(unpack(told).eq([([2, 3], Flight { duty: 9, ..at(0, 1.0) }), ([4, 5], at(0, 3.0))]));
 }
 
+/// A load on a tug's rope and a wreck that is free have a mark in the place of a duty. Neither says that a dock comes behind it, and
+/// both are what they were when they are read.
+#[test]
+fn a_record_names_loads_and_wrecks() {
+    let mut room = [0; 512];
+    let [free, roped] = [u32::MAX, u32::MAX - 1].map(|duty| Flight { duty, ..at(0, 2.0) });
+    let all = [
+        ([2, 3], roped),
+        ([4, 5], Flight { dock: 7, ..free }),
+        ([6, 7], Flight { duty: 9, dock: 8, ..at(0, 1.0) }),
+    ];
+    let bytes = pack(&mut room, all.into_iter()).expect("room");
+    let (told, rest) = split(&room[..bytes]).expect("three things");
+    assert!(rest.is_empty());
+    assert!(unpack(told).eq([all[0], ([4, 5], free), all[2]]));
+}
+
 /// X4's question to a controller.
 type AskFn = extern "C" fn(usize, usize, f64, u8, usize);
 

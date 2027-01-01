@@ -2,9 +2,11 @@
 extern crate std;
 
 use super::persons::{
-    BODY, MOVES, Missed, Person, WALKS, WAY, begins, comes_near, covers, dice_kept, has, has_turned, is_left,
-    is_news, is_old, laid, leans, may_cover, near_by, show_missed, swept, turn_of, turned, while_begins,
+    BODY, MOVES, Missed, Person, WALKS, WAY, begins, comes_near, covers, dice_kept, gone_leaves_sent, has,
+    has_turned, is_left, is_news, is_old, is_on_a_way, laid, leans, may_cover, near_by, show_missed, swept,
+    turn_of, turned, while_begins,
 };
+use super::sent;
 
 /// Somebody stands in the thing 7.
 const STANDS: Person = Person { state: BODY, parent: 7, place: [1.0, 0.0, 2.0], turn: [32_767, 0] };
@@ -122,6 +124,10 @@ fn a_way_counts_to_its_end() {
         assert_eq!(Person { state, ..STANDS }.walks(), is_on_a_way);
     }
     assert!(is_news(Some(Person { state: BODY | WAY, ..STANDS }), STANDS));
+    assert_eq!(is_on_a_way(false, false), (false, false));
+    assert_eq!(is_on_a_way(false, true), (true, true));
+    assert_eq!(is_on_a_way(true, false), (true, false));
+    assert_eq!(is_on_a_way(true, true), (true, false));
 }
 
 /// A small step aside of somebody who stands is told when it is looked for, and is none of the news of every step.
@@ -206,4 +212,19 @@ fn there_is_room_for_whoever_is_near() {
     assert!(near_by().iter().all(|own| own.get().0 != 0));
     near_by().iter().for_each(is_left);
     assert!(near_by().is_empty());
+}
+
+/// If a common script sends somebody off while their owner's `GONE` is in flight, `GONE` keeps their last agreed place in `sent`
+/// instead of dropping them out of both `KEPT` and `sent`.
+#[test]
+fn a_person_sent_off_while_gone_is_in_flight_stays_in_sent() {
+    let empty = Person { parent: 0, ..STANDS };
+    assert!(gone_leaves_sent(false, STANDS).is_none());
+    assert!(gone_leaves_sent(true, empty).is_none());
+    let from = gone_leaves_sent(true, STANDS).expect("in-flight GONE behind sent_off");
+    let (runtime, sector) = (0x7001, 0x9001);
+    sent::leaves(runtime, sector, || Some(from), |_| false);
+    assert_eq!(sent::from(runtime, sector), Some(STANDS.parent));
+    sent::stands(runtime);
+    assert_eq!(sent::from(runtime, sector), None);
 }

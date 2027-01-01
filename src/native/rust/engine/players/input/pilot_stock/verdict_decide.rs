@@ -193,6 +193,9 @@ pub fn slot_record_ok(r: &Record, slot: u32) -> bool {
         if x.kind == KIND_SPACE && slot >= 2 && x.id != 8 {
             return false; // FIRST_PERSON: slot 1's only
         }
+        if x.kind == KIND_SPACE && slot < 2 && x.value > 1 {
+            return false; // the menu hold: slots 2..N only
+        }
         if x.kind == KIND_ACTION
             && x.value != 0
             && i32::from(x.id) != ACTION_SETA

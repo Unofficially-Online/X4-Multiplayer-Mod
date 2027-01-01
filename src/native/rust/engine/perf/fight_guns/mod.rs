@@ -14,6 +14,7 @@
 mod aim_trace;
 mod batch;
 pub(crate) mod bullets;
+pub(crate) mod cast_trace;
 mod escape;
 mod evasion;
 pub(crate) mod guns;

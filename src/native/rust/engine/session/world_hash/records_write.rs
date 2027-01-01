@@ -81,20 +81,43 @@ fn record_two_has_fixed_width_even_without_shields() {
     assert_eq!(&out[119..], b" 000000000000face 0000000000000000 0000000000000000\n");
 }
 
-/// The table rows of the last capture's record out of its `changes` changed ones, `most` at most. When there are more, the
+/// The table rows of the last capture's record, `most` at most: its `changes` changed ones, which rise. When there are more, the
 /// objects that are there come first: a big save has some 600,000 keys of objects long gone, and a second capture lists
 /// them all as changed (MEASURED, q69-first, step 3,600: 583,928 changed rows, the file held 131,072 of absent objects and
-/// named none of those that differed).
+/// named none of those that differed). Behind them, ahead of those that are gone, all others of the `total` rows that are there,
+/// though they have not changed. MEASURED (row 579, live-w14-m, step 3,600, sectors with owners): one thing lay still on PC 1 since
+/// step 1 and was gone on PC 2. It was among 14,553 such on PC 1, so in no file, and on PC 2 behind 130,734 others that were gone;
+/// both files were the same line for line. Now it is a row of one file alone.
 fn kept(
-    changes: u32,
-    most: u32,
+    [changes, total, most]: [u32; 3],
     at: impl Fn(u32) -> u32 + Copy,
     is_there: impl Fn(u32) -> bool + Copy,
 ) -> impl Iterator<Item = u32> {
     let cut = changes > most;
     let first = (0..changes).map(at).filter(move |&row| !cut || is_there(row));
+    let still = move |&row: &u32| is_there(row) && !is_in(changes, at, row);
+    let others = (0..if cut { total } else { 0 }).filter(still);
     let rest = (0..changes).map(at).filter(move |&row| cut && !is_there(row));
-    first.chain(rest).take(most as usize)
+    first.chain(others).chain(rest).take(most as usize)
+}
+
+/// `row` is one of the `count` rows `at` gives, which rise.
+fn is_in(count: u32, at: impl Fn(u32) -> u32, row: u32) -> bool {
+    let (mut from, mut to) = (0, count);
+    while from < to {
+        let middle = from + (to - from) / 2;
+        match at(middle).cmp(&row) {
+            core::cmp::Ordering::Equal => return true,
+            core::cmp::Ordering::Less => from = middle + 1,
+            core::cmp::Ordering::Greater => to = middle,
+        }
+    }
+    false
+}
+
+/// The rows of the last capture's table.
+fn total() -> u32 {
+    STATE.census.count.get().wrapping_add(STATE.census.created_count.get())
 }
 
 /// Table row `index` is an object that is there.
@@ -102,22 +125,26 @@ fn is_there(index: u32) -> bool {
     item_at(index).flags & FLAG_PRESENT != 0
 }
 
-/// With room for all the order stays; without, the objects that are there come first and none twice.
+/// With room for all the order stays and nothing is added; without, the objects that are there come first, then those that are
+/// there and have not changed, and none twice.
 #[test]
 fn a_record_without_room_keeps_what_is_there() {
     let rows = |changes, most| {
         let mut out = [0; 6];
         let mut count = 0;
-        for (to, row) in out.iter_mut().zip(kept(changes, most, |i| 10 + i, |row| row % 2 == 1)) {
+        // Of 20 rows those from 10 on have changed, the odd ones are there.
+        for (to, row) in out.iter_mut().zip(kept([changes, 20, most], |i| 10 + i, |row| row % 2 == 1)) {
             *to = row;
             count += 1;
         }
         (count, out)
     };
     assert_eq!(rows(5, 5), (5, [10, 11, 12, 13, 14, 0]));
-    assert_eq!(rows(6, 4), (4, [11, 13, 15, 10, 0, 0]));
+    assert_eq!(rows(6, 4), (4, [11, 13, 15, 1, 0, 0]));
     assert_eq!(rows(6, 2), (2, [11, 13, 0, 0, 0, 0]));
     assert_eq!(rows(0, 4), (0, [0; 6]));
+    let all = kept([10, 20, 9], |i| 10 + i, |row| row == 3 || row == 14);
+    assert!(all.eq([14, 3, 10, 11, 12, 13, 15, 16, 17]), "what is gone fills the room that is left");
 }
 
 /// The header line into `out`: tick, objects, changed rows, rows kept and the state text; snprintf's count.
@@ -136,7 +163,7 @@ fn head_write(out: &mut [u8], total: u32, rows: u32) -> i32 {
 /// length, 0 when it does not fit; `rows` the rows written (C: world_record_text).
 pub fn text_write(out: &mut [u8], rows: Option<&mut u32>) -> usize {
     // A NULL `rows` faults only after a text that fits, where C's store faults.
-    let total = STATE.census.count.get().wrapping_add(STATE.census.created_count.get());
+    let total = total();
     let changes = STATE.census.changes.get();
     let n = if changes < RECORD_ROWS_MAX { changes } else { RECORD_ROWS_MAX };
     let head = head_write(out, total, n);
@@ -144,7 +171,7 @@ pub fn text_write(out: &mut [u8], rows: Option<&mut u32>) -> usize {
         return 0;
     }
     let head = head as usize;
-    for (i, index) in kept(changes, RECORD_ROWS_MAX, changed_at, is_there).enumerate() {
+    for (i, index) in kept([changes, total, RECORD_ROWS_MAX], changed_at, is_there).enumerate() {
         let at = head + i * RECORD_ROW;
         row_write(&item_at(index), &mut out[at..at + RECORD_ROW]);
     }
@@ -219,7 +246,7 @@ fn job_run() {
         let mut row = [0u8; RECORD_ROW];
         let changes = if full { 0 } else { STATE.census.changes.get() };
         let all = 0..if full { rows } else { 0 };
-        for (i, index) in all.chain(kept(changes, rows, changed_at, is_there)).enumerate() {
+        for (i, index) in all.chain(kept([changes, total(), rows], changed_at, is_there)).enumerate() {
             row_write(&item_at(index), &mut row);
             let at = head + i * RECORD_ROW;
             room[at..at + RECORD_ROW].copy_from_slice(&row);

@@ -31,6 +31,11 @@
  * highway sets the speed anew in each step and only slows the spin, and in 9,807 the worlds were parted. So a load
  * that answers from its tug when it is put somewhere goes on answering from it, and begins from it when it flies.
  * A rope that was just made is X4's: its clock is 0, and the load lies where the ship took hold of it.
+ * A LOAD ON A HIGHWAY BEGAN ELSEWHERE ON ONE PC (row 523, rocks476-0595v, 6,262; no cure yet). In a highway's own coordinates, which X4
+ * steps a load by there, a place is how far it is across the way, above it, and which part of the way lies behind it, 0 to 1
+ * (READING, X4's 0x5f6a20). When a player came onto a highway its tug and load came near in one step on both PCs; then one PC's
+ * load was 0.74 of the way along, and the other's had metres of the sector in that place, 171,586 and 63,250. So what puts
+ * a load on a highway to a place is written down for the log (tow_tell, sown_tow_way_last).
  * On in every session; X4MP_TOW_STATE=1 is without this last rule, 0 X4 as it was (all clients alike).
  * X4MP_TOW_ASK=N, a test: client N
  * asks every load once more for its state of 0.1 s ago, as a late question would.
@@ -285,6 +290,33 @@ static __attribute__((unused)) int32_t tow_begins_anew(void *self) {
     memcpy((unsigned char *)self + TOW_CLOCK, &long_ago, 8);
     return flies_on;
 }
+/* THE WITNESS of row 523: what happened to the load on the rope `self`, when `space` is a highway or lies on one: it
+ * began from its tug in a step, changed its space, was put to a place and waits for its tug, or was put and flies on from there. With it:
+ * its clock was 0 before, its tug is at attention 7, it was due to begin. And where it is then, across the way and along it, as bits.
+ * `tow_inside`: this thread is in the load's own step or change of space, in which X4 puts it, too. */
+enum { TOW_BEGAN = 1, TOW_MOVED, TOW_PUT, TOW_STAYED, TOW_WAS_NEW = 0x10, TOW_TUG_NEAR = 0x20, TOW_WAS_DUE = 0x40 };
+static _Thread_local int tow_inside;
+#ifdef X4_RUST_BRIDGE
+extern void x4sown_tow_tells(const void *load, uint32_t what, uint32_t across, uint32_t along);
+static void tow_tell(const void *self, void *tug, const void *space, uint32_t what) {
+    for (const void *zone = space; zone; zone = tow_at(zone, TOW_PARENT)) {
+        uint32_t place[3];
+        if (!((char (*)(const void *, int))tow_method(zone, TOW_CLASS_SLOT))(zone, TOW_CLASS_ZONE)) {
+            continue;
+        }
+        if (((char (*)(const void *))tow_method(zone, TOW_ZONE_HIGHWAY_SLOT))(zone)) {
+            memcpy(place, (const unsigned char *)self + TOW_POSE, sizeof(place));
+            x4sown_tow_tells(tow_at(self, TOW_LOAD), what | (tug && tow_active(tug) ? TOW_TUG_NEAR : 0u), place[0],
+                             place[2]);
+        }
+        return;
+    }
+}
+#else
+static void tow_tell(const void *self, void *tug, const void *space, uint32_t what) {
+    (void)self, (void)tug, (void)space, (void)what;
+}
+#endif
 /* A question's copy of the controller, for the time asked (-1: now). */
 static void tow_copy(void *copy, void *self, double time) {
     memcpy(copy, self, TOW_BYTES);
@@ -377,8 +409,11 @@ static uintptr_t tow_step_hook(void *self, double time) {
         tow_from_tug(self, tug, tow_time(TOW_TLS_TIME), tow_at(load, TOW_PARENT));
         tow_still(self);
         InterlockedIncrement64(&tow_starts);
+        tow_tell(self, tug, tow_at(load, TOW_PARENT), TOW_BEGAN | TOW_WAS_DUE);
     }
+    tow_inside++;
     const uintptr_t answer = tow_x4.step(self, time);
+    tow_inside--;
     const double now = tow_time(TOW_TLS_TIME), before = tow_time(TOW_TLS_PREVIOUS);
     LONG64 bits;
     memcpy(&bits, &before, 8);
@@ -392,14 +427,21 @@ static uintptr_t tow_step_hook(void *self, double time) {
 /* A change of space: X4 turns the stored state from the old space into the new one. */
 static uintptr_t tow_space_hook(void *self, void *from, void *to) {
     void *tug = tow_on ? tow_x4.tug((unsigned char *)self + TOW_TUG) : NULL;
-    if (tug && from && tow_due(self, tug)) {
+    const uint32_t was = tug && tow_due(self, tug) ? TOW_WAS_DUE : 0u;
+    if (tug && from && was) {
         const double now = tow_time(TOW_TLS_TIME);
         tow_from_tug(self, tug, now, from);
         InterlockedIncrement64(&tow_spaces);
         tow_compare(self, tug, now, from);
         tow_still(self);
     }
-    return tow_x4.space(self, from, to);
+    tow_inside++;
+    const uintptr_t answer = tow_x4.space(self, from, to);
+    tow_inside--;
+    if (tug) {
+        tow_tell(self, tug, to, TOW_MOVED | was);
+    }
+    return answer;
 }
 
 /* For the row: the load, and the spin it would have flown on with (perf/sector_owner/tows.rs). */
@@ -427,6 +469,11 @@ static uintptr_t tow_place_hook(void *place, const float *pose, double time) {
     if (waits) {
         memcpy(self + TOW_CLOCK, &begins, 8);
         x4sown_tow_put(tow_at(self, TOW_LOAD), tow_most_spin(self));
+    }
+    void *load = tow_on > 1 && !tow_inside ? tow_at(self, TOW_LOAD) : NULL;
+    if (load) {
+        tow_tell(self, tug, tow_at(load, TOW_PARENT),
+                 (waits ? TOW_PUT | TOW_WAS_DUE : TOW_STAYED) | (clock == 0.0 ? TOW_WAS_NEW : 0u));
     }
     return answer;
 }

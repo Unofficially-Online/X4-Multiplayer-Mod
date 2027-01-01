@@ -59,6 +59,35 @@ fn a_ship_of_the_traffic_that_is_a_players_is_none_any_longer() {
     assert_eq!([false, true].map(|is_theirs| craft::is_still_from(own, its, |_| is_theirs)), [true, false]);
 }
 
+/// THE FAULT: X4 says of a wreck that it is no ship, so what was left of a ship only one PC had was nobody's when its sector
+/// changed hands. A ship that stands is none, nor what never was a ship, nor the wreck of one all PCs had.
+#[test]
+fn what_is_left_of_a_ship_one_pc_had_is_found() {
+    extern "C" fn no_ship(_: Address, _: i32) -> i32 {
+        0
+    }
+    extern "C" fn was_a_ship(_: Address, class: i32) -> u8 {
+        (class == class_id::proposed::SHIP as i32).into()
+    }
+    extern "C" fn was_none(_: Address, _: i32) -> u8 {
+        0
+    }
+    type Was = extern "C" fn(Address, i32) -> u8;
+    let is: extern "C" fn(Address, i32) -> i32 = no_ship;
+    let is_left = |was: Was, mode: usize, is_alone: bool| {
+        let mut table = [0_usize; component::slot::IS_CLASS.0 as usize + 1];
+        table[component::slot::IS_CLASS.0 as usize] = is as usize;
+        table[component::slot::IS_REAL_CLASS.0 as usize] = was as usize;
+        let mut own = [0_usize; 0x78 / 8];
+        (own[0], own[component::CREATION_MODE / 8]) = (table.as_ptr() as usize, mode);
+        craft::is_left(Address::new(own.as_ptr() as usize), || is_alone)
+    };
+    assert!(is_left(was_a_ship, 1, true));
+    assert!(!is_left(was_a_ship, 0, true), "it stands");
+    assert!(!is_left(was_none, 1, true), "a station's part");
+    assert!(!is_left(was_a_ship, 1, false), "all PCs have it");
+}
+
 /// X4 lets a ship out at the tunnel's end, and a player may claim one: neither ends as a sector opens. In the tunnel a ship hangs in
 /// the highway's scene.
 #[test]

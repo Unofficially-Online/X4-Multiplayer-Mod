@@ -191,5 +191,81 @@ class DesyncMarks(unittest.TestCase):
         self.assertIsNone(self.lua.eval('out'))
 
 
+class RouteMarks(unittest.TestCase):
+    """The ways worked out round the parted step come first, then those of the 64 steps before; three lines each."""
+
+    def setUp(self):
+        lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          ticklog = {emit = function(rows) out = rows end}
+          ways = {}   -- the step of each way; two ways an answer
+          gate = {path_parallel_status = function(what, from, to, behind)
+            assert(what == 'routes')
+            local text = {}
+            for n = behind + 1, #ways do
+              if ways[n] >= from and ways[n] <= to and #text < 6 then
+                for part = 0, 1 do text[#text + 1] = string.format('ROUTE_THINGS tick=%d key=%x part=%d 1/2', ways[n], n, part) end
+                text[#text + 1] = string.format('ROUTE_MARK tick=%d key=%x at=%d', ways[n], n, n)
+              end
+            end
+            return #text > 0 and table.concat(text, '\\n') or nil
+          end}
+        ''')
+        lua.execute('ticklog.WAYS_MAX=' + re.search(r'^ticklog\.WAYS_MAX=(\d+)', PROBE, re.M).group(1))
+        lua.execute(chunk('route_marks'))
+
+    def test_the_parted_step_first_and_each_way_once(self):
+        self.lua.execute('for n = 1, 100 do ways[n] = n + 10 end; ticklog.route_marks(100)')
+        rows = list(self.lua.eval('out').values())
+        self.assertEqual(rows[0], 'DESYNC_ROUTES first=100')
+        steps = [int(re.search(r' tick=(\d+)', r).group(1)) for r in rows[1:] if r.startswith('ROUTE_MARK')]
+        self.assertEqual(steps, [99, 100, 101] + list(range(36, 99)))
+        self.assertEqual(len(set(rows)), 1 + 3 * 66)
+
+    def test_a_busy_place_ends_at_the_most_lines_and_none_has_no_row(self):
+        self.lua.execute('ticklog.route_marks(100)')
+        self.assertIsNone(self.lua.eval('out'))
+        self.lua.execute('for n = 1, 9000 do ways[n] = 100 end; ticklog.route_marks(100)')
+        self.assertLess(self.lua.eval('#out'), 1510)
+
+    def test_what_an_unlike_ship_asked_for_is_told_once(self):
+        lua = self.lua
+        lua.execute('''
+          emitted = 0; ticklog.emit = function(rows) out = rows; emitted = emitted + 1 end
+          -- 'ab' chases 'cd', which flies round a station; each has a line an answer
+          asked = {}
+          gate.path_parallel_status = function(what, keys, from, to, behind)
+            assert(what == 'whole' and from == 4 and to == 19)
+            asked[#asked + 1] = keys
+            if behind > 0 then return nil end
+            if keys == 'ab' then return 'UPDATE_MARK tick=4 key=ab at=1\\nUPDATE_ASKS key=ab asks=19/cd>7f:1,4/0>7f:2 at=1' end
+            if keys == 'cd' then return 'UPDATE_MARK tick=4 key=cd at=2\\nUPDATE_ASKS key=cd asks=14/ab>7f:1,14/ef>7f:1 at=2' end
+          end''')
+        lua.execute('ticklog.ASKS_MAX=' + re.search(r'^ticklog\.ASKS_MAX=(\d+)', PROBE, re.M).group(1))
+        lua.execute(chunk('update_asks'))
+        lua.execute("ticklog.update_asks('ab', 14, 19); ticklog.update_asks('cd', 14, 19); ticklog.update_asks('ab', 14, 19)")
+        self.assertEqual(list(lua.eval('asked').values()), ['ab', 'ab', 'cd', 'cd', 'ef'])
+        self.assertEqual(lua.eval('emitted'), 1)
+        self.assertEqual([r.split(' ')[0] + r[r.index(' key='):][:7] for r in lua.eval('out').values()],
+                         ['UPDATE_MARK key=ab', 'UPDATE_ASKS key=ab', 'UPDATE_MARK key=cd', 'UPDATE_ASKS key=cd'])
+
+    def test_the_short_marks_of_the_steps_before(self):
+        lua = self.lua
+        lua.execute('''
+          gate.path_parallel_status = function(what, from, to, behind)
+            assert(what == 'shorts' and from == 36 and to == 101)
+            local step = from + behind
+            return step <= to and string.format('MARKS_SHORT tick=%d ships=ab:123456789abc at=%d', step, behind + 1) or nil
+          end''')
+        lua.execute('ticklog.SHORTS_MAX=' + re.search(r'^ticklog\.SHORTS_MAX=(\d+)', PROBE, re.M).group(1))
+        lua.execute(chunk('marks_short'))
+        lua.execute('ticklog.marks_short(100)')
+        rows = list(lua.eval('out').values())
+        self.assertEqual((rows[0], len(rows)), ('DESYNC_SHORTS first=100', 67))
+        lua.execute('ticklog.SHORTS_MAX = 9; ticklog.marks_short(100)')
+        rows = list(lua.eval('out').values())
+        self.assertEqual((len(rows), rows[-1]), (11, 'MARKS_SHORT_CUT lines=9'))
+
+
 if __name__ == '__main__':
     unittest.main()

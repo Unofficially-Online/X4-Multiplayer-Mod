@@ -41,20 +41,30 @@
 //! number another one from step 3,020 to the end, and it said nothing about the thousands of others any more. So these have
 //! a number of their own, `sown_kp_elsewhere_sum`, and in the log of a test (check=true) a line each: `^` and the ship's key;
 //! 1 when it is in a highway, and 2 when its bank stands on another thing; the space it hangs in; the one its bank stands in.
-//! HOW FAST A SHIP IS WITHOUT ITS BOOST is in no turn and nothing here puts it right, so it has a number of its own, too:
-//! `sown_kp_plain_sum`. MEASURED (s4-0557-19-mods, 5,480): `sown_kp_sum` went apart by one opening of 108 ships, the step check
-//! saw nothing of it for 6,800 steps, and nothing said which ship it was and by what. Such a test has a line for each
-//! of the other ships as well: 4, the two of `PLAIN`, the first in the low half, and how fast it can be.
+//! HOW FAST A SHIP IS WITHOUT ITS BOOST (`PLAIN`: ship +0x3b0, +0x3b8) is in no turn, and X4 reads `+0x3b0` when a ship
+//! starts its travel drive (charge duration in `StartTravelMode`, and initial travel ramp when travel begins: READING), while a
+//! tug's tow changes it and far ships refresh it only once in 1 to 10 s (`zones::REFRESHES`). MEASURED (s4-0557-19-mods,
+//! 5,480): `sown_kp_sum` went apart by one opening of 108 ships, the step check saw nothing of it for 6,800 steps, and nothing
+//! said which ship it was and by what. `plain` now works both out anew on every PC from the engines, mods
+//! and tow (`top_speeds::plain`), so `sown_kp_plain_sum` is the same on every PC; `sown_kp_plain` is each PC's own and counts
+//! ships that kept another value here. In a highway, too: X4's own refresh does it there as well (READING). Which engines work
+//! goes by the hull that was told of them, as for the scripts that ask (row 515). MEASURED (44 games that parted on the 0595
+//! kits): in 3 the sum came apart at an opening thousands of steps before the parting, and each of these has another cause;
+//! that a game parted by these two is not shown. `X4MP_PLAIN_SPEED=0`, the same on every PC, for the red game: each keeps its
+//! own, and `sown_kp_plain` says how many that were. Such a test has a line for each of the other ships as well: 4, the two of `PLAIN`, the
+//! first in the low half, and how fast it can be.
 
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::agent::proposed as own_agent;
 use x4::data::{
-    component, navigation_agent, navigation_controller, pathing_manager, pathing_state, positional,
+    component, engine_parameters, navigation_agent, navigation_controller, pathing_manager, pathing_state,
+    positional,
 };
 use x4::{Address, Row, image, lockstep};
 
-use super::{asks, built, craft, flown_by, laid_out, leave, missiles, swift, wings};
+use super::{asks, built, craft, flown_by, laid_out, leave, missiles, swift, told, top_speeds, turns, wings};
 use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FIELD_6A0;
 
 /// How many spaces a ship has still to change into,
@@ -87,6 +97,10 @@ const WAYS: usize = 0x15c;
 const POINT_WAYS: usize = 0x75;
 /// and an autopilot for the time it has none.
 const OWN_WAYS: usize = 0xf74;
+/// Off: how fast a ship is without boost stays as each PC has it.
+const PLAIN_SWITCH: &CStr = c"X4MP_PLAIN_SPEED";
+/// See `PLAIN_SWITCH`.
+static KEEPS_PLAIN: AtomicBool = AtomicBool::new(false);
 
 /// Ships looked at in sectors that were handed over.
 static SHIPS: AtomicU64 = AtomicU64::new(0);
@@ -100,11 +114,13 @@ static ELSEWHERE: AtomicU64 = AtomicU64::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(0);
 /// Those that kept another top speed than their latest parameters have, on this PC.
 static TOPPED: AtomicU64 = AtomicU64::new(0);
+/// Those that kept another speed without boost or travel (`PLAIN`) than X4 works out for them, on this PC.
+static PLAINED: AtomicU64 = AtomicU64::new(0);
 /// Ships looked at in sectors that fly on until they are found equal: no sum has what these kept.
 static IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
 /// What all others keep from then on, by their keys: the same number on every PC.
 static SUM: AtomicU64 = AtomicU64::new(0);
-/// How fast these are without their boost (`PLAIN`), by their keys: each PC works it out itself.
+/// How fast these are without their boost (`PLAIN`), by their keys: the same number on every PC.
 static PLAIN_SUM: AtomicU64 = AtomicU64::new(0);
 /// The same of those elsewhere, which need not be.
 static ELSEWHERE_SUM: AtomicU64 = AtomicU64::new(0);
@@ -116,7 +132,7 @@ static WAYS_OTHER: AtomicU64 = AtomicU64::new(0);
 static WAYS_SUM: AtomicU64 = AtomicU64::new(0);
 
 /// All of these.
-fn numbers() -> [&'static AtomicU64; 13] {
+fn numbers() -> [&'static AtomicU64; 14] {
     [
         &SHIPS,
         &HAD_SPACES,
@@ -124,6 +140,7 @@ fn numbers() -> [&'static AtomicU64; 13] {
         &ELSEWHERE,
         &LEFT,
         &TOPPED,
+        &PLAINED,
         &SUM,
         &PLAIN_SUM,
         &ELSEWHERE_SUM,
@@ -137,6 +154,7 @@ fn numbers() -> [&'static AtomicU64; 13] {
 /// Another session begins.
 pub(super) fn forget() {
     numbers().iter().for_each(|own| own.store(0, Relaxed));
+    KEEPS_PLAIN.store(turns::number(PLAIN_SWITCH) == Some(0), Relaxed);
 }
 
 /// What `run` does is in none of the numbers.
@@ -226,6 +244,13 @@ fn settles(agent: Address, bank: Address) {
     // In a highway the parameters are the highway's; X4 works them out anew when the ship leaves it.
     if !is_highway {
         TOPPED.fetch_add(u64::from(tops(ship, agent)), Relaxed);
+    }
+    if told::is_or_was_ship(ship) && image::mapped(engine_parameters::proposed::function::PREPARE.rva) {
+        let own = PLAIN.map(|at| ship.offset(at).load_plain::<u32>());
+        PLAINED.fetch_add(u64::from(plain(ship, top_speeds::plain(ship))), Relaxed);
+        if KEEPS_PLAIN.load(Relaxed) {
+            plain(ship, own);
+        }
     }
     let [plain, gain] = PLAIN.map(|at| u64::from(ship.offset(at).load_plain::<u32>()));
     let top = if is_highway { 0 } else { u64::from(ship.offset(TOPS[0].0).load_plain::<u32>()) };
@@ -325,6 +350,16 @@ pub(super) fn tops(ship: Address, agent: Address) -> bool {
     other
 }
 
+/// `ship` can be as fast without its boost and without travelling as `told` says; whether it kept another speed.
+pub(super) fn plain(ship: Address, told: [u32; 2]) -> bool {
+    let mut other = false;
+    for (at, own) in PLAIN.into_iter().zip(told) {
+        other |= ship.offset(at).load_plain::<u32>() != own;
+        ship.offset(at).store_plain::<u32>(own);
+    }
+    other
+}
+
 /// `agent` has no space to change into behind the one it asked for; whether it had.
 pub(super) fn goes_nowhere_else(agent: Address) -> bool {
     let had = agent.offset(SPACES).load_plain::<u64>() != 0;
@@ -410,6 +445,11 @@ pub(super) fn near_fields(row: &mut Row<'_>) {
     row.hex_u64("sown_kp_ways_sum", WAYS_SUM.load(Relaxed));
     row.hex_u64("sown_kp_plain_sum", PLAIN_SUM.load(Relaxed));
     row.u64("sown_kp_in_flight", IN_FLIGHT.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_kp_plain", PLAINED.load(Relaxed));
 }
 
 /// A ship has crossed, or was put once more, and its way is in (session/own_snap/speed_of.h).

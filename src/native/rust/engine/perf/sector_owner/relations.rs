@@ -13,17 +13,27 @@
 //! player 1's company for every change: player 2 never heard of one of their own out of an owned sector. So the record says who
 //! had the name (`SCOPE`), and it is done in it, as `purse` does. `sown_re_named` counts these, and `sown_re_unnamed` those for a
 //! player who was gone by then, done in nobody's name: both the same on every PC.
+//! A KILL IS TOLD ONCE (row 567). Who of the player's faction destroys a ship, a turret or a part of a station is thought less of by
+//! whose it was: X4 does that inside the victim's own event, one step behind the kill (READING: 0x3e5730, 0x3e5490, 0x5207d0). In a
+//! sector with an owner every PC kills, for the record says so, and such an event is an owned sector's work on every PC
+//! (`local::here`): each would tell it, and one kill would cost as often as there are players. No log has shown it yet. So an event
+//! X4 works out by itself is the work of who owns the sector its thing lies in (`of_event`): that PC tells it, the others leave it.
+//! `X4MP_KILLS_ONCE=0`: as before, and counted all the same, for the red twin of a test; the same on every PC. `sown_re_events`, in
+//! `PERF_NEXT`, each PC's own: how often it came. Above 0 on two PCs for one kill says that this is needed, and `sown_re_left`
+//! above 0 that it stands.
 //! Setting it to a value is left to missions: no script of a ship or a station does that.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use x4::{Address, Row, gate, lockstep};
+use x4::{Address, Row, gate, lockstep, net};
 
 use super::events::count;
 use super::known::{named, whose};
 use super::purse::once;
 use super::records::{self, Numbers};
 use super::trade::sites::{self, Site};
-use super::{Decides, leave, local, values};
+use super::{Decides, decides, leave, local, values};
+use crate::determinism::scripts::md::script_rng;
 use crate::players::missions::mission_owners;
 
 /// X4's addition: a faction, what it thinks of whom, how much more, the reason a mission can ask for.
@@ -52,10 +62,19 @@ static NAMED: AtomicU64 = AtomicU64::new(0);
 static UNNAMED: AtomicU64 = AtomicU64::new(0);
 /// Made of every record done: the same number on every PC.
 static SUM: AtomicU64 = AtomicU64::new(0);
+/// Changes X4 made by itself inside an event of something in a sector with an owner (`of_event`),
+static EVENTS: AtomicU64 = AtomicU64::new(0);
+/// and the switch of that: on, if it does not say 0.
+const SWITCH: &CStr = c"X4MP_KILLS_ONCE";
+static IS_ON: AtomicBool = AtomicBool::new(true);
 
 /// Another session begins.
 pub(super) fn forget() {
     SUM.store(0, Relaxed);
+    EVENTS.store(0, Relaxed);
+    let mut text = [0; 4];
+    let length = net::environment_variable(SWITCH, &mut text);
+    IS_ON.store(!(length == 1 && text[0] == b'0'), Relaxed);
 }
 
 /// Whose work runs now, an event of a ship in an owner's sector too; None: a mission's script.
@@ -64,6 +83,31 @@ pub(super) fn work() -> Option<Decides> {
         Some(Decides::Everyone) if local::here() => Some(Decides::Here),
         whose => whose,
     }
+}
+
+/// The same where X4 works out an event by itself (no script: `has_script`), which several PCs may do in one step: `source` says who
+/// decides where the thing of the event lies, if that has an owner.
+pub(super) fn of_event(
+    work: Option<Decides>,
+    has_script: bool,
+    source: impl FnOnce() -> Option<Decides>,
+) -> Option<Decides> {
+    match work {
+        Some(Decides::Here) if !has_script => source().or(work),
+        _ => work,
+    }
+}
+
+/// The same, now.
+fn whose_work() -> Option<Decides> {
+    of_event(work(), script_rng::running().is_some(), || {
+        let is_event = local::source() != 0 && !local::in_sector();
+        let owner = is_event.then(|| decides(local::source_sector())).filter(|&own| own != Decides::Everyone);
+        if owner.is_some() {
+            count(&EVENTS);
+        }
+        owner.filter(|_| IS_ON.load(Relaxed))
+    })
 }
 
 /// Who does what the work of a PC does to all of them, by `whose` work it is: X4 at once on every PC (None), or a record
@@ -113,7 +157,7 @@ fn is_held(first: Address, second: Address, more: f32, reason: u32) -> bool {
         && !leave::is_everybodys()
         && !first.is_null()
         && first != second;
-    match is_told(Some(()).filter(|()| is_work).and_then(|()| work())) {
+    match is_told(Some(()).filter(|()| is_work).and_then(|()| whose_work())) {
         None => return false,
         Some(false) => count(&LEFT),
         Some(true) => count(if tell(first, second, more, reason) { &TOLD } else { &UNSENT }),
@@ -168,4 +212,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
 pub(super) fn latest_fields(row: &mut Row<'_>) {
     row.u64("sown_re_named", NAMED.load(Relaxed));
     row.u64("sown_re_unnamed", UNNAMED.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_re_events", EVENTS.load(Relaxed));
 }

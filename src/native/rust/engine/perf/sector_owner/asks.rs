@@ -388,6 +388,12 @@ pub(super) fn of_things(letter: u8, key: u64, all: impl FnOnce(&mut dyn FnMut(u6
     ASKS.things(begin(key ^ u64::from(letter) << 56, name), all);
 }
 
+/// The same, a line of its own for the `part` of what there is to say of it: behind the key a dot and that digit.
+pub(super) fn of_part(letter: u8, key: u64, part: u8, all: impl FnOnce(&mut dyn FnMut(u64, u64))) {
+    let path = key ^ u64::from(letter) << 56 ^ u64::from(part) << 48;
+    ASKS.things(begin(path, part_name(letter, key, part)), all);
+}
+
 /// The name of a line of `in_parts`.
 pub(super) fn part_name(letter: u8, key: u64, part: u8) -> [u8; NAME] {
     let mut name = name_of(key);

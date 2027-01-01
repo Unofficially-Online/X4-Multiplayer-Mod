@@ -1616,6 +1616,11 @@ class SessionPage(unittest.TestCase):
         self.assertIn('Out of sync: only the host can resync. Ask the host to resync when ready (about 2 minutes for everyone).',
                       drawn.texts())
         self.assertNotIn('Resync', drawn.buttons())
+        for slot, state, words in ((1, '', 'or now when you press Resync'), (3, '', 'or sooner when the host does it'),
+                                   (3, ', server = true', 'or now when a player types /resync in the chat')):
+            lua, g, drawn = page(slot, '{flagged = true, by_itself = 5%s}' % state)
+            self.assertIn(f'Out of sync: the game resyncs by itself after 5 minutes, {words} (it is saved and loaded again for everyone, about 2 '
+                          'minutes).', drawn.texts())
         offer = "{flagged = true, running = true, phase = 'saving', offer = {label = 'autosave', tick = 1800}}"
         lua, g, drawn = page(1, offer)   # X4 refuses the save: the host may restart from the last earlier save
         self.assertIn("Or restart from the last save ('autosave', step 1800): play since then is lost.", drawn.texts())

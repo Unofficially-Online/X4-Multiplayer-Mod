@@ -4,8 +4,8 @@ use std::vec::Vec;
 
 use super::parts;
 use super::turns::{
-    after_turn, asked_slot, goes_unlike, has_one_more, hurried, kind_of, leaves_solvers, may_read, shuts,
-    steps_in_a_row, turns_due,
+    Flowing, after_turn, asked_slot, flowing_from, goes_unlike, has_one_more, hurried, kind_of, leaves_solvers,
+    may_read, shuts, steps_in_a_row, turns_due,
 };
 
 /// In a round every sector has one turn, spread evenly, also when their number changes; without a sector nothing is due.
@@ -20,6 +20,15 @@ fn turns_are_spread_over_a_round() {
     }
     assert_eq!(round(1200), [2; 600]);
     assert_eq!(turns_due(&mut 0, 5, 0), 0);
+}
+
+/// A turn that stands goes on when somebody comes in, unless its last part has gone or its sector is to be handed over.
+#[test]
+fn a_turn_flows_from_the_step_somebody_plays_there() {
+    let reads = [0, 1, 2, 3, 4].map(|stage| flowing_from(stage, true));
+    assert_eq!(reads, [None, Some(Flowing::Waits), Some(Flowing::Reads), None, None]);
+    let others = [0, 1, 2, 3, 4].map(|stage| flowing_from(stage, false));
+    assert_eq!(others, [None, Some(Flowing::Waits), None, None, None]);
 }
 
 /// A step reads longer while a sector is not read yet, but never too long, and as at any other time when that is less.

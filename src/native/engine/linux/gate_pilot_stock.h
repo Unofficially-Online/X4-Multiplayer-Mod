@@ -365,7 +365,8 @@ static int lx_pstk_decode(const unsigned char *in, unsigned length, lx_pstk_reco
         if (x->kind == LX_PSTK_ACTION && v) {
             return 0;
         }
-        if ((x->kind == LX_PSTK_STATE || x->kind == LX_PSTK_SPACE) && v > 1u) {
+        /* an edge has the answer of its player's own PC beside it (PSTK_SPACE_HELD) */
+        if ((x->kind == LX_PSTK_STATE && v > 1u) || (x->kind == LX_PSTK_SPACE && v > 3u)) {
             return 0;
         }
         if (x->kind == LX_PSTK_SPACE && x->id != 8u) {
@@ -521,7 +522,7 @@ static void lx_pstk_replay_walk(unsigned char *mgr, unsigned kind, int id, uint3
         return;
     }
     if (kind == LX_PSTK_SPACE) {
-        ((void (*)(int, unsigned char))(void *)LX(LX_PC_SPACE_VA))(id, (unsigned char)value);
+        ((void (*)(int, unsigned char))(void *)LX(LX_PC_SPACE_VA))(id, (unsigned char)(value & 1u));
         InterlockedIncrement64(&lx_pstk_space_replayed);
         return;
     }

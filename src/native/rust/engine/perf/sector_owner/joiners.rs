@@ -14,7 +14,8 @@
 //!   later is another one.
 //! - What else it needs comes with the join, as words (`word`): the trades with two numbers (`trade::pairs`), how many
 //!   objects each sector had when the plan was made, for the clusters are dealt out by that, since when no sector has an
-//!   owner, what the rocks have left that players mine by hand (`rock_ore`), and what became of their crystals (`crystals`).
+//!   owner, into which sector each player's next ship comes (`arrivals`), what the rocks have left that players mine by hand
+//!   (`rock_ore`), and what became of their crystals (`crystals`).
 //!
 //! The proof: when nobody joins any more, every PC puts its lists in order once more, works out one number for each, in the
 //! same step, and tells them. The same everywhere: the sectors get owners again, from the step on in which the last PC's
@@ -28,7 +29,8 @@ use x4::{Cell, Row, gate};
 use super::plan::NAMED_MAX;
 use super::records::{self, Numbers};
 use super::{
-    PLAN, claims, crystals, filed, known, lent, numbers, put_down, rock_ore, rolls, settled, trade, travel,
+    PLAN, arrivals, claims, crystals, explored, filed, known, lent, numbers, put_down, rock_ore, rolls,
+    settled, trade, travel, unattended,
 };
 use crate::determinism::attention::view_points::PLAYERS_MAX;
 
@@ -167,6 +169,8 @@ pub(super) fn step(tick: u64) {
         settled::anew();
         known::everybody();
         claims::keeps_none();
+        explored::forget_maps();
+        unattended::look();
         numbers::part();
     }
 }
@@ -281,8 +285,32 @@ pub(super) fn hears(slot: u32, numbers: &Numbers) {
 /// The first words a join has: since when no sector has an owner, the sectors of the plan, the trades with two numbers, and
 /// how many words there are of rocks.
 const HEAD_WORDS: usize = 5;
+/// These and one for each player's slot.
+pub(super) const FIRST_WORDS: usize = HEAD_WORDS + PLAYERS_MAX;
 /// On the PC that joins: they.
 static HEAD: [AtomicU64; HEAD_WORDS] = [const { AtomicU64::new(0) }; HEAD_WORDS];
+
+/// What a word of a join is about, by its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum About {
+    /// One of the first.
+    Head(usize),
+    /// Where the next ship of the player in this slot comes.
+    Home(usize),
+    /// All else, by its place among that.
+    Rest(usize),
+}
+
+/// What the word at `at` is about: behind the first ones each player has one.
+pub(super) const fn about(at: usize) -> About {
+    if at < HEAD_WORDS {
+        About::Head(at)
+    } else if at < FIRST_WORDS {
+        About::Home(at - HEAD_WORDS + 1)
+    } else {
+        About::Rest(at - FIRST_WORDS)
+    }
+}
 
 /// The words of `HEAD`.
 fn head() -> [u64; HEAD_WORDS] {
@@ -294,17 +322,21 @@ static TAKEN: AtomicUsize = AtomicUsize::new(0);
 /// The objects of each sector as they came, until the plan is made.
 static OBJECTS: [AtomicU64; NAMED_MAX] = [const { AtomicU64::new(0) }; NAMED_MAX];
 
-/// The words that go along with a join, by their place; None behind the last. Behind the first ones each sector's objects,
-/// then each trade's name and its number on this PC, then each rock's name and what it has left, then what became of crystals.
+/// The words that go along with a join, by their place; None behind the last. Behind the first ones each player's (`About`), then
+/// each sector's objects, then each trade's name and its number on this PC, then each rock's name and what it has left, then what
+/// became of crystals.
 fn word(at: usize) -> Option<u64> {
     let (sectors, pairs) = (PLAN.count(), trade::pair_count());
-    if at < HEAD_WORDS {
-        let (rocks, crystals) = (rock_ore::LEFT.words(), crystals::KEPT.words());
-        return Some(
-            [travel::whole_since(), sectors as u64, pairs as u64, rocks as u64, crystals as u64][at],
-        );
-    }
-    let at = at - HEAD_WORDS;
+    let at = match about(at) {
+        About::Head(at) => {
+            let (rocks, crystals) = (rock_ore::LEFT.words(), crystals::KEPT.words());
+            return Some(
+                [travel::whole_since(), sectors as u64, pairs as u64, rocks as u64, crystals as u64][at],
+            );
+        }
+        About::Home(slot) => return Some(arrivals::home_of(slot)),
+        About::Rest(at) => at,
+    };
     if at < sectors {
         return Some(PLAN.objects(at));
     }
@@ -349,12 +381,18 @@ fn take(text: &[u8]) -> Option<()> {
     read_words(text, |word| {
         let at = TAKEN.fetch_add(1, Relaxed);
         CAME.fetch_add(1, Relaxed);
-        if let Some(to) = HEAD.get(at) {
-            to.store(word, Relaxed);
-            return Some(());
-        }
+        let at = match about(at) {
+            About::Head(at) => {
+                HEAD[at].store(word, Relaxed);
+                return Some(());
+            }
+            About::Home(slot) => {
+                arrivals::has_home(slot, word);
+                return Some(());
+            }
+            About::Rest(at) => at,
+        };
         let [_, sectors, pairs, rocks, crystals] = head().map(|word| word as usize);
-        let at = at - HEAD_WORDS;
         if at < sectors {
             OBJECTS.get(at)?.store(word, Relaxed);
             return Some(());
@@ -383,7 +421,7 @@ static NAME: AtomicU64 = AtomicU64::new(0);
 /// False: some are missing, or a list cannot be made so. Then the proof fails, and nobody owns a sector.
 fn taken() -> bool {
     let [since, sectors, pairs, rocks, crystals] = head();
-    let is_whole = TAKEN.load(Relaxed) as u64 == HEAD_WORDS as u64 + sectors + pairs * 2 + rocks + crystals;
+    let is_whole = TAKEN.load(Relaxed) as u64 == FIRST_WORDS as u64 + sectors + pairs * 2 + rocks + crystals;
     if !is_whole || !super::requested() {
         return false;
     }

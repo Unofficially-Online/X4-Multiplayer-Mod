@@ -21,7 +21,7 @@
 //! `state` and `crowd`: X4 has not looked yet. `place`, `in` and `way` of all others are the same on every PC, and so is `sum`.
 //! `sown_pe_looks`, `sown_pe_people` and `sown_pe_sum` are made of these looks: the same on every PC whose log is full.
 //! Rows with `looks` in place of `age` and `from` are about the sector's radars, see `first_looks`; with `ways`, about ships that come
-//! off its highways, see `way_out`.
+//! off its highways, see `way_out`; with `crosses`, about a ship that leaves a sector with an owner, see `who_crosses`.
 //! It only reads, and only when the log is full (X4LS_LOG_ROWS): otherwise nobody asks for the row, and nothing is gone through.
 //! Not covered: a sector that opens in a hurry, for a save; a player; and what goes apart between two looks.
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -37,7 +37,7 @@ use super::persons::{self, Person};
 use super::struck::Told;
 use super::{
     Decides, attention, clips, decides, first_looks, kids, leave, near_words, pieces, pilot, underway,
-    way_out,
+    way_out, who_crosses,
 };
 
 /// So many steps behind an opening everybody is written down.
@@ -89,7 +89,8 @@ pub(super) struct Stands {
 
 impl Stands {
     /// None.
-    const NONE: Self = Self { key: 0, parent: 0, place: 0, turn: 0, state: 0, way: None, agent: None };
+    pub(super) const NONE: Self =
+        Self { key: 0, parent: 0, place: 0, turn: 0, state: 0, way: None, agent: None };
 
     /// What is the same on every PC, in one number; None: they go on by one PC's word.
     pub(super) fn number(&self) -> Option<u64> {
@@ -195,7 +196,7 @@ pub(super) fn apart([x, _, z]: [f32; 3], [to_x, _, to_z]: [f32; 3]) -> u32 {
 }
 
 /// The live `person` with the key `key`.
-fn stands(person: Address, key: u64) -> Stands {
+pub(super) fn stands(person: Address, key: u64) -> Stands {
     let now = persons::here(person).unwrap_or(Person::NONE);
     let parent = leave::key_by_all(now.parent).unwrap_or(0);
     let is_held = underway::held(attention::runtime_of(person)).is_some();
@@ -323,6 +324,9 @@ pub(crate) fn next(row: &mut Row<'_>) {
             first_looks::next(row, tick);
             if row.len() == empty {
                 way_out::next(row);
+            }
+            if row.len() == empty {
+                who_crosses::next(row);
             }
             return;
         };

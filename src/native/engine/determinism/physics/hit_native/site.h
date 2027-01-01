@@ -116,6 +116,7 @@ static int hitn_arm(int policy) {
     memset(&hitn_owner, 0, sizeof(hitn_owner));
     hitn_owner.tick = UINT64_MAX;
     hitn_kept_read();
+    hitn_border_read();
     hitn_names_begin();
     if (!hitn_through_install()) {
         hitn_stage = "through";

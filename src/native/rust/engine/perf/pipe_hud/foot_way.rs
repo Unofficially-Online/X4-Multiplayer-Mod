@@ -60,6 +60,11 @@ fn parse(text: &[u8]) -> u32 {
     }
 }
 
+/// The way is not read while it is laid anew, or a test wants just that.
+pub(super) fn has_door() -> bool {
+    mode() != COUNT
+}
+
 /// The switch, from the environment on first use.
 fn mode() -> u32 {
     let known = MODE.load(Relaxed);

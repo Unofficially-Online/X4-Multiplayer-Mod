@@ -356,6 +356,71 @@ class StarterTests(Base):
         _, snap, started, _, _ = self.play(self.kit2(), x4s=[own], free=False)   # X4 does not let a second one start
         self.assertIn('does not let a second X4 start', snap['failure']['lines'][0])
 
+    def rows(self, kit):
+        """What the starts wrote into helper.log, without the time and the process."""
+        text = (kit / 'repo' / '.local' / 'helper.log').read_text(encoding='utf-8')
+        return [line.split(': ', 1)[1] for line in text.splitlines()]
+
+    def test_every_start_that_ends_without_x4_has_a_row_that_says_so(self):
+        """31 Dec: a player's X4 had crashed, and X4 Online did not start again. No row told of any try."""
+        own = (77, r'C:\Steam\steamapps\common\X4 Foundations\X4.exe', '"X4.exe"')
+        kit = self.kit()
+        self.play(kit, x4s=[own], fits=False)
+        self.assertEqual(self.rows(kit)[0], 'a start: the X4 Online icon')
+        self.assertTrue(self.rows(kit)[-1].startswith('this start ends here: X4 is open on this PC'))
+        kit = self.kit2()
+        self.lobby_record(kit, [], launcher=4321)
+        self.play(kit, alive=lambda pid: pid == 4321)
+        self.assertEqual(self.rows(kit)[-1], 'this start ends here: X4 Online is starting X4 already, from an earlier click')
+
+    def test_a_click_beside_the_last_games_report_starts_at_once(self):
+        """The lane is free before the report is made (netlobby: finish, then game_over), so a click then finds no record and
+        waits for nothing, though that launcher still runs and sends."""
+        kit = self.kit()
+        slept = []
+        with mock.patch.object(steamplay.time, 'sleep', slept.append):
+            code, snap, started, told, _ = self.play(kit, alive=lambda pid: True)
+        self.assertEqual((code, len(started), told, slept), (0, 1, [], []))
+        import inspect
+
+        from lockstep.launcher import netlobby
+        ends = inspect.getsource(netlobby.run_once)
+        self.assertLess(ends.index('finish(o, lobby_game, run_dir, state_file'), ends.index('game_over(flow, result, run_dir'))
+        over = inspect.getsource(netlobby.finish)
+        self.assertLess(over.index('state_file.unlink('), over.index('perflog.summarize_report(run_dir, Path(o.runs).parent)',
+                                                                   over.index('state_file.unlink(')))
+
+    def test_no_argument_is_a_click_in_a_release_and_the_helper_in_a_playtest_kit(self):
+        """The Start menu's "X4 Online" had no argument: it started the helper alone, which runs since the log-in, so a click
+        on it did nothing. An entry pinned from there has none still."""
+        release, playtest = self.kit(), self.kit2()
+        (release / 'release.json').write_text('{}', encoding='utf-8')
+        played = []
+        with mock.patch.object(steamplay, 'play', lambda kit, snapshot=None, **more: played.append((kit, more)) or 0), \
+                mock.patch.object(steamplay, 'redirection_guarded', lambda: False), \
+                mock.patch.object(steamplay, 'replace_stale_helper', lambda kit, identity: False), \
+                mock.patch.object(steamplay, 'first_instance', lambda pipe: None):   # a helper runs already
+            self.assertEqual(steamplay.main(release, argv=[]), 0)
+            self.assertEqual([kit for kit, _ in played], [release])
+            self.assertIn('Start menu', played[0][1]['by'])
+            self.assertEqual(steamplay.main(release, argv=['--quiet']), 0)   # at the log-in: no window, one row
+            self.assertEqual(steamplay.main(playtest, argv=[]), 0)
+        self.assertEqual(len(played), 1)
+        for kit in (release, playtest):
+            self.assertEqual(self.rows(kit), ['the helper: one runs already, this one ends'])
+
+    def test_the_helper_started_by_the_installer_starts_once_more_by_its_own_shortcut(self):
+        kit = self.kit()
+        (kit / 'release.json').write_text('{}', encoding='utf-8')
+        alone = kit / 'X4 Online (helper).lnk'
+        alone.write_bytes(b'lnk')
+        opened = []
+        with mock.patch.object(steamplay, 'redirection_guarded', lambda: True), \
+                mock.patch.object(steamplay.subprocess, 'Popen', opened.append):
+            self.assertEqual(steamplay.main(kit, argv=['--quiet']), 0)
+        self.assertEqual(opened, [['explorer.exe', str(alone)]])   # not the Start menu's, which opens X4
+        self.assertEqual(steamplay.helper_shortcut(self.kit2(), steamplay.PLAYTEST).name, steamplay.PLAYTEST.title + '.lnk')
+
     def kit2(self):
         kit = self.folder / 'kit2'
         (kit / 'repo' / '.local').mkdir(parents=True)
@@ -370,7 +435,12 @@ class StarterTests(Base):
         self.assertEqual(snap['failure']['title'], 'X4 Online is already open.')
         self.assertIn('look for X4 on the taskbar', snap['failure']['lines'][0])
         self.assertEqual(snap['keep_s'], progress.KEEP_UNTIL_CLOSED)   # 9 Dec: it closed itself after 10 s, unread
-        self.assertEqual(progresswin.failure_buttons(dict(snap, again='x.lnk')), [('Close', 'close')])   # no Try again
+        # an X4 that has just crashed stands there for some seconds more: Try again, and the window says when
+        self.assertIn(('Try again', 'again'), progresswin.failure_buttons(dict(snap, again='x.lnk')))
+        self.assertIn('crashed', snap['failure']['help'][0])
+        self.assertEqual(self.rows(kit), ['a start: the X4 Online icon',
+                                          "X4s running: X4 Online's [78], other launchers' [], the player's own []",
+                                          "this start ends here: X4 Online's own X4 is open already (pid 78)"])
 
     def test_another_tools_x4_is_not_x4_onlines(self):
         # 9 Dec, the second test PC: another tool's test clients (launcher profiles 45850/45851, their own folder) were
@@ -578,7 +648,23 @@ class StarterTests(Base):
             sys.path.remove(str(ROOT / 'tools'))
         for text in (kit_tool.HELPER, kit_tool.SECOND):
             self.assertLess(text.index('progress.icon_stage(KIT)'), text.index('from lockstep.launcher import steamplay'))
-        self.assertIn("if '--play' in sys.argv[1:]", kit_tool.HELPER)   # only the icon: not the helper at logon
+        # only a click: the icon's, or a release's without an argument, not the helper at the log-in (--quiet)
+        self.assertIn("if '--play' in ARGS or not ARGS and (KIT / 'release.json').is_file():", kit_tool.HELPER)
+
+    def test_a_launcher_that_cannot_be_loaded_leaves_a_row(self):
+        import subprocess
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import make_playtest_kit as kit_tool
+        finally:
+            sys.path.remove(str(ROOT / 'tools'))
+        kit = self.folder / 'halfway'   # as in the middle of an update: no launcher's files
+        (kit / 'repo' / '.local').mkdir(parents=True)
+        (kit / 'helper.pyw').write_text(kit_tool.HELPER, encoding='utf-8')
+        ended = subprocess.run([sys.executable, '-I', str(kit / 'helper.pyw'), '--play'], capture_output=True)
+        self.assertNotEqual(ended.returncode, 0)
+        row = (kit / 'repo' / '.local' / 'helper.log').read_text(encoding='utf-8')
+        self.assertIn('(--play): the launcher could not be loaded: ModuleNotFoundError', row)
 
 
 class InstalledTests(Base):

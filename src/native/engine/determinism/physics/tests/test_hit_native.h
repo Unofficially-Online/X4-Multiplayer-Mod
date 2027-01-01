@@ -936,6 +936,30 @@ static void test_hit_native(void) {
         test_hitn_object_owned = 1;
         assert(!hitn_world_projectile(&world, e->key, &seen) && !world.bullet && hitn_place_claims == 1);
         test_hitn_object_owned = 0;
+        /* A ship that has just left such a sector is every PC's work, and the shot behind it is not: the ray meets nothing, and
+         * nobody claims it. With the switch it counts, as it does while the ship is there still. One that has been on the other
+         * side of the border for long is not met either, and is counted apart: here by a gun of the player's own ship. */
+        const hitn_border_count *away = &hitn_border[0], *across = &hitn_border[1];
+        for (unsigned i = 0; i < 4; i++) {
+            const unsigned last = i == 3, counts = i == 1 || i == 2;
+            unsigned char *const gun = last ? weapon_own : weapon_npc;
+            memcpy(mine.object + 0x2a0, &gun, 8);
+            memset(result, 0, sizeof(result));
+            *(float *)(result + 0x20) = -1.0f;
+            test_hitn_moves_now = 1;
+            test_hitn_owned_alone = (uintptr_t)mine.object;
+            hitn_border_off = i == 1;
+            test_hitn_object_owned = i == 2;
+            test_hitn_fled = !last;
+            call((void *)0x5157, result, origin, ray);
+            assert((*(float *)(result + 0x20) >= 0.0f) == counts &&
+                   *(void **)(result + 0x28) == (counts ? own.object : NULL) &&
+                   hitn_place_hits == 1 + i - last && hitn_suppressed_in == blanked && hitn_claims_in == claims);
+            assert(away->all == 1 && !away->by_player && away->at_player == 1);
+            assert(across->all == last && across->by_player == last && across->at_player == last);
+        }
+        test_hitn_moves_now = test_hitn_object_owned = test_hitn_fled = hitn_border_off = 0;
+        test_hitn_owned_alone = 0;
     }
 #endif
     /* The claimed bullet is cast again later in the tick: suppressed again, never claimed twice. */

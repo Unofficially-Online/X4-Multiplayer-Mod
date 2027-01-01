@@ -285,7 +285,7 @@ class OwnSavesTests(unittest.TestCase):
 
     def test_the_first_start_after_an_older_version(self):
         def named(name):
-            return gzip.compress(b'<?xml version="1.0"?><savegame><info><save name="' + name + b'" date="1"/>')
+            return gzip.compress(b'<?xml version="1.0"?><savegame><info><save name="' + name + b'" date="1"/>', mtime=0)   # (else the second)
         for name, his in ((b'#009 Home', True), (b'X4 game - Coop', False), (b'X4 Online: the connection was lost', False),
                           (b'Native lockstep disposable starting fixture', False), (b'MP join 2', False), (b'MP save 5400', False)):
             with self.subTest(name=name):

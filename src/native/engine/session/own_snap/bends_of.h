@@ -26,8 +26,14 @@
  * a spline 1,275 times, and never was its model otherwise, or the number of its pieces, or a bend; the pieces were in their last
  * 16 bytes alone. READING of 0xebcad0, which lays a piece: ten of those bytes it never writes (OWN_SNAP_BENDS_SET).
  * The row of a crossing has the way (way=).
- * Not covered: a player's ship that flies by its autopilot, whose model stays its PC's own here as everywhere in steers_of.h;
- * a way the join cannot hold (more than 64 pieces), which every PC keeps as it is.
+ * THE SHIP OF A PLAYER ON AUTOPILOT HAS SUCH A WAY, TOO (row 605), and until 0595w24 it was left out of all this. In a sector one
+ * PC works out each PC's model works out a way of its own for it. MEASURED (the public server, 0.29.9.3, 1 Jan 2027, the logs of
+ * player 3's PC and of another one): their ship flew in travel, 0.1 degrees apart, 8 m more to the side every 60 steps. The looks
+ * before the opening found it unlike and had it put twice, in 15,684 and 15,726, and its way (way=) was another one still behind
+ * that. After 646 steps the sector opened all the same, 76 m apart, and the game parted in that step, 15,763. So a ship that is put
+ * once more or crosses gets its way as any other does, also on the PC of its player, and the looks compare it. A sector's turn
+ * leaves a player's ship alone, as ever. X4MP_PILOT_WAYS=0: a player's ship is left out again (the red game).
+ * Not covered: a way the join cannot hold (more than 64 pieces), which every PC keeps as it is.
  * Included by own_snap.h, after steers_of.h. */
 
 /* X4: a list of pieces is empty, and their room is X4's again; the questions a model has asked are called back. */
@@ -102,20 +108,25 @@ static uint64_t own_snap_bends_here(const unsigned char *model, uint64_t key, in
     join_tables_free(&own);
     return sum;
 }
-/* The model the way of the ship `key` goes into; NULL: it has none here that flies a spline, or it is a player's. */
-static unsigned char *own_snap_bends_model(uint64_t key) {
+/* As a test replaces it. */
+static int32_t (*own_snap_bends_pilots)(void) = x4sown_bends_pilots;
+/* The model the way of the ship `key` goes into; NULL: it has none here that flies a spline, or it is a player's and those are
+ * not meant (`pilots`). */
+static unsigned char *own_snap_bends_model(uint64_t key, int pilots) {
     const uint64_t runtime = own_snap_runtime(key);
     unsigned char *const object = runtime ? join_object(runtime) : NULL;
     unsigned char *const agent = object ? join_nav_agent(object) : NULL, *model = NULL;
-    return agent && own_snap_model_here(agent) == JOIN_SPLINE_VTABLE && !own_snap_is_players(object) &&
-                           join_read(agent + JOIN_AGENT_MODEL, &model, 8)
+    return agent && own_snap_model_here(agent) == JOIN_SPLINE_VTABLE &&
+                           (pilots || !own_snap_is_players(object)) && join_read(agent + JOIN_AGENT_MODEL, &model, 8)
                    ? model
                    : NULL;
 }
 
 /* Behind own_snap_steers_make: the ways of `told` go into `t`, the records to be taken in, and their models are empty. What has
- * no model here goes out of `told`: the join would count it as wrong. */
-static void own_snap_bends_take(join_tables *told, join_tables *t, own_snap_bends_had *had) {
+ * no model here goes out of `told`: the join would count it as wrong. `crosses`: a ship that crosses or is put once more, and not a
+ * sector's turn. */
+static void own_snap_bends_take(join_tables *told, join_tables *t, own_snap_bends_had *had, int crosses) {
+    const int pilots = crosses && own_snap_bends_pilots();
     uint32_t e = 0, g = 0, n = 0, ne = 0, ng = 0;
     memset(had, 0, sizeof(*had));
     for (uint32_t i = 0; own_snap_zones_on && i < told->nsplm; i++) {
@@ -127,7 +138,7 @@ static void own_snap_bends_take(join_tables *told, join_tables *t, own_snap_bend
         while (g < told->nsplmseg && told->splmseg[g].portable == r.portable) {
             g++;
         }
-        unsigned char *const model = r.flags & JOIN_SPLM_UNCARRIED ? NULL : own_snap_bends_model(r.portable);
+        unsigned char *const model = r.flags & JOIN_SPLM_UNCARRIED ? NULL : own_snap_bends_model(r.portable, pilots);
         const uint64_t is = own_snap_bends_sum(told->splme + e0, e - e0, told->splmseg + g0, g - g0);
         had->sum += own_snap_bytes(&r, sizeof(r), 3u) + is;
         if (!model) {
@@ -138,7 +149,11 @@ static void own_snap_bends_take(join_tables *told, join_tables *t, own_snap_bend
             had->refused++;
             continue;
         }
-        had->other += was != is + own_snap_bends_to(&r);
+        const int is_other = was != is + own_snap_bends_to(&r);
+        had->other += is_other;
+        if (pilots && !own_snap_bends_model(r.portable, 0)) {
+            x4sown_bends_pilot(r.portable, is_other);
+        }
         had->asked += (r.flags & JOIN_SPLM_REQUESTS) != 0;
         told->splm[n++] = r;
         memmove(told->splme + ne, told->splme + e0, (size_t)(e - e0) * sizeof(*told->splme));
@@ -165,7 +180,7 @@ static uint64_t own_snap_bends_look(const join_tables *t) {
     uint64_t sum = 0;
     for (uint32_t i = 0; x4sown_bends_look() && i < t->nnav; i++) {
         const uint64_t key = t->nav[i].portable;
-        const unsigned char *const model = own_snap_bends_model(key);
+        const unsigned char *const model = own_snap_bends_model(key, own_snap_bends_pilots());
         sum += model ? own_snap_bends_here(model, key, 1) : 0;
     }
     return sum;
@@ -176,7 +191,7 @@ static uint64_t own_snap_bends_look(const join_tables *t) {
  * such a piece. */
 #define OWN_SNAP_BENDS_ASIDE 0.03125f
 static int32_t own_snap_bends_shift(uint64_t key, uint32_t first) {
-    const unsigned char *const model = own_snap_bends_model(key);
+    const unsigned char *const model = own_snap_bends_model(key, 0);
     int32_t is_aside = 0;
     for (unsigned l = 0; model && l < 2; l++) {
         uintptr_t blocks[JOIN_SPLM_ENTRIES];

@@ -43,7 +43,7 @@
 //!   waits, and from the 32nd on those in which it found no way,
 //! - the class of its flight model, and in the high half what the solver has left over of its own steps of 0.02 s.
 //! Why (CALCULATED from loop3k-places-0594): 0.06 s are three such steps. This line says whether the solvers of two PCs count alike.
-//! AND WHAT STEERS IT, once it has an autopilot: a line `v` (`undock_way`).
+//! AND WHAT STEERS IT, once it has an autopilot: a line `z` and a line `v` (`undock_way`).
 //! `sown_ul_told`: lines `U` written; `sown_ul_left`: ships that were let go, the same on every PC; `sown_ul_full`: there was no
 //! place for one.
 //! Not covered: a ship that came into its dock, or beside a player, and left it between two looks.
@@ -353,10 +353,10 @@ fn tell(key: u64, steps: u64, ship: Address, (body, stands): (Address, Stands)) 
         let mut words = place_words(&flight.pose, &flight.speed, parent);
         if let Some((pilot, _)) = Pilot::any(ship) {
             words[PLACES..].copy_from_slice(&Flown::of(pilot.agent).words());
-            undock_way::tell(key, steps, pilot.agent);
         }
         asks::of_words(PLACE, key, steps as u32, short_of(&words), words, NAMED);
     }
+    undock_way::tell(key, steps, ship);
     undock_times::tell(key, ship, engines);
     if let Some(pilot) = Pilot::of(ship) {
         let mut parts = [[0; steered::SHIPS]; 2];

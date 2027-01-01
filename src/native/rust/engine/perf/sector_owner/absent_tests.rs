@@ -2,7 +2,7 @@
 extern crate std;
 use std::boxed::Box;
 
-use super::absent::{Absent, is_bare, is_last, is_word};
+use super::absent::{Absent, LONG, is_bare, is_last, is_word};
 use super::{checks, pieces, proofs, records};
 
 /// A sector, and another one.
@@ -58,6 +58,40 @@ fn a_named_thing_is_missing_until_a_later_word_does_not_name_it() {
     told(&all, 3, &THINGS[..1]);
     assert_eq!(heard(&all, 3, 2, 1_210, &[]), 1_200);
     assert_eq!(slots(&all), [0; 3]);
+}
+
+/// THE FAULT (row 557): a laser tower lived on at its owner alone, a turn named it as missing, and nobody listened. One that is named
+/// again so long after the first word stays missing, and is counted once.
+#[test]
+fn a_thing_that_is_named_again_long_after_stays_missing() {
+    let all = Absent::new();
+    let stays = |tick| all.stays(THINGS[0], SECTOR[0], tick);
+    assert!(!stays(10), "nobody named it");
+    told(&all, 1, &THINGS[..1]);
+    assert!(!stays(10 + LONG), "nobody has said yet that it is not there");
+    heard(&all, 1, 2, 10, &THINGS[..1]);
+    assert!(!stays(10) && !stays(9 + LONG));
+    told(&all, 2, &THINGS[..1]);
+    heard(&all, 2, 2, 10 + LONG, &THINGS[..1]);
+    assert!(stays(10 + LONG) && !stays(10 + LONG), "once");
+    told(&all, 3, &THINGS[..1]);
+    heard(&all, 3, 2, 10 + 2 * LONG, &THINGS[..1]);
+    assert!(!stays(10 + 2 * LONG), "once, however often it is named");
+}
+
+/// One that came in between, as most do, is missing anew from the next word that names it.
+#[test]
+fn a_thing_that_came_in_between_does_not_stay_missing() {
+    let all = Absent::new();
+    told(&all, 1, &[]);
+    heard(&all, 1, 2, 10, &THINGS[..1]);
+    told(&all, 2, &THINGS[..1]);
+    heard(&all, 2, 2, 500, &[]);
+    told(&all, 3, &[]);
+    heard(&all, 3, 2, 20 + LONG, &THINGS[..1]);
+    assert!(!all.stays(THINGS[0], SECTOR[0], 20 + LONG));
+    assert!(all.stays(THINGS[0], SECTOR[0], 20 + 2 * LONG));
+    assert!(!all.stays(THINGS[0], SECTOR[1], 20 + 2 * LONG), "another sector");
 }
 
 /// What is named while the next turn is read already is not in that turn, maybe: the word about it does not say it is there.

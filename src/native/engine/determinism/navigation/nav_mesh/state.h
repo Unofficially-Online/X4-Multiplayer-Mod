@@ -81,11 +81,21 @@ static uint64_t nmesh_shut;
 static uint64_t nmesh_own_in_hand;
 /* So often they waited, so many steps in all and at most, and so often one PC never said it. The same on every PC. */
 static uint64_t nmesh_shuts, nmesh_shut_steps, nmesh_shut_most, nmesh_shut_capped;
+/* The last time they began to wait: the step, the first plan of everybody's that waited then (its interior's key and class, the
+ * sector that lies in, and X4's set or NMESH_IN_LIST), and how many of everybody's there were. */
+static struct {
+    uint64_t step, key, sector;
+    unsigned klass, set, many;
+} nmesh_shut_by;
 /* Of those, how many wait for their turn, and how often one was made to (in_turn.h). */
 static unsigned nmesh_asides;
 static uint64_t nmesh_set_asides, nmesh_aside_skipped; /* and joins before which the thread did not stand */
 static uint64_t nmesh_aside_full; /* one stayed in X4's set, there was no room for it: goal 0 */
 static uint64_t nmesh_asides_back, nmesh_asides_dropped; /* given back to X4, and wanted by nobody by then */
+static uint64_t nmesh_asides_lost; /* of the latter, those that X4 wants all the same, and whose thing is there: goal 0 */
+static uint64_t nmesh_asides_opened; /* and of the former, those whose sector had opened, which were thrown away before */
+/* X4MP_PLANS_OPENED=0: they are thrown away as before, for a counter-proof. */
+static int nmesh_opened_off;
 /* Status counters, under the lock: the build ones by the cache's thread, the join ones by the main thread. */
 static uint64_t nmesh_generated, nmesh_regenerated, nmesh_join_builds, nmesh_free_builds, nmesh_waited,
         nmesh_deferrals, nmesh_held_deferred, nmesh_joins, nmesh_join_passes, nmesh_join_us,
