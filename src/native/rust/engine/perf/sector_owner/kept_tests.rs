@@ -5,7 +5,7 @@ use std::boxed::Box;
 
 use x4::Address;
 
-use super::kept::{able_since, goes_nowhere_else, is_able_alike, keeps, sum_of, tops, unmade, ways};
+use super::kept::{able_since, goes_nowhere_else, is_able_alike, keeps, plain, sum_of, tops, unmade, ways};
 
 /// Words of an Agent up to the end of that list.
 const AGENT: usize = 0x6a8 / 8;
@@ -61,6 +61,20 @@ fn the_top_speed_is_that_of_the_latest_parameters() {
     agent.offset(0x340 + 0x178).store_plain::<f64>(40.0);
     assert!(tops(at, agent));
     assert_eq!([word(0x3ac), word(0x3b4)], [0x342, 0x341]);
+}
+
+/// How fast a ship is without boost or travel (`PLAIN`) is updated in place, and nothing beside it changes.
+#[test]
+fn the_plain_speed_is_updated_without_touching_tops() {
+    let mut ship = Box::new([5u32; 0x3c0 / 4]);
+    let at = Address::new(ship.as_mut_ptr() as usize);
+    let word = |own: usize| at.offset(own).load_plain::<u32>();
+    assert!(plain(at, [0x42, 0x43]));
+    assert_eq!([word(0x3b0), word(0x3b8)], [0x42, 0x43]);
+    assert_eq!([word(0x3a8), word(0x3ac), word(0x3b4)], [5; 3]);
+    assert!(!plain(at, [0x42, 0x43]), "it is the same already");
+    assert!(plain(at, [0x42, 0x44]), "only acceleration changed");
+    assert_eq!([word(0x3b0), word(0x3b8)], [0x42, 0x44]);
 }
 
 /// The latest parameters stand in all three places, as far as X4 copies them, and nothing beside them changes.
