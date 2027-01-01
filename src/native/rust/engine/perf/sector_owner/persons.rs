@@ -293,6 +293,8 @@ static TURNS: AtomicU64 = AtomicU64::new(0);
 static AT_ONCE: AtomicU64 = AtomicU64::new(0);
 /// What scripts every PC runs did to people without its showing in their dice: the same on every PC.
 pub(super) static DICE: AtomicU64 = AtomicU64::new(0);
+/// People whose owner's `GONE` arrived after a common script sent them off anew: kept in `sent` from their `GONE` place.
+static GONE_SENT: AtomicU64 = AtomicU64::new(0);
 /// Times a story every PC runs wanted somebody sent through a transporter: the same on every PC.
 static CARRIED: AtomicU64 = AtomicU64::new(0);
 /// Animations of somebody who has no body here: each PC's own number.
@@ -415,9 +417,10 @@ pub(super) fn forget() {
     }
     ACTOR.set(None);
     BEGINS.set(None);
-    for own in
-        [&TOLD, &TOLD_SUM, &ASKS, &SUM, &HANDS, &WHERE, &PUTS, &OLD, &LEFT, &MISSING, &LATE, &DICE, &CARRIED]
-    {
+    for own in [
+        &TOLD, &TOLD_SUM, &ASKS, &SUM, &HANDS, &WHERE, &PUTS, &OLD, &LEFT, &MISSING, &LATE, &DICE, &CARRIED,
+        &GONE_SENT,
+    ] {
         own.store(0, Relaxed);
     }
     sent::forget();
@@ -807,7 +810,12 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
         if state & GONE != 0 && underway::teller(sector).is_none() {
             if held.is_none() {
                 KEPT.left(runtime);
-                unseen::goes(own, key, person, unseen::is_off_since(runtime, said));
+                let is_off = unseen::is_off_since(runtime, said);
+                unseen::goes(own, key, person, is_off);
+                if let Some(from) = gone_leaves_sent(is_off, person) {
+                    sent::leaves(runtime, sector, || Some(from), is_gone);
+                    count(&GONE_SENT);
+                }
             }
             continue; // of one who goes on they say more
         }
@@ -827,6 +835,12 @@ pub(super) fn go(mut from: Reader<'_>) -> Option<&'static AtomicU64> {
 /// What was `said` in this step of somebody a script has `put` somewhere in that one is of before that.
 pub(super) fn is_old(said: u32, put: Option<f64>) -> bool {
     put.is_some_and(|put| f64::from(said) < put)
+}
+
+/// When an owner's `GONE` arrives after a common script sent the person off (`is_off`), `sent_off` skipped `sent::leaves`
+/// because they were still in `KEPT`. Keep their last agreed `person` in `sent` until the owner speaks again or a script puts them.
+pub(super) const fn gone_leaves_sent(is_off: bool, person: Person) -> Option<Person> {
+    if is_off && person.parent != 0 { Some(person) } else { None }
 }
 
 /// Those a script every PC runs has put somewhere, and in which step last.
@@ -1592,4 +1606,9 @@ pub(super) fn more_fields(row: &mut Row<'_>) {
     ] {
         row.u64(name, value.load(Relaxed));
     }
+}
+
+/// Its part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_ps_gone_sent", GONE_SENT.load(Relaxed));
 }
