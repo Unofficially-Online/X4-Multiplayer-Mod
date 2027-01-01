@@ -149,6 +149,18 @@ fn usual(ship: Address) -> Able {
     able
 }
 
+/// What the live `ship` can do without boost and travel, as X4 writes it to `ship + 0x3b0` and `+0x3b8` (`kept::PLAIN`).
+/// Nothing of the ship is another for it.
+pub(super) fn plain(ship: Address) -> [u32; 2] {
+    let mut able = Able([0; ABLE / size_of::<u32>()]);
+    let kept = ship.offset(OF_SHIP).load_plain::<[u32; 4]>();
+    let prepare = engine_parameters::proposed::function::PREPARE.as_c_fn::<PrepareFn>();
+    prepare(ship, Address::new(able.0.as_mut_ptr().expose_provenance()), 1, 0.0, 0, 0);
+    let plain = [ship.offset(OF_SHIP + 4).load_plain::<u32>(), ship.offset(OF_SHIP + 12).load_plain::<u32>()];
+    ship.offset(OF_SHIP).store_plain::<[u32; 4]>(kept);
+    plain
+}
+
 /// A script at work that other PCs run too asks for the word `number` of the live thing at `object`; `is_common`: every PC runs
 /// it. X4's value it gets for that; None: X4 answers, for it is no ship, or everybody works the place out.
 pub(super) fn answer(object: Address, number: u32, is_common: bool) -> Option<[u64; 2]> {

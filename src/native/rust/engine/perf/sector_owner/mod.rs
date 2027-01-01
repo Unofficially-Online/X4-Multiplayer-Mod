@@ -2866,6 +2866,7 @@ pub(crate) fn next_fields(row: &mut Row<'_>) {
     heard_order::fields(row);
     played_waits::fields(row);
     slot_places::fields(row);
+    kept::next_fields(row);
 }
 
 /// The newest before those: the `PERF_NOW` row, nearly full.
