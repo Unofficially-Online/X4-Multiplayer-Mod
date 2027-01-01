@@ -467,6 +467,9 @@ crate::handle!(
     MassTrafficSpawnSource
 );
 crate::handle!(
+    HighwayTrafficSpawnSource
+);
+crate::handle!(
     RemoveTempComponentEvent
 );
 crate::handle!(
@@ -519,6 +522,9 @@ crate::handle!(
 );
 crate::handle!(
     HeatSource
+);
+crate::handle!(
+    NestableMovementController
 );
 crate::handle!(
     Blackboard
@@ -18491,6 +18497,27 @@ pub mod mass_traffic_spawn_source {
     }
 }
 
+pub mod highway_traffic_spawn_source {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod slot {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: makes a new source like this one
+            pub const CLONE: Slot = Slot(6);
+        }
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 6 of U::HighwayTrafficSpawnSource, what a ship made for the tunnel of a highway comes from (0x5f06b0 sets it, ship +0x3e0); no other class has this function, so it tells these sources from all others
+            pub const CLONE: Function =
+                Function::new(0x5bfa10, 0x0, c"", c"highway_traffic_spawn_source.clone");
+        }
+    }
+}
+
 pub mod remove_temp_component_event {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -18959,6 +18986,23 @@ pub mod heat_source {
         pub const SINCE: Field<f64> = Field::at(0x28);
         /// unverified: the game time from which on the gun may shoot again; -1: it may
         pub const TOO_HOT_UNTIL: Field<f64> = Field::at(0x48);
+    }
+}
+
+pub mod nestable_movement_controller {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the mover inside, which every other slot of that class asks as well; NULL: none
+        pub const INSIDE: usize = 0x80;
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 6 of U::NestableMovementControllerBase, U::ScaleController's too: hands the question where a thing is on to the mover inside; without one it answers by its own place at +0x20
+            pub const POSE_AT_TIME: u32 = 0x675590;
+        }
     }
 }
 
@@ -56866,6 +56910,8 @@ pub mod highway_scene {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: {begin, end, end of the room}: a counted reference to each ship X4 has made for this tunnel, 0 where that ship is gone (0x5ef820)
+        pub const SHIPS: usize = 0x290;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: HighwayScene slot 674 (comment)

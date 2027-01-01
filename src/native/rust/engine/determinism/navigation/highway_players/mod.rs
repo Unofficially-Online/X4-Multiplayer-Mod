@@ -17,4 +17,5 @@ pub(crate) mod tunnel_fills;
 pub(crate) mod tunnel_rider;
 mod types;
 
+pub(crate) use ships_read::find_highway;
 pub use state::STATE;

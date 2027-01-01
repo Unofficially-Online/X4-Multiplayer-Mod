@@ -5,9 +5,9 @@
 //! `sown_wh_sum` is the same on every PC, or something belongs to somebody else on one of them; `sown_wh_things` says how many
 //! things were asked for so far, `sown_wh_nobodys` how many of them had no owner. What was made while the sector had an owner,
 //! as that thing was, has numbers of its own, `sown_wh_made` and `sown_wh_made_sum`: every PC should have all of it by now,
-//! and where the first is unlike one PC alone has something, whoever owns it. The ships of the mass traffic, with all aboard,
-//! end in this step and are in none of the numbers (`craft::ends_here`). Nothing is put right by all this: the owner of a
-//! thing is told with its making, and with every change of it.
+//! and where the first is unlike one PC alone has something, whoever owns it. The ships of the mass traffic, with all
+//! aboard, end in this step and are in none of the numbers (`craft::ends_here`), nor are missiles (`missiles`). Nothing is
+//! put right by all this: the owner of a thing is told with its making, and with every change of it.
 //! ROCKS, WITH ALL THAT HANGS ON THEM, ARE IN NONE OF THESE, but in `sown_wh_rocks`, each PC's own: X4 makes them out of their
 //! fields for whoever looks on, on that PC alone and when he comes. MEASURED (rocks147-0562, hand-over of 4fa79 by 6,500):
 //! `sown_wh_things` 168 more on PC 1 and `sown_wh_made` 112 more on PC 2, `sown_wh_nobodys` 56 more on PC 1. In the
@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::c::Opaque;
 use x4::{Address, Cell, Row, registry};
 
-use super::{attention, built, craft, hangs, leave, region_things, values};
+use super::{attention, built, craft, hangs, leave, missiles, region_things, values};
 use crate::players::factions::faction_present;
 
 /// Things asked for in sectors that were handed over: those that were there before, those made under an owner.
@@ -77,6 +77,9 @@ pub(super) fn handed(sector: u64, met: &[Cell<u64>]) {
         };
         if hangs::ship_over(thing).is_some_and(craft::ends_here) {
             continue;
+        }
+        if attention::whole_of(thing).is_some_and(missiles::is_one) {
+            continue; // on one PC alone, and it is about to end there
         }
         if attention::chain(thing).any(region_things::is_rock) {
             counts.rocks += 1;

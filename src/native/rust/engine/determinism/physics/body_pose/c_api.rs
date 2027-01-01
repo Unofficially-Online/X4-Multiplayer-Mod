@@ -2,6 +2,7 @@
 //! through the stubs, and the calls into X4 with raw pointers.
 use core::ffi::c_void;
 
+use crate::perf::sector_owner::greetings;
 use crate::win_ffi::c_long;
 use x4::c::{Volatile, c_char, c_int, c_uint, flag};
 use x4::data::{component, destructible, navigation_agent, npc, positional, thread_state};
@@ -134,6 +135,7 @@ extern "C" fn bpose_hook_greet(a: *mut c_void, out: *mut f32, b: *mut c_void, fl
 
 /// Hook of the greeting test's npc site (C's bpose_hook_npc).
 extern "C" fn bpose_hook_npc(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    greetings::sees(Address::new(a as usize));
     hook_call(SITE_NPC, a, out, b, flag)
 }
 

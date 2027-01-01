@@ -2044,6 +2044,16 @@ def _settings_of(data):
             'save': data.get('save') is not False}, current     # "Send save & inputs for replay tests": on unless turned off
 
 
+def sides_line(settings):
+    """The session config's line for a player who has turned the automatic reports off (or whose settings file does not say):
+    this PC's ships do not go to the other players' logs behind a split either, whose reports would carry them to us
+    (native_gate_split_sides = 'hear': it writes what it hears). Else '': the default sends. The player's own word
+    counts, not a test rig's ('saved_auto'); no settings (x4ls play and its tests): the default."""
+    if not isinstance(settings, dict) or settings.get('saved_auto', settings.get('auto')):
+        return ''
+    return "X4LAN_CONFIG.native_gate_split_sides = 'hear'\n"
+
+
 def choose(settings, name, on):
     """The player's click on one of the page's switches ('auto', 'host', 'report_name', 'save')."""
     with SETTINGS_LOCK:
@@ -3276,7 +3286,8 @@ def crash_noted(result, run_dir):
     Dec, and each new diagnostic turned normal ends into crash reports (five times; the leak scan's rows in 45 of 54).
     A client whose session ended on its page (session_ended: the host left, the player left, a gate stop, the restart
     after a desync) and whose X4 has no exit known was paused there and closed by its launcher or its player after the
-    session's end: no crash by its exit (8 Dec, hlm1: the joiner after the host left); its note still counts."""
+    session's end: no crash by its exit (8 Dec, hlm1: the joiner after the host left); its note still counts. The same for a
+    session that ended for a restart nobody goes on from (a server's STOP, FRESH START: saved, then its X4 is closed; 31 Dec)."""
     from . import exitwhy
     exited = result.get('exited') if isinstance(result.get('exited'), dict) else {}
     ended = result.get('session_ended') if isinstance(result.get('session_ended'), dict) else {}
@@ -3287,7 +3298,7 @@ def crash_noted(result, run_dir):
             lines = note.read_text(encoding='utf-8', errors='replace').splitlines()
         except OSError:
             return True
-        if code is None and ended.get(client):
+        if code is None and (ended.get(client) or result.get('ended') == 'restart after a desync'):
             pass   # paused on its ended page, then closed after the session's end: its note decides
         elif code != 0 and not ended_outside(code, lines):
             return True

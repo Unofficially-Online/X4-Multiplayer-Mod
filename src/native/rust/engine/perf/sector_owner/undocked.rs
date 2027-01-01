@@ -19,7 +19,10 @@
 //!
 //! So of every ship that lies in a dock when its sector opens, or in one of the looks each `AGAIN` steps from then on, `SHIPS` at
 //! most, there is a line `U` and its key: while it lies there one whenever how it stands is another, and from the step it is let go
-//! one in each of `STEPS` steps. After `LATEST` steps nobody looks for such ships, or waits for one to leave, any longer. A
+//! one in each of `STEPS` steps. After `LATEST` steps nobody looks for such ships, or waits for one to leave, any longer, but for
+//! those beside a player (`BESIDE`): they are looked for every `SOONER` steps, for as long as the sector is everybody's. MEASURED
+//! why (loop3k-places-0594, row 471): a miner let go some 6,500 steps behind the opening, one zone from player 3, was 0.06 s ahead
+//! on that player's PC from its first steps on, as the frigate was, and had no line. A
 //! sector that has an owner again has no lines: there each PC may have its own (MEASURED in that game: 17 ships unlike for that).
 //! THE LINE: `U` and the key, `s`, then 0, it lies there, or 1 in the step it was let go in, 2 in the next, and so on;
 //! then the class of what moves it, the low half, as in X4's file of 9.00, with 32 bits of a number of all its engines above; then
@@ -34,15 +37,22 @@
 //! how the ship flies, what is around it, what it is to do and its model, the lowest first; and `Q` 32 bits each of when its events
 //! are due and of what it has left for boost and travel. A line `Z` has every time X4 keeps for the ship (`undock_times`).
 //! AND WHERE IT IS: a line `X` beside each `U` (`place_words`): its place on what it hangs on, a number of how it lies, its speed
-//! there, a number of how it turns, and the key of what that is.
+//! there, a number of how it turns, and the key of what that is; then three numbers of its autopilot, all 0 without one (`Flown`):
+//! - how long it has flown the ship, the clock of X4's motion solver, which a step that is not flown leaves as it was,
+//! - what holds it back: 1 it waits for another space, 2 X4 looks for its place anew, from the 16th bit on its updates since it
+//!   waits, and from the 32nd on those in which it found no way,
+//! - the class of its flight model, and in the high half what the solver has left over of its own steps of 0.02 s.
+//! Why (CALCULATED from loop3k-places-0594): 0.06 s are three such steps. This line says whether the solvers of two PCs count alike.
+//! AND WHAT STEERS IT, once it has an autopilot: a line `v` (`undock_way`).
 //! `sown_ul_told`: lines `U` written; `sown_ul_left`: ships that were let go, the same on every PC; `sown_ul_full`: there was no
 //! place for one.
-//! Not covered: a ship that came into its dock and left it between two looks.
+//! Not covered: a ship that came into its dock, or beside a player, and left it between two looks.
 use core::iter;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{
-    destructible, engine, jolt_body, jolt_motion_properties, pathing_state, physics_body_record, positional,
+    agent, destructible, engine, jolt_body, jolt_motion_properties, navigation_agent, pathing_state,
+    physics_body_record, positional,
 };
 use x4::{Address, Cell, Row, image, lockstep, registry};
 
@@ -52,8 +62,10 @@ use super::onward::Pilot;
 use super::plan::NAMED_MAX;
 use super::{
     Decides, attention, berths, decides, leave, local, pieces, pilot, steered, thrust, told, travel, turns,
-    undock_times,
+    undock_times, undock_way, way_out,
 };
+use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FLAG_F7A;
+use crate::perf::pipe_path;
 use crate::session::join::join_body::find_body;
 
 /// 1: the lines are written.
@@ -72,10 +84,16 @@ const STEPS: u64 = 30;
 const LATEST: u64 = 2_000;
 /// once in so many steps.
 const AGAIN: u64 = 100;
+/// The same of ships beside a player, whenever the sector opened.
+const SOONER: u64 = 20;
+/// How near a player is to a ship that X4 gives a body and flies in full, at least.
+const BESIDE: i32 = 7;
 /// Ships in their docks that get a line in one step: they are many when a sector opens, and a step's row has room for 28.
 const EACH: usize = 8;
 /// How deep in a sector a ship lies in its dock: the dock, a pier, a part of the station, that, its zone.
 const DEPTH: usize = 6;
+/// In X4's motion solver: what it has left over of its own steps, and the time it has flown.
+const SOLVER: [usize; 2] = [0x8, 0x40];
 /// In X4's record of a body: it stays where its thing is, whatever pushes it.
 const HELD: usize = 0x39;
 
@@ -184,13 +202,27 @@ pub(super) fn opens(sector: u64) {
     }
 }
 
-/// The ships of a sector are looked for in step `tick`; the first time was in `since`, 0: there was none. None: never again.
-pub(super) const fn looks(tick: u64, since: u64) -> Option<bool> {
-    if since == 0 {
-        return Some(true);
-    }
+/// The ships in their docks that are looked for in a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Looks {
+    /// None.
+    Nobody,
+    /// Every one.
+    All,
+    /// Those beside a player.
+    Beside,
+}
+
+/// Which ships of a sector are looked for in step `tick`; the first time was in `since`, 0: there was none.
+pub(super) const fn looks(tick: u64, since: u64) -> Looks {
     let steps = tick.saturating_sub(since);
-    if steps > LATEST { None } else { Some(steps.is_multiple_of(AGAIN)) }
+    if since == 0 || (steps <= LATEST && steps.is_multiple_of(AGAIN)) {
+        Looks::All
+    } else if steps.is_multiple_of(SOONER) {
+        Looks::Beside
+    } else {
+        Looks::Nobody
+    }
 }
 
 /// Every PC behind step `tick`: see the head.
@@ -205,16 +237,14 @@ pub(super) fn go(tick: u64) {
         if sector == 0 || !is_everybodys && first == 0 {
             continue; // it is in the next step
         }
-        match looks(tick, first).filter(|_| is_everybodys) {
-            None => own.store(0, Relaxed),
-            Some(false) => (),
-            Some(true) => {
-                if first == 0 {
-                    since.store(tick, Relaxed);
-                }
-                list(sector, tick);
-            }
+        if !is_everybodys {
+            own.store(0, Relaxed);
+            continue;
         }
+        if first == 0 {
+            since.store(tick, Relaxed);
+        }
+        list(sector, tick, looks(tick, first));
     }
     let mut docked = 0;
     for own in ALL.iter().filter(|own| own.get().key != 0) {
@@ -241,9 +271,13 @@ pub(super) fn go(tick: u64) {
     }
 }
 
-/// The ships that lie in a dock of the sector `sector` in step `tick` have a line from now on, in the order of their keys. One that
-/// has it already keeps what is known of it.
-fn list(sector: u64, tick: u64) {
+/// The ships that lie in a dock of the sector `sector` in step `tick`, those of `which`, have a line from now on, in the order of
+/// their keys. One that has it already keeps what is known of it.
+fn list(sector: u64, tick: u64, which: Looks) {
+    if which == Looks::Nobody {
+        return;
+    }
+    let is_meant = |ship: Address| which == Looks::All || attention::here(ship) >= BESIDE;
     let Some(place) = leave::here(sector) else { return };
     let Some(many) = pieces::under(place, &travel::MET) else {
         return count(&FULL);
@@ -251,7 +285,7 @@ fn list(sector: u64, tick: u64) {
     let mut keys = [0; SHIPS];
     for runtime in travel::MET[..many].iter().map(Cell::get) {
         let ship = registry::find(runtime).map(Address::of);
-        if ship.is_some_and(|own| pilot::is_ship(own) && lies_in_a_dock(own))
+        if ship.is_some_and(|own| pilot::is_ship(own) && is_meant(own) && lies_in_a_dock(own))
             && let Some(key) = leave::key_by_all(runtime)
         {
             steered::put(&mut keys, key);
@@ -292,6 +326,7 @@ fn bodies_of(ship: Address) -> (Address, Stands) {
 
 /// The line of the live `ship` with the key `key`, `steps` steps since it was let go.
 fn tell(key: u64, steps: u64, ship: Address, (body, stands): (Address, Stands)) {
+    pipe_path::before_lock(); // a pass at work writes what is read here
     let three = |at: Address| at.load_plain::<[u32; 3]>();
     let place = if body.is_null() { [0; 3] } else { three(body.offset(jolt_body::proposed::POSITION)) };
     let speed = motion_of(body)
@@ -315,8 +350,12 @@ fn tell(key: u64, steps: u64, ship: Address, (body, stands): (Address, Stands)) 
     count(&TOLD);
     if let Some(flight) = told::flight_of(ship) {
         let parent = leave::key_by_all(flight.parent).unwrap_or(0);
-        let words = place_words(&flight.pose, &flight.speed, parent);
-        asks::of_words(PLACE, key, steps as u32, short_of(&words), words, PLACES);
+        let mut words = place_words(&flight.pose, &flight.speed, parent);
+        if let Some((pilot, _)) = Pilot::any(ship) {
+            words[PLACES..].copy_from_slice(&Flown::of(pilot.agent).words());
+            undock_way::tell(key, steps, pilot.agent);
+        }
+        asks::of_words(PLACE, key, steps as u32, short_of(&words), words, NAMED);
     }
     undock_times::tell(key, ship, engines);
     if let Some(pilot) = Pilot::of(ship) {
@@ -330,8 +369,52 @@ fn tell(key: u64, steps: u64, ship: Address, (body, stands): (Address, Stands)) 
     }
 }
 
-/// The words of a line `X` that say something.
+/// The words of a line `X` that say where the ship is.
 const PLACES: usize = 5;
+
+/// How far a ship's autopilot has come: see the head.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Flown {
+    /// The seconds its solver has flown it, and has left over; 0 without a solver.
+    pub(super) time: f64,
+    pub(super) over: f32,
+    /// It waits for another space; its place is to be looked for anew.
+    pub(super) waits: [bool; 2],
+    /// Its updates since it waits, and those in which it found no way.
+    pub(super) counts: [u32; 2],
+    /// The class of its flight model, as in X4's file of 9.00; 0: none.
+    pub(super) model: u32,
+}
+
+impl Flown {
+    /// Of the live `agent`.
+    fn of(agent: Address) -> Self {
+        let is_set = |at: usize| agent.offset(at).load_plain::<u8>() != 0;
+        let count = |at: usize| agent.offset(at).load_plain::<u32>();
+        let [solver, model] = [agent::proposed::SOLVER, navigation_agent::FLIGHT_MODEL]
+            .map(|at| agent.offset(at).load_plain::<Address>());
+        let [over, time] =
+            if solver.is_null() { [0.0; 2] } else { SOLVER.map(|at| solver.offset(at).load_plain::<f64>()) };
+        Self {
+            time,
+            over: over as f32,
+            waits: [is_set(AGENT_FLAG_F7A), is_set(way_out::TO_ANEW)],
+            counts: [agent::proposed::TRANSITION_UPDATES, agent::proposed::ROUTE_WORD].map(count),
+            model: if model.is_null() { 0 } else { image::rva900_of(model.load_plain::<Address>()) as u32 },
+        }
+    }
+
+    /// Its three words.
+    pub(super) fn words(self) -> [u64; NAMED - PLACES] {
+        let [waits, anew] = self.waits.map(u64::from);
+        let [updates, astray] = self.counts.map(|own| u64::from(own.min(0xffff)));
+        [
+            self.time.to_bits(),
+            waits | anew << 1 | updates << 16 | astray << 32,
+            u64::from(self.model) | u64::from(self.over.to_bits()) << 32,
+        ]
+    }
+}
 
 /// The numbers of a line `X`, two in one but for the last, the first is the low half: x and y of the place in `pose`; z, and 32
 /// bits of a number of all else in it; x and y of `speed`; z, and 32 bits of a number of all else in that; and `parent`. As X4 has
@@ -352,13 +435,13 @@ pub(super) fn place_words(pose: &[f32; 16], speed: &[f32; 8], parent: u64) -> [u
 }
 
 /// One number of `all`, in their order, but for each fourth, which X4 leaves as it was; a zero has no sign.
-fn short_of_threes(all: &[f32]) -> u32 {
+pub(super) fn short_of_threes(all: &[f32]) -> u32 {
     let threes = all.chunks(4).flat_map(|own| own.iter().take(3));
     threes.fold(0, |sum, own| lockstep::mix(sum ^ u64::from((own + 0.0).to_bits()))) as u32
 }
 
 /// One number of `all`, in their order.
-fn short_of(all: &[u64]) -> u64 {
+pub(super) fn short_of(all: &[u64]) -> u64 {
     all.iter().fold(0, |sum, own| lockstep::mix(sum ^ own))
 }
 

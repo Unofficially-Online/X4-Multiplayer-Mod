@@ -185,6 +185,17 @@ static int nmesh_give_back(unsigned char *cache, unsigned at, unsigned set) {
     ++nmesh_asides_back;
     return 1;
 }
+/* The main thread, when a join is over: the plan that was left off in it (owned.h) is set aside, behind all others of this PC's
+ * own. */
+static void nmesh_cut_aside(unsigned char *cache) {
+    EnterCriticalSection(&nmesh_lock);
+    const uint64_t id = nmesh_cut_id;
+    nmesh_cut_id = 0;
+    LeaveCriticalSection(&nmesh_lock);
+    if (id && !nmesh_set_aside(id, NMESH_LAST_SET, NMESH_OWN, NULL)) {
+        nmesh_ask_call(cache, id, 1, NMESH_LAST_SET);
+    }
+}
 /* Under the lock, in the join of step `tick`: whether everybody's plans are under way or wait. Of what every PC knows alike:
  * `has_gate`, some sector has an owner; `is_common`, one of everybody's waits; `is_busy`, X4's thread has one of them in hand. */
 static void nmesh_turn_locked(uint64_t tick, int has_gate, int is_common, int is_busy) {

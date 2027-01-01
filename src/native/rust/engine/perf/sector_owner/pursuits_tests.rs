@@ -1,6 +1,6 @@
 //! The legs of a far ship that flies after another.
 use super::asks::NAMED;
-use super::pursuits::{Lines, Stood, made_of, mark, two};
+use super::pursuits::{Lines, Stood, keys_in, made_of, mark, two};
 
 /// A ship has a line when its mark is another one than at its last, each ship by itself, and one too many has none.
 #[test]
@@ -56,4 +56,13 @@ fn what_its_speed_is_made_of_makes_a_line() {
         assert_ne!(made_of(&other, false), made_of(&own, false));
     }
     assert_ne!(made_of(&own, true), made_of(&own, false));
+}
+
+/// A test names its ships by their keys, and what is no key names none.
+#[test]
+fn ships_are_named_by_their_keys() {
+    assert_eq!(keys_in(b"8738c,bdcc9"), [0x8_738c, 0xb_dcc9, 0, 0]);
+    assert_eq!(keys_in(b"80002b8f15c5807"), [0x800_02b8_f15c_5807, 0, 0, 0]);
+    assert_eq!(keys_in(b""), [0; 4]);
+    assert_eq!(keys_in(b"1,no,3,4,5"), [1, 0, 3, 4]);
 }

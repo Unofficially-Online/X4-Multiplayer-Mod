@@ -282,9 +282,9 @@ pub(super) fn mark(tick: u64, key: u64, before: i32, level: i32) -> u64 {
     lockstep::seed(0, tick, key, before as u64, level as u64, 0)
 }
 
-/// Those who listen to `own` for its level: their list in X4.
-fn listeners(own: Address) -> impl Iterator<Item = Address> {
-    let entry = event_source::function::GET_LISTENERS_FOR_TYPE.as_c_fn::<EntryFn>()(own, CHANGED, 0);
+/// Those who listen to `own` for the event of the kind `event`: their list in X4.
+fn listeners(own: Address, event: i32) -> impl Iterator<Item = Address> {
+    let entry = event_source::function::GET_LISTENERS_FOR_TYPE.as_c_fn::<EntryFn>()(own, event, 0);
     let ends = if entry.is_null() { [0; 2] } else { entry.offset(LISTENERS).load_plain::<[usize; 2]>() };
     let many = ends[1].saturating_sub(ends[0]) / size_of::<usize>();
     (0..many).map(move |at| Address::new(ends[0]).offset(at * size_of::<usize>()).load_plain::<Address>())
@@ -299,8 +299,13 @@ fn hears(listener: Address) -> Option<HearsFn> {
 
 /// A script listens to `own` for its level.
 pub(super) fn has_scripts(own: Address) -> bool {
+    is_heard_by_scripts(own, CHANGED)
+}
+
+/// A script listens to `own` for the event of the kind `event`.
+pub(super) fn is_heard_by_scripts(own: Address, event: i32) -> bool {
     let list = own.offset(event_source::LISTENERS).load_plain::<usize>();
-    list != 0 && listeners(own).any(|listener| hears(listener).is_some())
+    list != 0 && listeners(own, event).any(|listener| hears(listener).is_some())
 }
 
 /// The scripts that listen to `own` hear that its level was `before` and is `level`, one after the other, as X4 does it: one of
@@ -310,7 +315,7 @@ pub(super) fn raise(own: Address, before: i32, level: i32) -> u64 {
     let mut heard = 0;
     let mut scripts = [Address::NULL; SCRIPTS];
     let mut many = 0;
-    for listener in listeners(own).filter(|&listener| hears(listener).is_some()) {
+    for listener in listeners(own, CHANGED).filter(|&listener| hears(listener).is_some()) {
         match scripts.get_mut(many) {
             Some(place) => {
                 *place = listener;

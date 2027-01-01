@@ -30,6 +30,10 @@
 //! out a new one, and there is none for a thing that has come to rest or flies by itself again. MEASURED in s88-save-hand: such
 //! an old time stood for one ship on its owner's PC alone when the sector was handed over. So in that step the old times go
 //! first, on every PC, whatever becomes of the thing. One without a key keeps its own: only this PC may have it.
+//! A LOAD ON A ROPE WAITS UNTIL THE SECTOR OPENS (`waits`). No turn tells its place, so in the step of the hand-over it can lie
+//! elsewhere on each PC, and a look then may hang it into another zone on each (READING; the red game: `adrift`). Its old time goes
+//! like all others, the looks at a sector that flies tell its place, and in the step it opens X4 looks at it, too.
+//! `sown_zo_loads` counts those that waited, the same on every PC where the same is towed.
 //! And until then it hangs where its owner told, and X4 gives it no other zone here (`hangs_as_told`). A turn hangs a wreck
 //! into its owner's zone, at the place it has here, and some steps later writes the place it has there. X4 looks at every
 //! change of zone at once: for the place it has here that zone was the wrong one, so in the next step it hung the wreck back,
@@ -92,6 +96,20 @@
 //! So who is steered by such a controller gets one on every PC, and who is not loses one that was left over (`Again::ship`).
 //! `sown_zo_ships` counts those steered so, the same on every PC. `sown_zo_ships_given`: who had none, `sown_zo_ships_off`: what was
 //! left over, each PC's own; the first above 0 on one PC alone is the fault that came and was met. `X4MP_ENGINES_OF_ALL=0`: as before.
+//! ONE A SCRIPT LISTENS TO FOR ITS END stays while its sector has an owner (`is_awaited`). A faction's reconnaissance waits for
+//! the end of the place it is to look at, and that may be a zone X4 made for ships. Its owner's X4 let it go at once, the
+//! others had it until his next turn, and X4 takes a zone off its sector before it ends it, so the event was nobody's and each
+//! PC's scripts heard it by themselves. MEASURED (count94-busy-w, both logs and rings): the zone 2129b ended on its owner's PC in
+//! 127,579 and on the other with the turn of 129,362. In the step of its end the goal was given up on that PC alone, with four
+//! scouts that waited for a yard and six numbers all PCs share. In a sector that is everybody's X4 lets it go in one step on
+//! every PC, and all hear of it (`empties`). `sown_zo_awaited` counts the looks at which an empty one stayed for this,
+//! `_awaited_last` names the last: each PC's own; above 0 this has done something. `X4MP_ZONES_AWAITED=0`: as before; the same
+//! on every PC.
+//! `sown_zo_heard` counts the ends of zones that mission scripts heard, by whatever way, and `_sum` is made of the steps and the
+//! zones: the same on every PC, or such an end was one PC's alone.
+//! Not covered: a script that begins to listen in the two seconds between X4's letting go and the end; one that listens to a
+//! group the zone is in; and one that keeps the zone in a variable and asks later whether it exists, without listening: its
+//! owner's PC says no and the others yes until the next turn, and no counter sees that (share-roads; no such script is known).
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -99,8 +117,8 @@ use x4::c::slice_mut;
 use x4::data::event_source::function::POST_EVENT;
 use x4::data::{
     class_id, component, kill_check_event, linear_acceleration_controller, linear_deceleration_controller,
-    linear_velocity_controller, memory, positional, update_engine_parameters_event, update_zone_event, zone,
-    zone_traffic_container,
+    linear_velocity_controller, memory, positional, script_event_handler, script_event_record,
+    update_engine_parameters_event, update_zone_event, zone, zone_traffic_container,
 };
 use x4::{Address, Cell, Row, gate, image, lockstep, net, registry};
 
@@ -109,8 +127,8 @@ use super::events::count;
 use super::held::Under;
 use super::plan::NAMED_MAX;
 use super::{
-    Decides, PLAN, books, built, craft, decides, empties, equal, hangs, leave, local, open_zones, pilot,
-    put_down, told, travel, turns,
+    Decides, PLAN, books, built, craft, crossed, decides, empties, equal, events, hangs, leave, local,
+    open_zones, pilot, put_down, told, tows, travel, turns,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
 use crate::determinism::scripts::engine_event::ships_check;
@@ -292,6 +310,8 @@ static STAY: AtomicU64 = AtomicU64::new(0);
 static STRAYS: AtomicU64 = AtomicU64::new(0);
 /// Those there was no room for. More than 0: they stay on this PC, and it can part from the others.
 static STRAYS_OVER: AtomicU64 = AtomicU64::new(0);
+/// Loads on a rope X4 did not look at yet when their sector was handed over.
+static LOADS: AtomicU64 = AtomicU64::new(0);
 /// The step in which each sector of the plan got its owner; 0: it has had one since the plan's first step (`since`).
 static SINCE: [AtomicU64; NAMED_MAX] = [const { AtomicU64::new(0) }; NAMED_MAX];
 /// The zones owners told to be made,
@@ -375,6 +395,19 @@ static WAYS_LOST: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// How often a way named a zone X4 made in a sector this PC was handing over, and it was told, or left out, for it was made behind
 /// the reading of the last turn (`ahead`).
 static GIVEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// 0: a zone goes whoever listens to it.
+const AWAITED_SWITCH: &CStr = c"X4MP_ZONES_AWAITED";
+static IS_AWAITED: AtomicBool = AtomicBool::new(true);
+/// Looks at which an empty zone stayed as a script listens for its end,
+static AWAITED: AtomicU64 = AtomicU64::new(0);
+/// and the key of the last one.
+static AWAITED_LAST: AtomicU64 = AtomicU64::new(0);
+/// Ends of zones that mission scripts heard, and one number made of the steps and the zones, in any order.
+static HEARD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// X4's number of the event a script listens to for the end of a thing (its GetType, 0x9740b0). The one that ends the thing is
+/// another (`leave::ENDS`), and no script listens to that (READING: 0xc50b30 gives this one for the scripts' word 0x4ac).
+pub(super) const ENDED_EVENT: i32 = 0xed;
 
 /// Whether the object with this key was there after step `step`.
 pub(super) fn was_there(key: u64, step: u64) -> bool {
@@ -477,6 +510,34 @@ pub(super) fn stays(own: Address, sector: u64) -> bool {
         lets_go(own);
     }
     is_his
+}
+
+/// X4 looks whether the zone at `own` may go, which this PC works out. True: it is empty and stays, for a script listens for
+/// its end.
+pub(super) fn is_awaited(own: Address) -> bool {
+    let is_awaited =
+        IS_AWAITED.load(Relaxed) && is_free(own) && crossed::is_heard_by_scripts(own, ENDED_EVENT);
+    if is_awaited {
+        count(&AWAITED);
+        AWAITED_LAST.store(key_at(own).unwrap_or(0), Relaxed);
+    }
+    is_awaited
+}
+
+/// The mission script `script` hears an event now, on every PC in the same step. The end of a zone is counted.
+pub(super) fn heard(script: Address) {
+    if script.offset(script_event_handler::EVENT_ID).read::<u32>()
+        != Some(script_event_record::proposed::DESTROYED)
+    {
+        return;
+    }
+    let Some((runtime, own)) = events::about(script) else { return };
+    if own.component().and_then(|own| own.is_class(zone::CLASS_ID)) != Some(true) {
+        return;
+    }
+    let key = leave::key_by_all(runtime).unwrap_or(0);
+    HEARD[0].fetch_add(1, Relaxed);
+    HEARD[1].fetch_add(lockstep::seed(0, gate::tick(), key, 0, 0, 0), Relaxed);
 }
 
 /// Every PC, in the step a sector with the `objects` opens: a zone that is still in it is everybody's, whoever had marked it. One
@@ -785,7 +846,8 @@ impl Again {
 
 /// Every PC, in the step a sector with the `objects` is nobody's again: X4 looks at its zones, and works out how its ships
 /// fly, at the same times from now on. A zone it does not look at has no such event, and one it takes away already neither.
-pub(super) fn handed(objects: &[Cell<u64>]) {
+/// `opens`: it is everybody's in this step, and all PCs have each load on a rope in one place.
+pub(super) fn handed(objects: &[Cell<u64>], opens: bool) {
     let Some(now) = now() else { return };
     for own in objects.iter().filter_map(|own| registry::find(own.get())) {
         if own.is_class(zone::CLASS_ZONE as i32) == Some(true) {
@@ -797,7 +859,12 @@ pub(super) fn handed(objects: &[Cell<u64>]) {
             REFRESHES.ship(Address::of(own), now, !craft::ends_here(Address::of(own)));
         }
     }
-    drifting(objects);
+    drifting(objects, opens);
+}
+
+/// What is `on_a_rope` is not looked at yet: its sector is handed over and not opened.
+pub(super) const fn waits(on_a_rope: bool, opens: bool) -> bool {
+    on_a_rope && !opens
 }
 
 /// Every PC in the same step: X4 works out how the live `ship` flies at the same time from now on.
@@ -809,7 +876,12 @@ pub(super) fn flies_anew(ship: Address) {
 
 /// X4 looks now at all that drifts among the `objects`, on every PC in this step, one after the other by their keys: which of
 /// them gets the first new zone must be the same.
-fn drifting(objects: &[Cell<u64>]) {
+fn drifting(objects: &[Cell<u64>], opens: bool) {
+    let is_due = |own: Address| {
+        let is_later = waits(tows::is_on_a_rope(own), opens);
+        LOADS.fetch_add(is_later.into(), Relaxed);
+        !is_later
+    };
     let things = objects.iter().filter_map(|own| registry::find(own.get())).map(Address::of);
     things.filter(|&own| is_thing(own) && key_at(own).is_some()).for_each(|own| {
         let before = books::events_of(own);
@@ -819,7 +891,7 @@ fn drifting(objects: &[Cell<u64>]) {
     let all = objects
         .iter()
         .map(Cell::get)
-        .filter(|&own| registry::find(own).is_some_and(|own| drifts(Address::of(own))));
+        .filter(|&own| registry::find(own).map(Address::of).is_some_and(|own| drifts(own) && is_due(own)));
     let mut count_of = 0;
     for own in all {
         let Some(key) = registry::find(own).and_then(|own| key_at(Address::of(own))) else {
@@ -900,11 +972,14 @@ pub(super) fn forget() {
         .chain(&BRINGS)
         .chain(&WAYS_LOST)
         .chain(&GIVEN)
-        .chain([&BACK])
+        .chain([&BACK, &LOADS, &AWAITED, &AWAITED_LAST])
+        .chain(&HEARD)
         .for_each(|own| own.store(0, Relaxed));
     ODD.iter().for_each(|own| own.store(0, Relaxed));
     let mut text = [0u8; 4];
-    OF_ALL.store(net::environment_variable(OF_ALL_SWITCH, &mut text) == 0 || text[0] != b'0', Relaxed);
+    for (own, name) in [(&OF_ALL, OF_ALL_SWITCH), (&IS_AWAITED, AWAITED_SWITCH)] {
+        own.store(net::environment_variable(name, &mut text) == 0 || text[0] != b'0', Relaxed);
+    }
     SINCE.iter().for_each(|since| since.store(0, Relaxed));
     MADE.clear();
     TOLD.keep(|_| false);
@@ -979,10 +1054,15 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
     row.u64("sown_zb_given", told).u64("sown_zb_behind", behind);
 }
 
-/// The part of the `PERF_SINCE` row: each PC's own.
+/// The part of the `PERF_SINCE` row: each PC's own but the last two, which are the same on every PC.
 pub(super) fn since_fields(row: &mut Row<'_>) {
+    row.u64("sown_zo_loads", LOADS.load(Relaxed));
     let [given, off] = ODD.each_ref().map(|own| own.load(Relaxed));
     row.u64("sown_zo_ships_given", given).u64("sown_zo_ships_off", off);
+    row.u64("sown_zo_awaited", AWAITED.load(Relaxed));
+    row.hex_u64("sown_zo_awaited_last", AWAITED_LAST.load(Relaxed));
+    let [heard, sum] = HEARD.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_zo_heard", heard).hex_u64("sown_zo_heard_sum", sum);
 }
 
 /// The part of the `PERF_HANDS` row.

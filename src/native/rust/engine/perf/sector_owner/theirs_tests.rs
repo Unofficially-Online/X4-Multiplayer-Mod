@@ -9,18 +9,18 @@ use super::events::{FIRST, VALUES};
 use super::events_tests::stays;
 use super::region_things::is_of_a_rock;
 use super::theirs::{
-    IS_OFF, STOPS, asks, docks_a_copy, is_a_scenarios, is_deal, is_deed, is_drive, is_work, lands, of_deal,
+    IS_OFF, SHIP_HIT, STOPS, asks, docks_a_copy, done_in, is_a_scenarios, is_deal, is_deed, is_drive, is_work, lands, of_deal,
     place_of, says_off, signals, victim_of,
 };
 use super::trade::sector_of;
 use super::values::{self, VALUE};
 use super::{Decides, asked};
 
-/// The nine kinds, and none beside them: a claim may be a click, and what the player is or does at a place is told as before.
+/// The ten kinds, and none beside them: a claim may be a click, and what the player is or does at a place is told as before.
 #[test]
-fn nine_kinds_are_deeds() {
+fn ten_kinds_are_deeds() {
     let deeds = (0x480..0x600).filter(|&kind| is_deed(kind));
-    assert!(deeds.eq([0x4ba, 0x4bb, 0x4bc, 0x4be, 0x4bf, 0x4c0, 0x4c1, 0x4c2, 0x4c5]));
+    assert!(deeds.eq([0x4ba, 0x4bb, 0x4bc, 0x4be, 0x4bf, 0x4c0, 0x4c1, 0x4c2, 0x4c3, 0x4c5]));
 }
 
 /// The ten kinds of what is built and made, and four more: none of them is a deed, a deal or a drive.
@@ -123,6 +123,17 @@ fn the_victim_says_where_not_the_shooter() {
     for keyword in [0x4ba, 0x4bb, 0x4be, 0x4c5] {
         assert_eq!(place(keyword, [0, 9, 7, 0]), Some(9));
     }
+}
+
+/// THE FAULT, by what volley438-0594 did from step 1,956 on: a copy's missile burst at a player's ship in a sector of another PC,
+/// and nothing said where that was. The ship that was hit says it, and never the shooter or the missile, wherever those are.
+#[test]
+fn a_hit_on_a_players_ship_is_where_the_ship_is() {
+    let done = |sectors: [u64; 4]| done_in(SHIP_HIT, |n| Some(sectors[n]));
+    assert_eq!(done([0, 9, 7, 9]), Some(9), "the shooter is through a gate");
+    assert_eq!(done([0, 9, 0, 9]), Some(9), "nobody shot it");
+    assert_eq!(done([0; 4]), None, "nowhere: the player's sector decides, as before");
+    assert_eq!(done_in(0x4c4, |_| Some(9)), None, "X4 names the attacked thing first there");
 }
 
 /// THE FAULT, by what mine2-0591 did from step 1,361 on: a player's hits on a crystal were told by a name that only their own PC has a

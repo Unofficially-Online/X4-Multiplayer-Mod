@@ -4,11 +4,13 @@ extern crate std;
 
 use std::vec::Vec;
 
+use core::cell::Cell as Now;
+
 use x4::Cell;
 
 use super::adrift::{
-    Adrift, Look, NO_LOOK, add, apart, in_order, is_load, is_piece, is_wreck, keep, lay, number_of, place_of,
-    read,
+    Adrift, IN, Look, NO_LOOK, add, apart, behind, in_order, is_load, is_piece, is_wreck, keep, lay,
+    number_of, place_of, put_one, read, rope_name, without,
 };
 
 /// The two rocks of test-words-rocks33 behind the opening of 2,991.
@@ -121,4 +123,71 @@ fn the_way_back_is_in_millimetres() {
     let one = at([1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
     let other = at([1.0, 2.25, 3.0, 9.0, 1.0, 0.0, 0.0, 0.0]);
     assert_eq!([apart(&one, &one), apart(&one, &other)], [0, 250]);
+}
+
+/// The wreck of ten-0585-19-mods, 11,216: here it hangs in the zone 0x36, its owner has it in 0xb5. It was left as it was in seven
+/// rounds, and the sector opened with it at another level of nearness on each PC.
+#[test]
+fn what_hangs_in_another_zone_goes_into_its_owners_first() {
+    let mut told = thing(0x8003_b2ae_2038_817e, 1.0);
+    told[IN] = 0xb5;
+    let (zone, moves) = (Now::new(0x36), Now::new(false));
+    let set = |own: &Adrift| match zone.get() == own[IN] {
+        true => (!moves.replace(true)).into(),
+        false => -1,
+    };
+    let goes = |[key, to]: [u64; 2]| {
+        assert_eq!([key, to], [told[0], 0xb5]);
+        zone.replace(to) != to
+    };
+    assert_eq!(put_one(&told, set, goes), (1, true));
+    assert!(zone.get() == 0xb5 && moves.get());
+    // In the next round nothing is asked of a zone.
+    assert_eq!(put_one(&told, set, |_| unreachable!()), (0, false));
+    // One that is not here, or whose zone is not, stays odd, and is asked for once.
+    zone.set(0x36);
+    assert_eq!(put_one(&told, set, |_| false), (-1, false));
+    assert_eq!(put_one(&told, |_| -1, |_| true), (-1, true));
+}
+
+/// The owner's list leaves out the load another player's PC tells, and keeps the order of the others.
+#[test]
+fn a_load_on_a_players_rope_is_not_in_the_owners_list() {
+    let mut load = thing(2, 0.0);
+    load[6] = 0x400 << 32;
+    let all: Vec<_> = [thing(1, 0.0), load, thing(3, 0.0)].into_iter().map(Cell::new).collect();
+    assert!(is_load(&load));
+    let count = without(&all, |own| is_load(own));
+    let keys: Vec<_> = all[..count].iter().map(|own| own.get()[0]).collect();
+    assert_eq!(keys, [1, 3]);
+    assert_eq!(without(&all[..count], |_| false), 2);
+}
+
+/// Its name is no key, no station's name and no name of a sector's hulls, and it turns over as it was turned.
+#[test]
+fn a_load_is_asked_for_by_a_name_of_its_own() {
+    let key = 0x8003_b2ae_2038_817e;
+    let name = rope_name(key);
+    assert!([key, super::forts::name_of(key), super::wounds::name_of(key)].iter().all(|&own| own != name));
+    assert_eq!(rope_name(name), key);
+}
+
+/// The owner's list is put first, and the load another player's PC tells behind it, in one step. On this PC that load still moves
+/// otherwise when the list has been put: the number of the list is the same on both PCs all the same.
+#[test]
+fn a_piece_has_the_number_of_what_it_told() {
+    let number = |load: f32| {
+        let world = [thing(1, 4.0), thing(2, load), thing(3, 5.0)];
+        let read = |key: u64| world.iter().copied().find(|own| own[0] == key);
+        let list: Vec<_> = [thing(1, 0.0), thing(3, 0.0), thing(9, 0.0)].into_iter().map(Cell::new).collect();
+        let count = behind(&list, read);
+        assert_eq!(count, 2, "9 is not here");
+        number_of(&list[..count].iter().map(Cell::get).collect::<Vec<_>>())
+    };
+    assert_eq!(number(7.0), number(-7.0));
+    assert_eq!(
+        number(7.0),
+        number_of(&[thing(1, 4.0), thing(3, 5.0)]),
+        "as they move now, not as they were told"
+    );
 }

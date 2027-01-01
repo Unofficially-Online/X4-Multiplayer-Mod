@@ -33,8 +33,9 @@ use super::reached::{Place, reached};
 use super::values::{self, Maker, Reader, VALUE, Writer};
 use super::{
     Decides, afoot, answers, asks, at_once, attention, bails, boarding_waits, budgets, builders, clicks,
-    crossed, decides, expands, hulls, hurt, last_near, late, leave, local, looks, persons, picked,
-    region_things, remains, script_ends, sent, sights, spoken, theirs, turns, underway, wrote,
+    crossed, decides, expands, hired, hulls, hurt, last_near, late, leave, local, looks, persons, picked,
+    region_things, remains, script_ends, sent, sights, spoken, theirs, touched, turns, underway, wrote,
+    zones,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::determinism::creation::world_created::CREATED_BIT;
@@ -491,6 +492,7 @@ pub(crate) fn hold(script: Address) -> bool {
             note_passage(script, WRITTEN);
             wrote::heard(script, wrote::WRITTEN);
             at_once::heard(script);
+            zones::heard(script);
             return false;
         }
     } else {
@@ -501,7 +503,9 @@ pub(crate) fn hold(script: Address) -> bool {
                 last_near::settle(script);
                 note_passage(script, HEARD);
                 wrote::heard(script, 0);
+                touched::heard();
                 at_once::heard(script);
+                zones::heard(script);
                 return false;
             }
             _ if is_death(script) => {
@@ -1001,8 +1005,9 @@ fn tell_whole(maker: &Maker, event: Option<Event<'_>>, is_last: bool) {
     theirs::told(keyword);
     sights::hear(&seen);
     let all = || {
+        let mut is_hired = keyword == hired::HIRED;
         while !hearers.0.is_empty() {
-            match tell_one(maker, keyword, Reader(values), &mut hearers) {
+            match tell_one(maker, keyword, Reader(values), &mut hearers, &mut is_hired) {
                 Some(what) => count(what),
                 None => lose(keyword),
             }
@@ -1037,12 +1042,14 @@ impl<'a> Event<'a> {
     }
 }
 
-/// Hand an event to the next one of `hearers`; what came of it, None when the values are none.
+/// Hand an event to the next one of `hearers`; what came of it, None when the values are none. `is_hired`: it says who gets a
+/// post, and nobody has looked at it yet (`hired`).
 fn tell_one(
     maker: &Maker,
     keyword: u32,
     mut from: Reader<'_>,
     hearers: &mut Reader<'_>,
+    is_hired: &mut bool,
 ) -> Option<&'static AtomicU64> {
     let (key, how, path) = (hearers.long()?, hearers.word()?, hearers.long()?);
     let (name, how) = (Name::of(how >> NAME), how & BY_NUMBER);
@@ -1059,6 +1066,9 @@ fn tell_one(
     if whole.is_none() {
         clear(script);
         return None;
+    }
+    if core::mem::take(is_hired) {
+        hired::heard(script.offset(FIRST));
     }
     script.offset(script_event_handler::EVENT_ID).store_plain::<u32>(keyword);
     hand(name, script);

@@ -3195,6 +3195,8 @@ class ServerCommand(unittest.TestCase):
         env = {'X4MP_JOIN_WAY': 'second'}   # (set by hand it stays: its first friend comes in while the server plays on)
         self.assertEqual(netcli.server_request(self.args(slots=2, ping_target=200), env), 'HOST|0|1+1|Srv')
         self.assertEqual((env['X4LS_SERVER_PING_TARGET'], env['X4MP_JOIN_WAY']), ('200', 'second'))
+        own = self.args(mode='factions'); netcli.server_request(own, {})   # (a company each: slots 2..N have their own)
+        self.assertEqual((own.mode, own.players, own.drop_in), ('factions', 1, 3))
         each = self.args(mode='factions')   # a company each: slot 1 is the server's and no friend's
         netcli.server_request(each, {})
         self.assertEqual((each.mode, each.players, each.drop_in), ('factions', 1, each.slots - 1))

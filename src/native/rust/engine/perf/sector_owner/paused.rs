@@ -60,7 +60,7 @@ use x4::data::{component, linear_flight_control_model, navigation_agent, sector}
 use x4::{Address, Row, gate, image, lockstep, net};
 
 use super::plan::NAMED_MAX;
-use super::{Decides, PLAN, decides, flies, leave, local, missed, onward, spent, travel, turns};
+use super::{Decides, PLAN, decides, everybodys, flies, leave, local, missed, onward, spent, travel, turns};
 use crate::determinism::attention::view_points;
 use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FLAG_F7A;
 use crate::determinism::navigation::path_stamp;
@@ -157,6 +157,7 @@ pub(super) const fn one_of(text: &[u8]) -> u64 {
 pub(crate) fn before_pass() {
     missed::pass_begins();
     spent::before_pass();
+    everybodys::before_pass();
     HOLDS.store(flies::may_close(), Relaxed);
     let mut stand = [0; NAMED_MAX];
     let mut held = [0; NAMED_MAX];

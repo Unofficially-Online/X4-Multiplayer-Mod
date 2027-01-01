@@ -178,6 +178,9 @@ extern int32_t x4sown_join_take(const unsigned char *text, size_t length);
 extern int32_t x4sown_join_taken(void);
 extern int32_t x4sown_whole(uint64_t tick);
 extern void x4sown_save_is_near(uint64_t tick); /* perf/sector_owner/hold.rs */
+extern void x4sown_last_save_next(void); /* perf/sector_owner/last_save.rs */
+extern void x4sown_points_on(void);      /* perf/sector_owner/released.rs */
+extern size_t x4sown_last_save_text(unsigned char *out, size_t room);
 extern int32_t x4sown_owned(void);
 extern size_t x4sown_took(uint8_t *out, size_t room);
 extern int32_t x4sown_is_far(void);
@@ -234,7 +237,7 @@ extern void x4sown_ways_again(uintptr_t agent); /* perf/sector_owner/kept.rs: it
 extern void x4sown_solvers_put(int32_t crosses, uint64_t other, uint64_t same, uint64_t refused);
 /* The solvers of autopilots that went, for their owner has none, and those that could not */
 extern void x4sown_solvers_ended(uint64_t ended, uint64_t stay);
-extern void x4sown_drained_put(uint64_t put, uint64_t last); /* perf/sector_owner/drained.rs, from drained_of.h */
+extern void x4sown_drained_put(uint64_t put, uint64_t loose, uint64_t last); /* perf/sector_owner/drained.rs, from drained_of.h */
 extern void x4sown_shields_named(uint64_t named, uint64_t unnamed); /* the same, from sums.h */
 /* perf/sector_owner/boxes.rs, from boxes_of.h */
 extern void x4sown_boxes_put(uint64_t told, uint64_t unlike, uint64_t none, uint64_t last, uint64_t most);
@@ -3906,13 +3909,21 @@ static int lua_own_snap(lua_State *L) {
     } else if (text && op == 22) { /* "<slot>:1" somebody joins there, ":0" not after all; "=<text of op 23>" this PC joins;
                                     * "save:1" a save is due, "save:2" a resync's, "save:3" (a resync's "save:4") one for
                                     * which the sectors stay where they are, "save:0" it is made; "at:<step>" the one for
-                                    * somebody who joins; "words:<those of op 23>" what came with it for this PC */
+                                    * somebody who joins; "words:<those of op 23>" what came with it for this PC;
+                                    * "save:last" the save that is prepared ends the session; "points" a word releases
+                                    * the ships of a player's coordination point */
         int joined = -1; /* 1: this PC's lists are the saving one's now, 0: they are not */
         if (text[0] == '=') {
             ok = x4sown_joined((const unsigned char *)text + 1, strlen(text + 1));
         } else if (!strncmp(text, "save:", 5) && text[5] >= '0' && text[5] <= '4' && !text[6]) {
             ok = 1;
             x4sown_save(text[5] - '0');
+        } else if (!strcmp(text, "save:last")) {
+            ok = 1;
+            x4sown_last_save_next();
+        } else if (!strcmp(text, "points")) {
+            ok = 1;
+            x4sown_points_on();
         } else if (!strncmp(text, "at:", 3) && text[3] >= '1' && text[3] <= '9') {
             ok = 1;
             x4sown_join_save_at(strtoull(text + 3, NULL, 10));
@@ -3938,6 +3949,10 @@ static int lua_own_snap(lua_State *L) {
         ok = 1;
         x4sown_save_is_near(tick);
         snprintf(own_snap_status_text, sizeof(own_snap_status_text), "role=wakes tick=%llu", (unsigned long long)tick);
+    } else if (text && op == 23 && !strcmp(text, "begun")) { /* who began right before the session's last save */
+        ok = 1;
+        unsigned char *out = (unsigned char *)own_snap_status_text;
+        out[x4sown_last_save_text(out, sizeof(own_snap_status_text) - 1)] = 0;
     } else if (op == 23) { /* before a save: whole=1 now, 0 not yet, -1 never; left= sectors with an owner. "ships": how
                             * many ships are in those */
         unsigned char joins[OWN_SNAP_SCOPE_MAX + 64], took[160]; /* a letter for each sector behind three numbers */

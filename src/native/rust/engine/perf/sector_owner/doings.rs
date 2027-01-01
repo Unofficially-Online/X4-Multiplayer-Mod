@@ -58,7 +58,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::c::Opaque;
 use x4::data::assignment_table::proposed as roles;
-use x4::data::{component, faction_tree_node, script_node, value, value_list, ware_tree_node};
+use x4::data::{component, faction_tree_node, npc_roles, script_node, value, value_list, ware_tree_node};
 use x4::{Address, Row, gate, guard, image, lockstep, registry};
 
 use super::commands::{Runs, tells};
@@ -70,7 +70,7 @@ use super::records::{self, Numbers};
 use super::trade::sites::{Site, original};
 use super::values::{self, Fresh, Maker, VALUE};
 use super::{
-    Decides, berths, built, decides, drops, laid_out, leaders, leave, local, order_lists, pilot,
+    Decides, berths, built, crews, decides, drops, laid_out, leaders, leave, local, order_lists, pilot,
     region_things, reserved, salvage, stores, trade, trade_computer, undone,
 };
 use crate::determinism::attention::view_points;
@@ -700,6 +700,12 @@ fn names(list: Address, wares: &mut [u64; WARES]) -> Option<usize> {
     Some(count)
 }
 
+/// The entry whose name has this hash in X4's table `table`, as a value holds it: assignments, posts and the roles of the crew
+/// stand in tables of one layout (READING, 0xcce9a0). None: there is none.
+fn in_table(table: Address, name: u64) -> Option<u64> {
+    leaders::named(table.offset(roles::TREE_ANCHOR as usize), name).map(|own| own.value() as u64)
+}
+
 /// What X4 has here for `own`; None: it is gone.
 pub(super) fn here(own: Told) -> Option<u64> {
     match own.kind {
@@ -715,10 +721,9 @@ pub(super) fn here(own: Told) -> Option<u64> {
             Some(entry.offset(faction_tree_node::proposed::FACTION).value() as u64)
         }
         value::SCRIPT_VALUE_TYPE_MACRO => stores::macro_of(own.held).map(|kind| kind.value() as u64),
-        value::proposed::TYPE_ASSIGNMENT => {
-            let anchor = image::load_global(&roles::global::INSTANCE).offset(roles::TREE_ANCHOR as usize);
-            leaders::named(anchor, own.held).map(|role| role.value() as u64)
-        }
+        value::proposed::TYPE_ASSIGNMENT => in_table(image::load_global(&roles::global::INSTANCE), own.held),
+        values::ROLE => in_table(image::load_global(&npc_roles::proposed::global::INSTANCE), own.held),
+        values::POST => in_table(crews::posts(), own.held),
         value::proposed::TYPE_PURPOSE => values::purpose_named(own.held).map(|own| own.value() as u64),
         _ => Some(own.held),
     }

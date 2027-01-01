@@ -8,10 +8,14 @@
 //! So with each missed step that is flown here every gun of the sector that aims at nobody and is not in its place takes that
 //! step by X4's own idle step of a gun (U::Weapon::StopAiming), with the time that step and the one before had. The owner's
 //! guns are not touched: nothing jumps on that screen.
-//! `sown_gh_guns`: the most guns that were turned at once on this PC, and `_steps`, the steps of all: each PC's own. `sown_gh_level`: sectors that were
-//! level with a gun that has joints, `_all` such guns, and `_sum`, one number of all their joints then: the same on every PC, the
-//! owner's too, or a gun is somewhere else. `_full`: guns there was no room for, and `_no_time`, steps whose time is not known any
-//! more: goals 0.
+//! `sown_gh_guns`: the most guns that were turned at once on this PC, and `_steps`, the steps of all: each PC's own.
+//! `sown_gh_level`: sectors that were level with a gun out of its place, `_all` such guns, and `_sum`, one number of all their
+//! joints then: the same on every PC, the owner's too, or a gun is somewhere else. `_full`: guns there was no room for, and
+//! `_no_time`, steps whose time is not known any more: goals 0.
+//! A GUN IN ITS PLACE IS NOT COUNTED: X4 makes the joints of a gun where somebody sees it, so which guns have any is each PC's own.
+//! MEASURED (names415-0592, 3,990, three PCs): 629 guns with joints on PC 2 and 339 on the other two, and the same two guns out of
+//! their places on all three. Nor is one that aims at nobody with all joints at 0, whether X4 has said by then that it is at
+//! rest or not (`AT_REST`); it takes the missed steps like any other.
 //! Not covered: a gun that AIMED in those steps, or began or stopped to: `sown_gh_sum` shows it, and the look finds its ship.
 //! MEASURED (five games of the scene 27-meet, kits 0552h, 0553h and 0555f): it was unlike in each of them, and nothing said by
 //! which guns. So IN THE LOG OF A TEST (check=true) each gun that is not in its place when all are level is named, in 16 lines
@@ -37,6 +41,8 @@ const DOMAIN: u64 = 0x5834_4c48_4f4d_4557;
 pub(super) const NO_JOINTS: u64 = 0;
 /// See `NO_JOINTS`.
 pub(super) const IN_PLACE: u64 = 1;
+/// And of one that aims at nobody and has all joints at 0, though X4 has not said yet that it is at rest.
+pub(super) const AT_REST: u64 = 2;
 
 /// The guns with joints: the place of their sector, and their runtime ID.
 static NOTED: [Cell<(usize, u64)>; GUNS] = [const { Cell::new((usize::MAX, 0)) }; GUNS];
@@ -139,6 +145,11 @@ pub(super) fn turns(place: usize, [from, to]: [u64; 2]) {
     guard::finally(run, || put(had));
 }
 
+/// A gun of which `poses::joints` says `joints` is out of its place.
+pub(super) const fn is_out(joints: u64) -> bool {
+    joints > AT_REST
+}
+
 /// `sum` with one gun more: its key and what `poses::joints` says of it. Whichever comes first.
 pub(super) fn with(sum: u64, key: u64, joints: u64) -> u64 {
     sum.wrapping_add(lockstep::seed(DOMAIN, key, joints, 0, 0, 0))
@@ -152,7 +163,7 @@ pub(super) fn word(aims: bool, joints: u64) -> u16 {
 /// The line for the log of a test that names `gun`, which has this `key`. See the head.
 fn name(gun: Address, key: u64, joints: u64) {
     let aims = asks::wanted() && !guns::is_idle(gun);
-    if aims || asks::wanted() && joints > IN_PLACE {
+    if aims || asks::wanted() && is_out(joints) {
         asks::of_things(LETTER, lockstep::mix(key) % GROUPS, |write| write(key, word(aims, joints).into()));
     }
 }
@@ -166,9 +177,11 @@ pub(super) fn are_level(place: usize, tick: u64) {
     let (mut sum, mut all) = (0, 0);
     for (runtime, gun) in of(place) {
         let (key, joints) = (leave::key_by_all(runtime).unwrap_or(0), poses::joints(gun));
-        sum = with(sum, key, joints);
         name(gun, key, joints);
-        all += 1;
+        if is_out(joints) {
+            sum = with(sum, key, joints);
+            all += 1;
+        }
     }
     if all != 0 {
         LEVEL.fetch_add(1, Relaxed);

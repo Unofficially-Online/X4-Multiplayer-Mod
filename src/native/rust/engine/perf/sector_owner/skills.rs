@@ -68,9 +68,9 @@ const PART: usize = 0x78;
 /// A value's type: a role of the crew.
 const TYPE_ROLE: u32 = 0x4c;
 /// In a person: what `LearnFn` takes, the work and then the skills.
-const SKILLS: usize = 0x3d0;
+pub(super) const SKILLS: usize = 0x3d0;
 /// Those are seven bytes.
-const WORK_AND_SKILLS: u64 = u64::MAX >> 8;
+pub(super) const WORK_AND_SKILLS: u64 = u64::MAX >> 8;
 /// Where a role has its mark, by which `CrewFn` finds the people. It reads nothing else of it.
 const MARK: usize = 0x16c;
 

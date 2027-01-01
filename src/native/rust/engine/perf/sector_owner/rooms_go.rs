@@ -34,6 +34,12 @@
 //! when they went; `_void`, this PC had no such rooms; `_player`, a player stands in them, so they stay; `_nameless`, not
 //! everybody can be told which, so they went at once on this PC; `_full`, no room to remember them, so they stay.
 //! Not covered: those of `_open`. The rooms go there on the PCs alone that had the ship near before.
+//!
+//! WHETHER THAT EVER COMES (row 490, a witness, nothing is done about it). MEASURED (75 games of kits 0583 to 0595t on three
+//! machines, both logs): `_open` is 0 in all of them. But it counts only what X4 ends in a record; what it ends in everybody's
+//! sector at any other time stood in no number. In `PERF_NEXT`: `sown_rq_free`, all rooms X4 went on to end in everybody's sector,
+//! in a record or not, and `sown_rq_free_sum`, one number of them, whose, which and in which step, in no order. Both the same on
+//! every PC: unlike, one PC alone took rooms out of a ship that all of them work out.
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::data::component;
@@ -91,6 +97,10 @@ static PLAYER: AtomicU64 = AtomicU64::new(0);
 static NAMELESS: AtomicU64 = AtomicU64::new(0);
 /// and those nobody could remember.
 static FULL: AtomicU64 = AtomicU64::new(0);
+/// See the head: ended by X4 in everybody's sector,
+static FREE: AtomicU64 = AtomicU64::new(0);
+/// and one number of them.
+static FREE_SUM: AtomicU64 = AtomicU64::new(0);
 
 /// What becomes of such rooms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +122,12 @@ pub(super) fn fate(in_record: bool, lies: bool, who: Decides) -> Fate {
     }
 }
 
+/// `sum` and the rooms on `inside` of `whole` that went in step `tick`. In no order: two ships may be left in another order on
+/// another PC, in the same step.
+pub(super) fn with(sum: u64, whole: u64, inside: u64, tick: u64) -> u64 {
+    sum.wrapping_add(built::more(0, whole, inside, tick))
+}
+
 /// How many of `waiting` rooms may be told now: none while the event that says so `is_kept` still, and no more than leave
 /// `SPARE` of the `free` records.
 pub(super) fn may_go(waiting: usize, is_kept: bool, free: usize) -> usize {
@@ -120,9 +136,9 @@ pub(super) fn may_go(waiting: usize, is_kept: bool, free: usize) -> usize {
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&STAY, &LAST, &TOLD, &NOWHERE, &OPEN, &GONE, &SUM, &LONGEST, &PEOPLE, &VOID, &PLAYER, &NAMELESS, &FULL]
-        .into_iter()
-        .for_each(|own| own.store(0, Relaxed));
+    let here = [&STAY, &LAST, &TOLD, &NOWHERE, &OPEN, &FREE, &FREE_SUM];
+    let since = [&GONE, &SUM, &LONGEST, &PEOPLE, &VOID, &PLAYER, &NAMELESS, &FULL];
+    here.into_iter().chain(since).for_each(|own| own.store(0, Relaxed));
     COUNT.store(0, Relaxed);
 }
 
@@ -143,6 +159,12 @@ pub(super) extern "C" fn on_go(whole: Address, inside: Address) {
     match fate(in_record, sector != 0, who) {
         Fate::Goes => {
             OPEN.fetch_add(in_record.into(), Relaxed);
+            if sector != 0 {
+                let name = |own| leave::key_of(runtime_of(own)).unwrap_or(0);
+                count(&FREE);
+                FREE_SUM
+                    .store(with(FREE_SUM.load(Relaxed), name(whole), name(inside), gate::tick()), Relaxed);
+            }
             go();
         }
         Fate::Stays => count(&NOWHERE),
@@ -252,4 +274,9 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     ] {
         row.u64(name, own.load(Relaxed));
     }
+}
+
+/// The part of the `PERF_NEXT` row: both the same on every PC.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_rq_free", FREE.load(Relaxed)).hex_u64("sown_rq_free_sum", FREE_SUM.load(Relaxed));
 }

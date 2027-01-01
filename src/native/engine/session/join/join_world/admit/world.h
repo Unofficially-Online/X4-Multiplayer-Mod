@@ -136,10 +136,12 @@ static int join_admit_world(void) {
             continue;
         }
         unsigned classes = join_read(object, &vtable, 8) ? world_class_flags(vtable) : 0x80000000u;
-        int form = (classes & 0x80000000u) || !(classes & 2u) ||
-                                   !join_read(object + JOIN_CONTROLLER, &controller, 8) || !controller
-                           ? -1
-                           : join_pose_form(controller, &kind);
+        const int is_moved = !(classes & 0x80000000u) && (classes & 2u) &&
+                             join_read(object + JOIN_CONTROLLER, &controller, 8) && controller;
+        if (is_moved && join_world_narrow) {
+            controller = join_mover(controller);
+        }
+        int form = is_moved ? join_pose_form(controller, &kind) : -1;
         if (form != (int)p->form || kind != p->kind || !join_pose_lanes(controller, p->form, xyz)) {
             ++join_rx.pose_shape;
             join_world_row(&prows, "pose side=joiner id=%016llx why=shape classes=%x kind=%x/%x form=%d/%u",

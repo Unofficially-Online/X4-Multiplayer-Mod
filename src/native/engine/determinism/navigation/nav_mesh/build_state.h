@@ -34,6 +34,8 @@ typedef struct {
     int here, active, async, snapped, released, tiled;
     int judged, owned; /* the join has asked whose sector its object is in; one PC works that out (owned.h) */
     int shared; /* and it is about to be everybody's: released in one step on every PC (owned.h); 2: a join waited for it */
+    int is_left; /* the join has it left off where it is, as everybody's wait behind it (owned.h), */
+    int is_cut; /* and a tile of it was not made: it is thrown away, and made anew later */
     uint64_t from; /* the step the PCs agree on its release by: its take, or the one its sector was handed over in (owned.h) */
     LARGE_INTEGER t0, gather_end;
     float lo[NMESH_MEMBERS][2], hi[NMESH_MEMBERS][2]; /* x, z of each merged box */
@@ -41,3 +43,5 @@ typedef struct {
     unsigned nheld, held_cap;
 } nmesh_build;
 static nmesh_build nmesh_b;
+/* The one that was thrown away last, until the join sets it aside (owned.h); 0: none. */
+static uint64_t nmesh_cut_id;

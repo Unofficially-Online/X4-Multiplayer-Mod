@@ -33,7 +33,7 @@
 //! (MEASURED, s61-busy, step 1,142: the owner's pilot was done with it, the other PC's copy had it still, and a fighter
 //! outside chose otherwise). It is a thing of the pilot's sector, so nobody outside gets it, whatever script asks. The
 //! distance a leader's wing flies at is the same kind of note, and so are its groups, which a ship in an owned sector does
-//! not get from a leader in another world either (`wing_notes`).
+//! not get from a leader in another world either (`wing_notes`). And so is whose wing docks first at a ship.
 //! Whether a wing man has been called to attack is one more, `$goattack`: its own script writes it as 'no' when it begins,
 //! as 'yes' when it attacks, and takes it away behind that, on its owner's PC alone, while whoever calls for help outside
 //! asks for it and calls those who have none (MEASURED, hl19-loop, step 8,657: seven pilots with 'no' on one PC and without
@@ -210,14 +210,18 @@ pub(super) fn is_turn(number: u32, name: impl FnOnce() -> [u8; NAME]) -> bool {
 }
 
 /// A script of a ship in this PC's sectors asks the thing at `object` for the property `number`, `asked`. What X4 reads it
-/// from: nothing (0) for the officers of a station that is not in them, and for the groups of such a leader.
+/// from: nothing (0) for the officers of a station that is not in them, for the groups of such a leader, and for a turn to dock of
+/// somebody in another world than the ship.
 pub(super) fn from_inside(object: usize, number: u32, asked: Address) -> usize {
     let is_elsewhere = |sector: u64| decides(sector) != Decides::Here || travel::has_told_people(sector);
     let is_apart = is_turn(number, script_rng::running_name) && is_elsewhere(local::sector_key(object));
     if is_apart {
         count(&OFFICERS_IN);
     }
-    if is_apart || wing_notes::is_group_across(object, asked) { 0 } else { object }
+    let is_left = is_apart
+        || wing_notes::is_group_across(object, asked)
+        || wing_notes::is_turn_void(object, asked);
+    if is_left { 0 } else { object }
 }
 
 /// X4's text of the note that is meant at `asked`, X4's own words for it; None: it is no note, but one of X4's properties.
@@ -241,7 +245,7 @@ pub(super) fn is_note(asked: Address, name: &[u8]) -> bool {
 }
 
 /// It is a note that nobody gets from a pilot or an officer in an owned sector: what that one attacks, whether it has been called
-/// to, how long its volleys wait, how far its wing flies from it, or who is in its groups.
+/// to, how long its volleys wait, how far its wing flies from it, who is in its groups, or whose turn it is to dock at its ship.
 pub(super) fn is_kept_there(asked: Address) -> bool {
     let (is_call, is_wait) = (is_note(asked, CALLED), is_note(asked, VOLLEYS));
     if is_call {
@@ -250,7 +254,8 @@ pub(super) fn is_kept_there(asked: Address) -> bool {
     if is_wait {
         count(&WAITS);
     }
-    is_call || is_wait || is_note(asked, ATTACKED) || is_note(asked, DISTANCE) || wing_notes::is_group(asked)
+    let is_wings = is_note(asked, DISTANCE) || wing_notes::is_turn(asked) || wing_notes::is_group(asked);
+    is_call || is_wait || is_note(asked, ATTACKED) || is_wings
 }
 
 /// A script of a ship outside asks a thing in an owned sector for the property `number`, `asked`; X4 reads it from

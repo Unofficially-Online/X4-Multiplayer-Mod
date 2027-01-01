@@ -8,6 +8,7 @@ use x4::{Address, Component, Ordering, gate, lockstep, os, tls};
 use super::state::STATE;
 use super::types::*;
 use super::{c_api, ordinals_count};
+use crate::perf::sector_owner::fired;
 
 /// X4's own per-shot function in the running image.
 pub fn x4_make_shot() -> ShotFn {
@@ -75,6 +76,7 @@ pub fn shot_run(
     let ordinal = ordinals_count::ordinal_count(key);
     let saved = word.get();
     ordinals_count::shot_count(key, shot);
+    fired::shot(Address::new(weapon.value()), shot);
     guard::finally_flow(
         || {
             word.set(lockstep::seed(DOMAIN, gate::tick(), key, shot, ordinal, u64::from(klass)));

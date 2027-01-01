@@ -2,12 +2,32 @@
 use x4::Address;
 
 use super::groups::GROUP;
-use super::wing_notes::{DISTANCE, GROUPS, answer, number};
+use super::Decides;
+use super::wing_notes::{DISTANCE, GROUPS, TURN, answer, holds, number};
 
 /// X4's scripts write it so (order.fight.escort).
 #[test]
 fn a_distance_is_x4s_note() {
     assert_eq!(DISTANCE, b"$squad_formationdist");
+}
+
+/// X4's scripts write whose wing docks first so (order.dock, order.fight.escort). THE FAULT (row 501): a leader in a sector of one PC's
+/// took the turn at a carrier every PC works out, there alone.
+#[test]
+fn a_turn_to_dock_is_x4s_note() {
+    assert_eq!(TURN, b"$blockingdockapproach");
+    assert_eq!(number(TURN), 0xeb38_ef4b, "its number in the logs");
+}
+
+/// A turn is one only beside the ship. THE FAULT: the ship went through a gate while the holder was on its way, whose script could not
+/// take the name away over the border, and the other wings waited for it. Who is gone is X4's to see.
+#[test]
+fn a_turn_ends_at_a_border() {
+    let worlds = [Decides::Everyone, Decides::Here, Decides::Elsewhere];
+    for ship in worlds {
+        assert_eq!(worlds.map(|own| holds(ship, Some(own))), worlds.map(|own| own == ship));
+        assert!(holds(ship, None));
+    }
 }
 
 /// THE FAULT it must not make: X4 lets a ship join a new group after a yes, though only the note that nobody wrote would

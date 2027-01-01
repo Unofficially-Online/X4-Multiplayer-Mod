@@ -429,13 +429,15 @@ fn runtime_of(object: Address) -> u64 {
     object.offset(component::RUNTIME_ID.offset).load_plain::<u64>()
 }
 
+/// `own` is a live crystal.
+pub(super) fn is_one(own: Address) -> bool {
+    own.load_plain::<usize>() == image::address(crystal::global::VTABLE.rva).value()
+        && own.offset(component::LIFECYCLE).load_plain::<u8>() == 0
+}
+
 /// The live crystal on the live `rock`.
 pub(super) fn on(rock: Address) -> Option<Address> {
-    let kind = image::address(crystal::global::VTABLE.rva).value();
-    let is_one = |own: &Address| {
-        own.load_plain::<usize>() == kind && own.offset(component::LIFECYCLE).load_plain::<u8>() == 0
-    };
-    built::children(rock).find(is_one)
+    built::children(rock).find(|&own| is_one(own))
 }
 
 /// The live `crystal` is a rare one.

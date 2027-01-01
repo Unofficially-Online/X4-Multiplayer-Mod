@@ -2004,6 +2004,7 @@ find_region_object_action.store_search_call	0xbf6388	0x0	-	0xbf64a8	-
 cancel_space_reservation_action.execute	0xbe2ff0	0x1ca	802cce94fc96e5a8b345d520738db5bd966272d148b2be90ed6b09165168d5b6	0xbe3110	802cce94fc96e5a8b345d520738db5bd966272d148b2be90ed6b09165168d5b6
 cancel_space_reservation_action.zone_call	0xbe301a	0x0	-	0xbe313a	-
 mass_traffic_spawn_source.vtable	0x2b971a0	0x0	-	0x2b97260	-
+highway_traffic_spawn_source.clone	0x5bfa10	0x0	-	0x5bfb30	-
 remove_temp_component_event.dispatch	0x86f810	0x0	-	0x86f930	-
 remove_temp_component_event.dispatch_slot	0x2b9e8c8	0x0	-	0x2b9e9f8	-
 add_build_to_expand_station_action.execute	0xb959c0	0x6ec	e5f214efbbe9b2e31e1e26c9b8a30a55fc828f6d720398a9f24e6962a0ebad83	0xb95ae0	1679337716493d7c993b77dcd234eb59a01e17a9a0cc72b0d54fa524ea20b13f
@@ -2027,6 +2028,7 @@ logbook.instance	0x6cf18b8	0x0	-	0x6cf1878	-
 show_notification_action.execute	0xbb9ab0	0x0	-	0xbb9bd0	-
 show_notification_action.vtable	0x2c0e0c0	0x0	-	0x2c0e0a0	-
 assignment_table.instance	0x6cf17a0	0x0	-	0x6cf1780	-
+nestable_movement_controller.pose_at_time	0x675590	0x0	-	0x6756b0	-
 blackboard.entry	0x10c35e0	0xfc	8424369e228d0c63a3e30218b0773d83508748d537591ad764540961e568f873	0x10c3700	e1af97da49f61078b1db825dbfb93e42e369eb30b33331fe75f1f68cd310026d
 blackboard.remove	0x1074950	0xd4	793cf8ce1fc9a7a329876dc2f03c9cf15a50b07f12df453e6f88dad4e85b5db2	0x1074a70	b4ff0d7d92547cf87cd93937cbaefe472f64a3211a1952be4ae7b862fc37bcaf
 blackboard.hold	0xd19ae0	0xb7	c543c6f2e20c59097b4070cc2a68850cf0490f282cb69a3928fb95a60456b922	0xd19c00	e2a66ea8918183860a7630bb1fffc1baa56b3beb4c132421388199659a29c5f7

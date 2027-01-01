@@ -103,7 +103,7 @@ pub(super) fn is_one(runtime: u64) -> bool {
 }
 
 /// Whose gun the live object at `gun` is: the next one over it that can have some.
-fn holder_of(gun: Address) -> Option<Address> {
+pub(super) fn holder_of(gun: Address) -> Option<Address> {
     let up = |at: &Address| Some(hangs::parent_of(*at)).filter(|up| !up.is_null());
     let is_armed = |own: &Address| own.component().and_then(|own| own.is_class(ARMED)) == Some(true);
     iter::successors(up(&gun), up).take(LINKS).find(is_armed)

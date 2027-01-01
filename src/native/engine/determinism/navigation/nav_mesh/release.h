@@ -26,6 +26,14 @@ static int nmesh_tile_wanted(const unsigned char *rc) {
     }
     return 0;
 }
+/* The join has this PC's own plan left off: it gets no tile any more (owned.h). The cache's thread. */
+static int nmesh_cuts_tile(int rebuild) {
+    EnterCriticalSection(&nmesh_lock);
+    nmesh_b.is_cut |= nmesh_b.is_left && !rebuild;
+    const int is_cut = nmesh_b.is_cut;
+    LeaveCriticalSection(&nmesh_lock);
+    return is_cut;
+}
 /* Sites 6 and 7: a tile. In 'async' a merged rebuild skips the tiles far from its boxes, and a rebuild holds
  * the tiles it made until its release. */
 static void *nmesh_tile_common(int x, int z, void *a3, int *size, void *parts, void *rc, void *a7, void *a8,
@@ -39,7 +47,7 @@ static void *nmesh_tile_common(int x, int z, void *a3, int *size, void *parts, v
             nmesh_b.prep_us = nmesh_us_since(nmesh_b.gather_end);
         }
     }
-    if (rebuild && nmesh_b.async && !nmesh_tile_wanted(rc)) {
+    if (nmesh_cuts_tile(rebuild) || (rebuild && nmesh_b.async && !nmesh_tile_wanted(rc))) {
         ++nmesh_b.skipped;
         return NULL;
     }
@@ -135,7 +143,7 @@ static void nmesh_mark_ready(void) {
     }
 }
 /* Site 5: the generate's publish, at its release in 'async' (the record's time and the event's are the
- * release's). */
+ * release's). One that was left off goes to nobody: X4 frees the plan of an ID that nobody wants there, and tells no one. */
 static uint64_t nmesh_publish(void *cache, uint64_t id, void *record) {
     if (!nmesh_lock_ready) {
         return nmesh_publish_call(cache, id, record);
@@ -143,6 +151,7 @@ static uint64_t nmesh_publish(void *cache, uint64_t id, void *record) {
     nmesh_slow_down();
     EnterCriticalSection(&nmesh_lock);
     const int gate = nmesh_b.active && nmesh_b.async && nmesh_b.snapped && !nmesh_b.released;
+    const int is_cut = nmesh_b.active && nmesh_b.is_cut;
     int in = 0;
     double time = 0;
     if (gate) {
@@ -157,7 +166,7 @@ static uint64_t nmesh_publish(void *cache, uint64_t id, void *record) {
         }
         nmesh_tls_time(time);
     }
-    uint64_t r = nmesh_publish_call(cache, id, record);
+    uint64_t r = nmesh_publish_call(cache, is_cut ? 0 : id, record);
     if (gate) {
         EnterCriticalSection(&nmesh_lock);
         nmesh_b.released = 1;

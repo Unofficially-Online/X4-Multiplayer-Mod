@@ -160,6 +160,8 @@ pub(crate) fn step_begin(tick: u64) {
     map_layers::step_begin();
     crate::determinism::random::wake_spot::step_begin();
     crate::determinism::random::noise_word::step_begin();
+    crate::determinism::random::tunnel_word::step_begin();
+    crate::determinism::random::people_throw::step_begin();
     crate::determinism::scripts::offer_order::step_begin();
     crate::determinism::scripts::person_size::step_begin();
     crate::presentation::ui::replay::talk_menus::step_begin();
@@ -277,6 +279,8 @@ pub(crate) fn restore() -> bool {
     ok &= map_layers::restore();
     ok &= crate::determinism::random::wake_spot::restore();
     ok &= crate::determinism::random::noise_word::restore();
+    ok &= crate::determinism::random::tunnel_word::restore();
+    ok &= crate::determinism::random::people_throw::restore();
     ok &= crate::determinism::scripts::offer_order::restore();
     ok &= crate::determinism::scripts::person_size::restore();
     ok &= crate::presentation::ui::replay::talk_menus::restore();

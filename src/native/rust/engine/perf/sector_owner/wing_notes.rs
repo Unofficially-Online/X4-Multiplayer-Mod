@@ -28,19 +28,38 @@
 //! gets no such note from anybody, on every PC: the escort stays in its leader's groups, where it is when it begins anew, as in
 //! X4 itself, where nothing ends. `sown_wn_stays` counts these questions, each PC its own: the scripts it ends are its own.
 //!
+//! WHOSE WING DOCKS FIRST is a note, too: `$blockingdockapproach`, at the officer of the ship they dock at. The leader of a wing
+//! writes itself there, all others wait, and when it is through a signal goes out: the first leader who hears it writes itself in.
+//! One of them can be in another sector. MEASURED (row 501, count95u-new-w, kit 0595u, both logs and three pairs of saves): the
+//! carrier ae6b1 lay in 711, everybody's since 36,836. In the saves of 38,856 the turn was dd1a9's on both PCs, in those of 42,799
+//! it was dd22a's on PC 2, beside the carrier, and dd3aa's on PC 1: of that fleet, too, but in 625, a sector of PC 1's. Its script
+//! heard the signal on that PC alone and took the turn there. Wings beside the carrier waited on one PC and flew on the other, and
+//! in 41,864 one of them began `move.generic` on PC 2 alone, with a number all PCs share.
+//! So nobody takes that turn, or gives it back, over a border, and a script outside that asks whose it is at a ship in an owned
+//! sector finds nobody's (`asked`). A leader from another sector flies there all the same, and takes its turn when it has come.
+//! `sown_wn_turns` counts such writes, each PC's own; above 0 this was needed and stands.
+//! IT IS A TURN ONLY WHILE ITS HOLDER AND THE SHIP ARE IN ONE WORLD. The ship can go through a gate while the holder is on its way, or
+//! the holder can leave. X4's script takes the name away then, behind a look whether it stands there still, and neither gets
+//! over the border; the other wings would wait until the holder has docked or fallen. So beside the ship, on either side of a
+//! border, the turn of somebody in another world is nobody's, and the next wing takes it (READING). Outside all PCs hear that alike:
+//! the officer's notes are, and in whose sector the holder is. Whether a holder in an owned sector still lives, which its owner
+//! knows some steps before the others, is no longer asked there either. `sown_wn_turns_void`: how often, each PC's own.
+//! `X4MP_DOCK_TURNS=0`: all of the turn as X4 does it, for the red twin of a test; the same on every PC.
+//!
 //! A build ship's answer to a site is written over no border either (`builders`). What other notes are is only counted, in tests that
 //! log what is asked for.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::value;
-use x4::{Address, Row, gate, registry};
+use x4::{Address, Row, gate, net, registry};
 
 use super::commands::{self, Fate, fate, lies};
 use super::events::count;
 use super::firsts::Firsts;
 use super::groups::GROUP;
 use super::wanted::x4s;
-use super::{asked, asks, builders, learned, local, shared_tables, wrote};
+use super::{Decides, asked, asks, boards, builders, decides, learned, local, shared_tables, wrote};
 use crate::determinism::scripts::md::script_rng;
 
 /// X4 writes a note: who gets it, its name, what is in it (X4's 'none': the note goes). Whether it could.
@@ -54,6 +73,17 @@ pub(super) const DISTANCE: &[u8] = b"$squad_formationdist";
 /// The groups of a leader: who escorts it, and its whole fleet.
 pub(super) const GROUPS: [&[u8]; 2] = [b"$escortgroup", b"$fleet"];
 
+/// Whose wing docks first at a ship: a note at its officer.
+pub(super) const TURN: &[u8] = boards::TURNS[1];
+/// 0: that note is X4's own.
+const SWITCH: &CStr = c"X4MP_DOCK_TURNS";
+
+/// See `SWITCH`.
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// Notes of a turn to dock that nobody wrote or took away.
+static TURNS: AtomicU64 = AtomicU64::new(0);
+/// Times such a turn was nobody's, for its holder was in another world than the ship.
+static TURNS_VOID: AtomicU64 = AtomicU64::new(0);
 /// Notes of the distance that nobody wrote or took away,
 static LEFT: AtomicU64 = AtomicU64::new(0);
 /// and those of a group.
@@ -68,6 +98,8 @@ static OVER: Firsts<32> = Firsts::new();
 /// Another session begins.
 pub(super) fn forget() {
     OVER.forget();
+    let mut text = [0u8; 4];
+    IS_ON.store(net::environment_variable(SWITCH, &mut text) == 0 || text[0] != b'0', Relaxed);
 }
 
 /// The number a note with this name has in the row, FNV-1 of its letters.
@@ -78,6 +110,35 @@ pub(super) fn number(name: &[u8]) -> u32 {
 /// `asked`, X4's own words for what a script asks for or writes, is the note of a leader's group.
 pub(super) fn is_group(asked: Address) -> bool {
     GROUPS.iter().any(|own| asked::is_note(asked, own))
+}
+
+/// `asked`, X4's own words, is the note of whose wing docks first.
+pub(super) fn is_turn(asked: Address) -> bool {
+    asked::is_note(asked, TURN) && IS_ON.load(Relaxed)
+}
+
+/// Who has the turn at a ship in the world `ship` has it while it is in that world itself. `holder`: its own; None: it is gone, and X4
+/// sees that.
+pub(super) fn holds(ship: Decides, holder: Option<Decides>) -> bool {
+    holder.is_none_or(|own| own == ship)
+}
+
+/// A script asks the officer at `object` for `asked`: it is whose wing docks first at its ship, and that one is in another world.
+pub(super) fn is_turn_void(object: usize, asked: Address) -> bool {
+    if object == 0 || !is_turn(asked) {
+        return false;
+    }
+    let held = boards::held(Address::new(object), TURN);
+    if held.is_null() {
+        return false;
+    }
+    let world = |at: usize| decides(local::sector_key(at));
+    let holder = registry::find(learned::object_in(held)).map(Address::of).map(|at| world(at.value()));
+    let is_void = !holds(world(object), holder);
+    if is_void {
+        count(&TURNS_VOID);
+    }
+    is_void
 }
 
 /// The thing at `object` is in another world than the script that runs now.
@@ -129,12 +190,17 @@ pub(super) extern "C" fn on_write(who: Address, name: Address, what: Address) ->
         && who.load_plain::<u32>() == value::TYPE_COMPONENT;
     let is_distance = is_ours && asked::is_note(name, DISTANCE);
     let is_group = is_ours && is_group(name);
-    if (is_distance || is_group || is_ours && asks::wanted()) && is_over(who) {
+    let is_turn = is_ours && is_turn(name);
+    if (is_distance || is_group || is_turn || is_ours && asks::wanted()) && is_over(who) {
         if let Some(name) = asked::note(name) {
             OVER.add(number(name.bytes()), gate::tick(), script_rng::running_name);
         }
-        if is_distance || is_group {
-            count(if is_group { &GROUPS_LEFT } else { &LEFT });
+        if is_distance || is_group || is_turn {
+            count(match (is_group, is_turn) {
+                (true, _) => &GROUPS_LEFT,
+                (_, true) => &TURNS,
+                _ => &LEFT,
+            });
             return answer(what);
         }
     }
@@ -155,6 +221,12 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_wn_groups", GROUPS_LEFT.load(Relaxed));
     row.u64("sown_wn_groups_in", GROUPS_IN.load(Relaxed));
     OVER.show(row, ["sown_wn_n", "sown_wn"]);
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_wn_turns", TURNS.load(Relaxed));
+    row.u64("sown_wn_turns_void", TURNS_VOID.load(Relaxed));
 }
 
 /// The part of the `PERF_LATEST` row.

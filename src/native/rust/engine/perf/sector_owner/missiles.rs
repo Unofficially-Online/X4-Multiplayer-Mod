@@ -17,6 +17,11 @@
 //! ends them; in one that stands they fly on, and what they hit when it is everybody's is hit on that PC alone (READING; two
 //! such hand-overs were seen, docks52-own1-ways 3,440 and s3-0553h-12-ring3 3,980, no parting behind them has its cause here).
 //! So they end in the step of the hand-over there, too. Nobody is near enough to see it. `sown_mi_stood` counts them.
+//! WHAT THE NUMBERS SAY. `sown_mi_anew` and `sown_mi_sum` are to be the same on every PC, so they have only missiles that were in the
+//! air before the sector had an owner. One shot under an owner is on his PC alone, as above: `sown_mi_alone`, in `PERF_NOW`, how
+//! many of those were there at a hand-over, each PC's own. MEASURED (first93-0593, 1,580): three on PC 1, and with them
+//! `sown_kp_ships`, `sown_kp_in_flight` and `sown_cu_ships` were unlike by exactly three for good, in a game in step. So a
+//! missile is in none of those any more, nor in `sown_wh_made` (`kept`, `missed`, `whose`).
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::{component, countermeasure, missile};
@@ -36,10 +41,12 @@ const TIME_UP: u32 = 0xe;
 /// U::Component's own end of an object: the object, why, who did it, when.
 type KillFn = extern "C" fn(Address, u32, Address, f64);
 
-/// Missiles that look anew,
+/// Missiles that look anew, from before their sector had an owner,
 static ANEW: AtomicU64 = AtomicU64::new(0);
 /// and one number made of them all, in no order: both the same on every PC, or a missile is not there on one.
 static SUM: AtomicU64 = AtomicU64::new(0);
+/// Those shot under an owner: each PC's own number.
+static ALONE: AtomicU64 = AtomicU64::new(0);
 /// Looks behind a ship that was put, at whose begin all missiles ended: the same on every PC.
 static CLEARED: AtomicU64 = AtomicU64::new(0);
 /// Missiles and flares that ended then: each PC's own number.
@@ -49,7 +56,7 @@ static STOOD: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&ANEW, &SUM, &CLEARED, &ENDED, &STOOD].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&ANEW, &SUM, &ALONE, &CLEARED, &ENDED, &STOOD].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
 /// `object` is a missile.
@@ -75,8 +82,11 @@ pub(super) fn handed(objects: &[Cell<u64>]) {
             continue;
         };
         looked(own, now);
+        if leave::only_here(runtime) {
+            count(&ALONE);
+            continue;
+        }
         count(&ANEW);
-        // Its number is from each PC's own list.
         SUM.fetch_add(lockstep::mix(leave::key_by_all(runtime).unwrap_or(0)), Relaxed);
     }
 }
@@ -121,4 +131,9 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_mi_cleared", CLEARED.load(Relaxed));
     row.u64("sown_mi_ended", ENDED.load(Relaxed));
     row.u64("sown_mi_stood", STOOD.load(Relaxed));
+}
+
+/// The part of the `PERF_NOW` row.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_mi_alone", ALONE.load(Relaxed));
 }

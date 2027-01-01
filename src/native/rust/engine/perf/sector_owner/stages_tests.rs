@@ -6,7 +6,7 @@ use x4::Address;
 use x4::data::named_animation_state::proposed as of_state;
 use x4::data::{animation_stage, animation_timeline};
 
-use super::stages::{Played, frees, is_passed_over, played, sum, word};
+use super::stages::{Played, frees, is_passed_over, played, sum, switches_on, word};
 
 /// The names of two states: a bay stores a drone, a bay opens.
 const STORES: u64 = 0x5703_e5d0;
@@ -145,6 +145,15 @@ fn the_sum_says_which_and_from_when() {
     ] {
         assert_ne!(own, other);
     }
+}
+
+/// The 13 bits by which a test's log had the two (0fef and 007b), and no other state is one.
+#[test]
+fn only_two_states_switch_a_unit_on() {
+    let [comes, is_on] = [0xec6e_0d24_39a4_2fef, 0xd84f_062d_0377_207b];
+    assert_eq!([comes, is_on].map(|own| word(own, [false; 3])), [0x0fef, 0x007b]);
+    assert!(switches_on(comes) && switches_on(is_on));
+    assert!(![STORES, OPENS, 0, comes & 0x1fff, is_on & 0x1fff].into_iter().any(switches_on));
 }
 
 #[test]

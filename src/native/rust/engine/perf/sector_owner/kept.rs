@@ -54,7 +54,7 @@ use x4::data::{
 };
 use x4::{Address, Row, image, lockstep};
 
-use super::{asks, built, craft, flown_by, laid_out, leave, swift, wings};
+use super::{asks, built, craft, flown_by, laid_out, leave, missiles, swift, wings};
 use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FIELD_6A0;
 
 /// How many spaces a ship has still to change into,
@@ -153,7 +153,9 @@ pub(super) fn opens(key: u64, flies: bool) {
     let before = sums.map(|own| own.load(Relaxed));
     let ships = SHIPS.load(Relaxed);
     wings::each_in(key, |agent| {
-        if read(agent.offset(navigation_agent::COMPONENT)).is_some_and(craft::ends_here) {
+        // One PC alone has those.
+        let is_own = |own: Address| craft::ends_here(own) || missiles::is_one(own);
+        if read(agent.offset(navigation_agent::COMPONENT)).is_some_and(is_own) {
             uncounted(|| anew(agent));
         } else {
             anew(agent);

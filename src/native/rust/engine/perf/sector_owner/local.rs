@@ -24,7 +24,7 @@ use x4::{Address, Cell, Row, gate, guard, image, lockstep, os, thread, tls};
 use super::clock::{self, Part};
 use super::{
     Decides, by_sector, decides, flies, late, leave, less, missing, news, numbers, owner_now, spent, starts,
-    stock, trade, zones,
+    stock, touched, trade, whereto, zones,
 };
 use crate::determinism::creation::runtime_ids::level;
 use crate::determinism::creation::runtime_ids::routes_resolve::is_own;
@@ -477,7 +477,11 @@ pub(crate) fn id_here() -> bool {
     } else if hears_of_owned() {
         HEARD_IDS.fetch_add(1, Relaxed);
     }
-    here || joins_own_zone()
+    let is_own = here || joins_own_zone();
+    if !is_own {
+        touched::takes_shared();
+    }
+    is_own
 }
 
 /// X4 delivers an event of something in an owned sector to a script every PC runs, which makes something now.
@@ -635,6 +639,9 @@ fn has_no_name(sector: u64, zone: u64) -> bool {
     let has_none = gets_no_name(lies, is_own(zone), leave::key_of(zone).is_some());
     if lies == Decides::Here && !has_none {
         zones::rocks(zone);
+    }
+    if has_none {
+        whereto::is_left_unnamed(zone);
     }
     has_none
 }

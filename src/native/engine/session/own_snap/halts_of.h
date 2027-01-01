@@ -216,6 +216,20 @@ static double own_snap_halt_began(unsigned char *ship) {
     own_snap_halt_rec r;
     return own_snap_halt_of(1, ship, &r) && r.is_kept ? r.start : -1.0;
 }
+/* A test's (X4MP_TEST_HIT_GAP): `ship` is kept from travelling from `start` on for `length` seconds, as behind a hit. */
+static void own_snap_halt_keeps(unsigned char *ship, double start, double length) {
+    const uint64_t taken = own_snap_halts_taken;
+    own_snap_halt_rec r;
+    own_snap_drive_rec told;
+    memset(&r, 0, sizeof(r));
+    r.next = r.start = start;
+    r.length = length;
+    r.is_kept = 1;
+    r.mark = OWN_SNAP_HALT_MARK;
+    memcpy(&told, &r, sizeof(told));
+    (void)own_snap_halt_put(ship, &told);
+    own_snap_halts_taken = taken; /* nobody told it */
+}
 /* A number for what keeps `ship` from travelling behind `now`: when it began and how long it lasts; 0: nothing does. X4 may not
  * have taken out yet what is over. */
 static uint64_t own_snap_halt_number(unsigned char *ship, double now) {

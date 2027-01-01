@@ -1940,7 +1940,7 @@ static void own_snap_turn_note(uint64_t sector, uint32_t owner, uint64_t bytes, 
              "%ssector=%llx owner=%u bytes=%llu left_out=%u missing=%u gone=%u removed=%u refused=%u"
              " make=%u made=%u moved=%u astray=%u highway=%u nameless=%llu events=%llu looks=%llu"
              " out=%u dock=%u room=%u room_dock=%llx room_ship=%llx flies=%llu/%llu ways=%llu/%llu/%llu:%llx:%u"
-             " drifts=%llu missiles=%llu steers=%llu/%llu jumps=%llu guns=%llu deployed=%llu modes=%llu loads=%llu hits=%llu stores=%llu halts=%llu tows=%llu/%llu holds=%llu/%llu/%llu ends=%llu with=%u absent=%u ending=%u brings=%u/%u"
+             " drifts=%llu inside=%llu missiles=%llu steers=%llu/%llu jumps=%llu guns=%llu deployed=%llu modes=%llu loads=%llu hits=%llu stores=%llu halts=%llu tows=%llu/%llu holds=%llu/%llu/%llu ends=%llu with=%u absent=%u ending=%u brings=%u/%u"
              " aims=%llu/%llu/%llu aims_lost=%llu aims_stiff=%llu aims_left=%llu lists=%llu engines=%llu busy=%llu"
              " wheels=%u took=%u/%u/%u/%u%s%s%s%s",
              used ? " | " : "", (unsigned long long)sector, owner, (unsigned long long)bytes,
@@ -1953,8 +1953,8 @@ static void own_snap_turn_note(uint64_t sector, uint32_t owner, uint64_t bytes, 
              (unsigned long long)own_snap_flies_made, (unsigned long long)own_snap_flies_none,
              (unsigned long long)own_snap_ways_made, (unsigned long long)own_snap_ways_none,
              (unsigned long long)own_snap_ways_past, (unsigned long long)own_snap_ways_past_key, own_snap_ways_past_why,
-             (unsigned long long)own_snap_drifts_taken, (unsigned long long)own_snap_missiles_moved,
-             (unsigned long long)own_snap_steers_made,
+             (unsigned long long)own_snap_drifts_taken, (unsigned long long)join_movers_inside,
+             (unsigned long long)own_snap_missiles_moved, (unsigned long long)own_snap_steers_made,
              (unsigned long long)own_snap_models_made, (unsigned long long)own_snap_jumps_set,
              (unsigned long long)own_snap_guns_taken, (unsigned long long)own_snap_deployed_taken,
              (unsigned long long)own_snap_modes_taken, (unsigned long long)own_snap_loads_taken,

@@ -49,7 +49,8 @@
 //! Who is still on the way when the sector is everybody's again, or when the ship they are on crosses into such a one, goes on by
 //! the word of their PC until that way has ended (`underway`).
 //! Whom nobody is near to any longer is where they were told to be last, on every PC (`unseen`).
-//! Not covered: how far it is to a place in a part that moves (a seat, a lift), for only a PC with somebody near moves it; and who
+//! How far it is to a seat, which only a PC with somebody near turns: `slot_places`.
+//! Not covered: how far it is to a place in a lift, for only a PC with somebody near moves it; and who
 //! walks still when their sector is everybody's again and goes on alone (`sown_ps_left`: those for whom there was no room in
 //! `underway`, or a save).
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};

@@ -204,8 +204,11 @@ pub(super) fn begins(event: usize, source: usize) {
         _ if !is_zone => false,
         _ if zones::goes(own) => true, // X4 takes it away already
         Decides::Everyone => super::requested() && empties::look(own),
-        // Between a turn's reading and its end none goes: nobody would be told. Nor one the others have by a record.
-        Decides::Here => is_hung_on || turns::is_still(sector) || open_zones::stays(own),
+        // Between a turn's reading and its end none goes: nobody would be told. Nor one the others have by a record, nor one
+        // a script waits for the end of.
+        Decides::Here => {
+            is_hung_on || turns::is_still(sector) || open_zones::stays(own) || zones::is_awaited(own)
+        }
         Decides::Elsewhere => is_hung_on || zones::stays(own, sector),
     };
     if stays {

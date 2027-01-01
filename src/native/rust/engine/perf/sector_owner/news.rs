@@ -600,6 +600,9 @@ pub(super) fn count_read(
         if DISTANCES.contains(&number) {
             count(&FAR_ENDS);
         }
+        if wing_notes::is_turn_void(object, property) {
+            read = 0;
+        }
         first_answers::note(entity_of(context), sector, [object, read], number, [property, way]);
     }
     read

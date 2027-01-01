@@ -122,8 +122,12 @@ pub(super) fn for_all(person: Address, now: Person) -> Person {
     }
     let is_class =
         vtable_entry_of_live::<IsClassFn>(mover.as_c().cast(), movement_controller::slot::IS_CLASS);
+    // The class first: another kind of controller is shorter than `PLACE`, and may be the last thing of its memory.
+    if is_class(mover, ON_A_THING) == 0 {
+        return now;
+    }
     let at = mover.offset(PLACE).load_plain::<Address>();
-    if is_class(mover, ON_A_THING) == 0 || at.is_null() {
+    if at.is_null() {
         return now;
     }
     let thing = registry::find(mover.offset(THING).load_plain::<u64>()).map(Address::of);

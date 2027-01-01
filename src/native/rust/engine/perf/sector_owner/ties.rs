@@ -21,12 +21,16 @@
 //! before anything is made; where `_lies` is above it, ties were missing. `sown_lq_tied`, ties made here, unlike says that
 //! this was needed; `sown_lq_last` names them, `step:ship:dock`. Must stay 0: `sown_lq_left`, ships whose tie is another than was
 //! told, or that X4 made none for; `sown_lq_left_last` names them, `step:ship:the dock told:the one it has here`, 0: none.
-//! Not covered: a tie the owner did not have and this PC has. It is counted (`_left`), and no save showed one.
+//! Not covered: a tie the owner did not have and this PC has. It is counted (`_left`), and no save showed one. A ship in a store
+//! of many has none on any PC: `books` cuts it.
+//! `X4MP_TEST_STORE_TIE` (test only, on one PC): in each of these steps every store is made the own of a ship that lies in it,
+//! with `1` before the books are closed, which cuts that, and with `2` behind it: then it stays, and if the reading in `books`
+//! is right the game parts when that ship wants out. `sown_lq_test`: the ties made so.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
-use x4::{Address, Cell, Row, gate, image, lockstep, mem, registry};
+use x4::{Address, Cell, Row, gate, image, lockstep, mem, net, registry};
 
 use super::attention::runtime_of;
 use super::berths::{self, DEFAULTS, DefaultsFn};
@@ -64,6 +68,12 @@ static LAST: Lasts<3, 6> = Lasts::new();
 static LEFT: AtomicU64 = AtomicU64::new(0);
 /// and `sown_lq_left_last`.
 static LEFT_LAST: Lasts<4, 2> = Lasts::new();
+/// See the head: the switch,
+const TEST: &CStr = c"X4MP_TEST_STORE_TIE";
+/// what it says, 0: nothing,
+static TESTS: AtomicU64 = AtomicU64::new(0);
+/// and `sown_lq_test`.
+static TEST_MADE: AtomicU64 = AtomicU64::new(0);
 
 /// What becomes of the tie of a ship that lies in a dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +115,10 @@ pub(super) fn forget() {
     [&ASKED, &SUM, &LIES, &HAD, &UNTOLD, &TIED, &LEFT].into_iter().for_each(|own| own.store(0, Relaxed));
     LAST.clear();
     LEFT_LAST.clear();
+    let mut text = [0; 4];
+    let is_one = net::environment_variable(TEST, &mut text) == 1;
+    TESTS.store(if is_one { u64::from(text[0].wrapping_sub(b'0')) } else { 0 }, Relaxed);
+    TEST_MADE.store(0, Relaxed);
 }
 
 /// The live `ship` lies in the live `dock`: it is that ship's now. False: X4 did not, or one of the two has a tie already, as a
@@ -160,6 +174,20 @@ pub(super) fn as_told(all: &[Cell<u64>], key: u64) {
     }
 }
 
+/// For a test on one PC, `when` as the switch says it (see the head): the stores that ships among `all` lie in are theirs.
+pub(super) fn test_stores(all: &[Cell<u64>], when: u64) {
+    if TESTS.load(Relaxed) != when {
+        return;
+    }
+    let there = all.iter().filter_map(|own| registry::find(own.get())).map(Address::of);
+    for ship in there.filter(|&own| pilot::is_ship(own)) {
+        let dock = hangs::parent_of(ship);
+        if !dock.is_null() && berths::is_dock(dock) && books::is_store(dock) && tie(ship, dock) {
+            count(&TEST_MADE);
+        }
+    }
+}
+
 /// The part of the `PERF_NOW` row.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_lq_asked", ASKED.load(Relaxed)).hex_u64("sown_lq_sum", SUM.load(Relaxed));
@@ -168,4 +196,5 @@ pub(super) fn fields(row: &mut Row<'_>) {
     LAST.field(row, "sown_lq_last");
     row.u64("sown_lq_left", LEFT.load(Relaxed));
     LEFT_LAST.field(row, "sown_lq_left_last");
+    row.u64("sown_lq_test", TEST_MADE.load(Relaxed));
 }

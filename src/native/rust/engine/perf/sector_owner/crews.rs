@@ -14,6 +14,17 @@
 //! What X4's scripts name is told: a character by what is looked for, and the owner. A person that is there already, a
 //! macro or a group of them is refused and counted: then nobody is put there. A name or skills of a script's own are left
 //! out and counted.
+//!
+//! NOBODY CAME BY SUCH A RECORD IN ANY KIT UP TO 0595u (row 508). X4 marks a description with what it goes by, and here stood 0
+//! for one that says only whom to look for. Its parser writes 5 then (READING, 0xd2b3f0, by 0xc75350 from the action's own
+//! constructor 0xbec8a0); 0 stands there before it has read the line. So every pilot, gunnery officer and engineer a yard's
+//! script asked for was refused, and it heard that nobody was found. MEASURED (a game of players, 0.29.9.2, three ships ordered
+//! at one yard in an owned sector): about when they came out `sown_cr_refused` went from 0 to 6 and to 9 on the owner's PC,
+//! `sown_cr_put` was 0 on both PCs to the end, and X4 asked the player for three captains. NOT SHOWN: that what the record does
+//! holds to its end, for no game had done one.
+//!
+//! `sown_cr_refused`, goal 0: descriptions that go by something else, `sown_cr_refused_kind`: by what the last one went;
+//! `sown_cr_no_owner`, goal 0: those whose owner could not be read. Until then both were one number. Each PC's own.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::control_post::proposed::VECTOR_INDEX;
@@ -81,10 +92,11 @@ const SEES: usize = 0x28;
 /// Words of either action, and more than X4 reads of them.
 const WORDS: usize = 0x3c;
 
-/// A description says what it goes by: by what is looked for,
-const BY_LOOKS: u32 = 0;
-/// or by a character's name.
+/// A description says what it goes by, as X4's parser has found it (0xd2b3f0): 1 somebody who is there, 2 a macro, 3 a group,
+/// 4 the name of a character;
 const BY_NAME: u32 = 4;
+/// or, when its line names none of these, by what is looked for.
+const BY_LOOKS: u32 = 5;
 /// Whose the person is: the choices, and how many kinds there are.
 const OWNERS: usize = 0xa0;
 /// See `OWNERS`.
@@ -105,8 +117,12 @@ static NOW: Cell<Option<(Address, Address)>> = Cell::new(None);
 
 /// X4 knows no such character: nobody comes to that post.
 static NOBODY: AtomicU64 = AtomicU64::new(0);
-/// A person that can not be told: nobody comes to that post.
+/// A person that can not be told for what the description goes by: nobody comes to that post.
 static REFUSED: AtomicU64 = AtomicU64::new(0);
+/// What the last one of them went by.
+static REFUSED_KIND: AtomicU64 = AtomicU64::new(0);
+/// The script says whose the person is to be, and that is no faction: nobody comes to that post.
+static NO_OWNER: AtomicU64 = AtomicU64::new(0);
 /// Told without the name or the skills the script gave.
 static PLAIN: AtomicU64 = AtomicU64::new(0);
 /// People at a post on every PC, by a record or because all of them run the script: the same on every PC.
@@ -162,8 +178,13 @@ fn tell(own: Address, from: Address, frame: usize) -> bool {
         return false;
     };
     let by = from.load_plain::<u32>();
-    let Some(owner) = owner(from, frame).filter(|_| by == BY_LOOKS || by == BY_NAME) else {
+    if !is_told_kind(by) {
         count(&REFUSED);
+        REFUSED_KIND.store(by.into(), Relaxed);
+        return true;
+    }
+    let Some(owner) = owner(from, frame) else {
+        count(&NO_OWNER);
         return true;
     };
     let Some(character) = character_for(from, frame) else {
@@ -175,6 +196,11 @@ fn tell(own: Address, from: Address, frame: usize) -> bool {
     }
     ASKS.ask(records::POST, Some([ship, post, character, owner]));
     true
+}
+
+/// Whom a description that goes by `kind` means can be told: X4 finds a character for it.
+pub(super) const fn is_told_kind(kind: u32) -> bool {
+    matches!(kind, BY_NAME | BY_LOOKS)
 }
 
 /// The key of the ship the action `own` is about. None: only this PC has it.
@@ -238,9 +264,14 @@ fn character(name: u64) -> Option<Address> {
     Some(node.offset(MAKES).load_plain::<Address>()).filter(|makes| !makes.is_null())
 }
 
+/// X4's table of posts.
+pub(super) fn posts() -> Address {
+    image::address(POSTS).load_plain::<Address>()
+}
+
 /// The post whose name has this hash.
 fn post(name: u64) -> Option<Address> {
-    let all = image::address(POSTS).load_plain::<Address>().offset(ALL_POSTS);
+    let all = posts().offset(ALL_POSTS);
     let [first, end] = all.load_plain::<[usize; 2]>();
     (first..end)
         .step_by(size_of::<usize>())
@@ -371,6 +402,8 @@ pub(super) fn fields(row: &mut Row<'_>) {
         ("sown_cr_unsent", &ASKS.unsent),
         ("sown_cr_nobody", &NOBODY),
         ("sown_cr_refused", &REFUSED),
+        ("sown_cr_refused_kind", &REFUSED_KIND),
+        ("sown_cr_no_owner", &NO_OWNER),
         ("sown_cr_plain", &PLAIN),
         ("sown_cr_done", &ASKS.done),
         ("sown_cr_void", &ASKS.void),

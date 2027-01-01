@@ -6,22 +6,26 @@
 //! in X4 takes these alone (READING). That it was a launch is INFERENCE: the counters say it from now on.
 //!
 //! So every PC ends what a launch has left on a ship, in the step of its crossing, before X4 works out once more what it can fly
-//! (`powers`), and where a sector opens behind a hand-over that flew (`fought`). There the ship of a player keeps it, for that
-//! player sees it. X4 looks at the list the next time when it would have.
+//! (`powers`), and where a sector opens, behind a hand-over that flew (`fought`) or that stood (`hit_here`). There the ship of a
+//! player keeps it, for that player sees it. X4 looks at the list the next time when it would have.
+//! Where one stood it was left as it was at first, for a launch is over some seconds later. But its owner's ships fly until the
+//! last turn, and until such a launch is over the ship cannot brake on one PC and can on the others (READING, row 488; no game has
+//! shown it). `X4MP_SECTOR_STOOD_LAUNCH=0` leaves it so.
 //! What it costs: a ship that crosses within those seconds has its thrust back a little sooner.
 //!
-//! `sown_lc_crossed`: ships that had something of a launch left where they crossed, `sown_lc_opened`: where their sector opened,
-//! `sown_lc_ended`: how many influences that were. Each PC has its own numbers; `sown_lc_crossed` unlike on two PCs and
-//! `sown_pw_sum` alike: this was needed. In the log of a test (check=true, `asks`) `=4013` names the ship and how many.
-//! Not covered: a launch while a sector is handed over that stands, for it is over some seconds later.
+//! `sown_lc_crossed`: ships that had something of a launch left where they crossed, `sown_lc_opened`: where their sector opened
+//! behind a hand-over that flew, `sown_lc_stood`: behind one that stood, `sown_lc_ended`: how many influences that were. Each PC has
+//! its own numbers; `sown_lc_crossed` unlike on two PCs and `sown_pw_sum` alike: this was needed. In the log of a test (check=true,
+//! `asks`) `=4013` names the ship and how many.
+//! Not covered: a launch that begins behind the opening on one PC alone.
 use core::ffi::CStr;
 use core::ops::RangeInclusive;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::data::envelope_profile::proposed::{self as profile, global::VTABLE};
 use x4::data::influence_list::{self, proposed::function::SWEEP};
 use x4::data::object;
-use x4::{Address, Row, image, mem};
+use x4::{Address, Row, image, mem, net};
 
 use super::asks;
 use super::events::count;
@@ -33,7 +37,7 @@ type SweepFn = extern "C" fn(Address);
 const SWEEPS: &CStr = c"29d235206498b353fc5db3d4c552dce8b09bffffd1dd93a61e6dd75f5e4764b7";
 
 /// What the three influences say they are: of the acceleration ahead, back and sideways.
-const KINDS: RangeInclusive<u32> = 0xc..=0xe;
+pub(super) const KINDS: RangeInclusive<u32> = 0xc..=0xe;
 /// In an influence: how long it lasts.
 pub(super) const LASTS: usize = 8;
 /// The times that make up when it is over: when it began, and its four parts.
@@ -41,10 +45,16 @@ const TIMES: [usize; 5] = [profile::START, profile::WAITS, profile::RISES, profi
 /// The number the log has for this: see the head.
 const LAUNCHED: u32 = 0x4013;
 
+/// `0`: a launch goes on where a sector opens that stood still.
+const SWITCH: &CStr = c"X4MP_SECTOR_STOOD_LAUNCH";
+
 /// See the head.
 static CROSSED: AtomicU64 = AtomicU64::new(0);
 static OPENED: AtomicU64 = AtomicU64::new(0);
+static STOOD: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicU64 = AtomicU64::new(0);
+/// See `SWITCH`.
+static ENDS_STOOD: AtomicBool = AtomicBool::new(true);
 
 /// X4's function is the known one. Nothing is written into X4.
 pub(super) fn prepared() -> bool {
@@ -55,7 +65,10 @@ pub(super) fn prepared() -> bool {
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&CROSSED, &OPENED, &ENDED].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&CROSSED, &OPENED, &STOOD, &ENDED].into_iter().for_each(|own| own.store(0, Relaxed));
+    let mut text = [0u8; 2];
+    let length = net::environment_variable(SWITCH, &mut text) as usize;
+    ENDS_STOOD.store(text.get(..length) != Some(b"0"), Relaxed);
 }
 
 /// Every influence in `list` that a launch has hung there is over; `is_launch`: what X4 calls how long one lasts. How many.
@@ -111,9 +124,17 @@ pub(super) fn opens(ship: Address) {
     ends(ship, &OPENED);
 }
 
+/// The same of one that stood still while it was handed over.
+pub(super) fn stood(ship: Address) {
+    if ENDS_STOOD.load(Relaxed) {
+        ends(ship, &STOOD);
+    }
+}
+
 /// The part of the `PERF_HANDS` row.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_lc_crossed", CROSSED.load(Relaxed));
     row.u64("sown_lc_opened", OPENED.load(Relaxed));
+    row.u64("sown_lc_stood", STOOD.load(Relaxed));
     row.u64("sown_lc_ended", ENDED.load(Relaxed));
 }

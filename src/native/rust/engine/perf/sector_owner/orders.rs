@@ -17,7 +17,7 @@ use super::values::{self, Maker, Reader, VALUE, Writer};
 use super::wanted::x4s;
 use super::{
     Decides, asks, boards, bound_for, decides, failed, leave, lent, local, newer, numbers, order_names,
-    pilot, rests, sent_out, trade, travel,
+    pilot, points, rests, sent_out, trade, travel,
 };
 
 /// Words of one ship's orders, at most: a busy trader has some 200.
@@ -193,6 +193,7 @@ pub(crate) fn prepared() -> bool {
         // One of our entries stands there from the first sector with an owner on.
         && (sites::stand() || require::pin_ok(&controllable::proposed::function::REMOVE_ORDERS))
         && boards::prepared()
+        && points::prepared()
         && travel::prepared()
 }
 
@@ -587,6 +588,7 @@ pub(super) fn write_order(
         }
         to.long(if here { 0 } else { other });
     }
+    to.word(if to.is_compared() { 0 } else { points::told(order, to.is_shown()) });
     let [first, end] = parameters(order);
     let count = end.wrapping_sub(first) / VALUE;
     if count > PARAMETERS as usize {
@@ -748,7 +750,9 @@ pub(super) fn rebuild(ship: Address, key: u64, pilot: Address, written: Written<
         moved += u64::from(is_done);
         is_done || called_off::takes(key, written.behind, order)
     };
+    let had = points::had(ship);
     let made = x4.anew_without(ship, &mut from, is_off, &mut left);
+    points::has(ship, had);
     note_moved(key, moved);
     let left = left - moved;
     called_off::left(key, left);
@@ -839,6 +843,7 @@ pub(super) fn glance(ship: Address) -> u64 {
             .map(|at| u64::from(order.offset(at).load_plain::<u8>()));
         let sum =
             more(more(sum, number_here(order)), u64::from(state(order)) << 16 | turns[0] << 8 | turns[1]);
+        let sum = more(sum, points::told(order, true).into());
         let [first, end] = parameters(order);
         (first..end).step_by(size_of::<u64>()).fold(sum, |sum, at| more(sum, long(Address::new(at))))
     };
@@ -868,9 +873,11 @@ pub(super) fn shown(ship: Address) -> Option<&'static [Cell<u32>]> {
 /// of it, and this file counts nothing. False: they are no orders.
 pub(super) fn show(ship: Address, words: &[u8]) -> bool {
     let mut is_shown = false;
+    let had = points::had(ship);
     uncounted(OF_COPIES, || {
         is_shown = X4::for_a_copy().anew(ship, &mut Reader(words)).is_some();
     });
+    points::has_here(ship, had);
     is_shown
 }
 
@@ -898,8 +905,8 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
 }
 
 /// Words between the name of an order and the number of its parameters: its state, its turns and its marks, its trade, its
-/// task and its operation, two each.
-const ABOUT: usize = 9;
+/// task and its operation, two each, and its point (`points::told`).
+const ABOUT: usize = 10;
 
 /// What the next order in `from`, which stays where it is, is, and the name of the promised deal it carries out, 0: none. None:
 /// it is no order.
@@ -948,6 +955,8 @@ pub(super) struct X4 {
     pub(super) remove: RemoveFn,
     /// See `ReleaseFn`.
     pub(super) release: ReleaseFn,
+    /// See `points::GiveFn`.
+    pub(super) point: points::GiveFn,
     /// See `leave::key_with_drones`.
     pub(super) key: fn(u64) -> Option<u64>,
     /// This PC's number of a trade; None: it is not here yet.
@@ -979,6 +988,7 @@ impl X4 {
             remove_all: controllable::proposed::function::REMOVE_ORDERS.as_c_fn(),
             remove: controllable::proposed::function::REMOVE_ORDER.as_c_fn(),
             release: value::proposed::function::SCRIPT_VALUE_RELEASE.as_c_fn(),
+            point: x4s(points::GIVE),
             key: leave::key_with_drones,
             trade: trade::number,
             course: trade::course,
@@ -1128,6 +1138,7 @@ impl X4 {
         let name = from.letters().filter(|name| name.len() <= NAME)?;
         let [state, turns, marks] = [from.word()?, from.word()?, from.word()?];
         let [trade, task, operation] = [from.long()?, from.long()?, from.long()?];
+        let point = from.word()?;
         let count = from.word().filter(|&count| count <= PARAMETERS)?;
         let trade = if trade == 0 { Some(0) } else { (self.trade)(trade) };
         let (next, counter) = match (own.stands, own.number) {
@@ -1158,6 +1169,7 @@ impl X4 {
         (self.called)(number_here(order), own.called());
         let [active, looped, ..] = turns.to_le_bytes();
         let shown = turns >> SHOWN;
+        points::give(self.point, order, point); // before it may be at work: X4 would take it back from there
         order.offset(ai_order::STATE).store_plain::<u32>(if shown == 0 { state } else { shown });
         order.offset(ai_order::proposed::ACTIVE).store_plain::<u8>(active);
         order.offset(ai_order::proposed::LOOPED).store_plain::<u8>(looped);
@@ -1167,6 +1179,7 @@ impl X4 {
         order.offset(ai_order::proposed::TRADE).store_plain::<u64>(trade.unwrap_or(0));
         order.offset(ai_order::proposed::BUILD_TASK).store_plain::<u64>(task);
         order.offset(ai_order::proposed::OPERATION).store_plain::<u64>(operation);
+        points::comes(order, point);
         Some(order)
     }
 

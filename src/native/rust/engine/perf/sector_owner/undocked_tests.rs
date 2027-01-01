@@ -6,7 +6,7 @@ use std::boxed::Box;
 use x4::Address;
 use x4::data::{jolt_body, jolt_motion_properties, physics_body_record};
 
-use super::undocked::{Ship, Stands, highest, looks, place_words, short, words};
+use super::undocked::{Flown, Looks, Ship, Stands, highest, looks, place_words, short, words};
 
 /// What moves a ship once it flies, as in X4's file of 9.00.
 const FLIES: u32 = 0x2c5_1158;
@@ -46,15 +46,17 @@ fn nobody_waits_for_a_ship_for_ever() {
     assert_eq!(ship.behind(8_320, true, (0, LIES)), (Ship::NONE, None));
 }
 
-/// Ships are looked for in the step of the opening, then each 100 steps, 2,000 long, and never again.
+/// Ships are looked for in the step of the opening, then each 100 steps, 2,000 long, and from then on beside players alone.
 #[test]
 fn ships_that_come_into_a_dock_later_are_found() {
-    assert_eq!(looks(5_331, 0), Some(true));
+    assert_eq!(looks(5_331, 0), Looks::All);
     let found: std::vec::Vec<u64> =
-        (5_332..=7_331).filter(|&tick| looks(tick, 5_331) == Some(true)).collect();
+        (5_332..=7_331).filter(|&tick| looks(tick, 5_331) == Looks::All).collect();
     assert_eq!((found.len(), found[0], found[19]), (20, 5_431, 7_331));
-    assert_eq!(looks(5_800, 5_331), Some(false));
-    assert_eq!(looks(7_332, 5_331), None);
+    assert_eq!(looks(5_800, 5_331), Looks::Nobody);
+    assert_eq!(looks(7_332, 5_331), Looks::Nobody);
+    // Those beside a player every 20 steps, long behind the opening, too.
+    assert_eq!([5_351, 7_351, 12_571].map(|tick| looks(tick, 5_331)), [Looks::Beside; 3]);
 }
 
 /// A ship 2 cm off, one that lies otherwise, one that flies otherwise and one that hangs on another thing are another line each, and
@@ -80,6 +82,21 @@ fn where_a_ship_is_is_told_to_the_last_bit() {
     assert_eq!(unlike(place_words(&pose, &speed, 0xa9a)), [4]);
     [pose[3], pose[7], speed[3], speed[7]] = [7.0; 4];
     assert_eq!(unlike(place_words(&pose, &speed, 0xa95)), []);
+}
+
+/// An autopilot that flew one step more, one that waits, one that found no way and one with another model are another word each.
+#[test]
+fn a_step_more_of_the_autopilot_is_told() {
+    let own = Flown { time: 0.45, over: 0.01, model: 0x2c5_2000, ..Flown::default() };
+    let all = own.words();
+    let unlike =
+        |other: Flown| (0..3).filter(|&at| other.words()[at] != all[at]).collect::<std::vec::Vec<_>>();
+    assert_eq!(unlike(own), []);
+    assert_eq!(unlike(Flown { time: 0.50, ..own }), [0]);
+    assert_eq!(unlike(Flown { waits: [true, false], ..own }), [1]);
+    assert_eq!(unlike(Flown { over: 0.0, ..own }), [2]);
+    assert_eq!(Flown { waits: [true; 2], counts: [3, 0x1_0002], ..own }.words()[1], 0xffff_0003_0003);
+    assert_eq!(Flown::default().words(), [0; 3]);
 }
 
 /// Words of X4's memory that stay for good, all 0.

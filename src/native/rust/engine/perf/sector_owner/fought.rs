@@ -57,6 +57,8 @@ struct Doors {
     number: extern "C" fn(Address, f64) -> u64,
     /// When that began which keeps the ship from travelling longest; `struck::NEVER`: nothing does.
     began: extern "C" fn(Address) -> f64,
+    /// A test's: something keeps the ship from travelling from this time on, for so many seconds.
+    keeps: extern "C" fn(Address, f64, f64),
 }
 
 /// See `Doors`.
@@ -112,6 +114,13 @@ pub(super) fn halt_began(ship: Address) -> f64 {
 /// The sector of `ship` opens: X4 looks anew at what keeps it from travelling, and unless that `stays` nothing does any longer.
 pub(super) fn halt_opens(ship: Address, stays: bool) {
     DOORS.get().map_or(0, |doors| (doors.opens)(ship, stays.into()));
+}
+
+/// A test's (`hit_here`): something keeps `ship` from travelling since `began`, for `length` seconds.
+pub(super) fn halt_keeps(ship: Address, began: f64, length: f64) {
+    if let Some(doors) = DOORS.get() {
+        (doors.keeps)(ship, began, length);
+    }
 }
 
 /// See `opens`: when the thing at `own` was attacked last, and by whom.

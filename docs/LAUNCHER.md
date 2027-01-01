@@ -683,6 +683,24 @@ script records of that moment as `clientK/x4lan-draws-event-ring.txt` and
 `clientK/x4lan-draws-script-ring.txt`; they are written inside a step, so no player's game does.
 With sector loading the comparison ends when the players part.
 
+Behind the first unlike step the players' PCs also tell each other what they had in it
+(`native_gate_split_sides`, on by default): first the sums of the step's check parts and of
+every ship looked at in it, then the raw words of the ships that are unlike (16 at most) in
+that step, the one before and their look 64 steps before. Each log then holds both sides:
+`SPLIT_SIDES` (which part, how many ships), `SPLIT_SIDES_SHIP` (a ship's sum on each PC),
+`SPLIT_SIDES_ROW` (its place, speed and words on each PC), `SPLIT_SIDES_WORD` (which word is
+unlike first, both values) and `SPLIT_SIDES_END`. Where the gate keeps marks of the ships' last
+updates (`marks_hold`), `SPLIT_SIDES_MARK` has those of the unlike ships on each PC and
+`SPLIT_SIDES_MARK_UNLIKE` the first unlike update. So one player's report names the ship. It
+travels in the chat's section of the inputs, at most 160 bytes a step and 64 KB a PC, and only
+behind a split; nobody waits for it, and who says nothing is named (`missing=`). It holds
+object numbers and values of the game, no names. A PC whose player has turned "Send logs
+automatically" off sends nothing of its own (`off=`), it writes what it hears beside its own.
+In a game of two such a player's log names the ship with both sums, but the words are only its
+own: the other PC has nobody to compare with, and sends no second round.
+With sector sharing the ships of a sector that has an owner are not in it: each PC flies them its own
+way until the sector is handed over. `left_out=` says how many sectors that were.
+
 On Windows, the first desync also saves the latest 4,096 outer AI script
 executions that used randomness in `clientK/x4lan-script-ring.txt`. The up to
 28,672 before those go into `clientK/x4lan-script-old-ring.txt`, one short row each:
@@ -1165,7 +1183,9 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     outside every player's scope, so in a continued game they heard player 1 (10 Dec: player 2's Terran wingmate left
     when player 1 flew into a non-Terran sector). Once per player object (a load makes slot k's new), every such cue that
     is still waiting is reset in the slot's frame, row `PLAYER_RELISTEN slot= script= cues= was= now=`; instantiating
-    cues are left out (a reset would end their instances; the tests keep the known list). What the copies hold of objects they did not make, and
+    cues are left out (a reset would end their instances; the tests keep the known list). The repoint below leaves the
+    copy's `$X4LAN_Listening` alone: until 31 Dec it wrote the new object there before the copy's watch looked, and this
+    re-arm never came behind a Resync. What the copies hold of objects they did not make, and
     which of them the watch looks after: `python tools/dev/native_gate_plot_copies.py held <overlay> --gamedata <dir>`
     (`!`: nothing does; the tests keep the cadet story's list, so a new one fails). Sessions made before have
     copies without it: the continue makes their entries again from this PC's game data when that makes the session's
@@ -1206,6 +1226,17 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     object in a list (`$l.{n}`, nested), a group or a table's value under a name (`$t.{'$key'}`) is put back by the same
     MD; a table's key, a value under another key, or a reference in another AI script is named only. A hot joiner needs none of this: it loads
     the gate's join save, which keeps every player object.
+  - **A story whose talk was never spoken goes on** (31 Dec, `tools/dev/native_gate_story_heal.py`). In 0.29.8 a story's
+    actor who died with a ship was nobody to the scripts (`docs/native/history/dead_objects.md`), so in chapter 8 of
+    `Story_Yaki` ("Wartime Economics") the wingmate's speech behind the gate failed and the story stood still, whoever left
+    and came back. The continue looks for that place in X4's own story and in every slot's copy, and sets the one speaking
+    step active again in the copy everybody loads: the wingmate speaks 480 s (8 minutes) of game time behind the save, and the
+    story goes on from there. So long, because an attack follows the talk and who of the players is not in the game is not
+    known yet when the copy is made; a time set before is never shortened (60 s at least, for everybody loads first). Only
+    where the speaking step is complete, the two behind it still wait and the actor is whole in the story's own list. With
+    the fast way of joining (off) a story of a place that is open waits for its player. An error in this ends no Continue:
+    the row says it. Row in the continue's log: `STORY_HEAL slot= script= cue= actor=
+    was= now= result=speaks_again|waits_for_player|no_actor|no_time|error`. Other scenes: one line each in its table `SCENES`.
 - **Saved games (0.24, 1 Dec): save together, continue later** (`src/lockstep/launcher/savedgames.py`).
   - **Saving.** The Multiplayer session page (Escape) has a Save section: a name box and **Save game** (any player; the
     person's save above: every PC saves at one tick through the input stream; the row under it says "Saving the game on

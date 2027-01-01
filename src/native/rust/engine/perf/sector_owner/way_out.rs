@@ -61,7 +61,7 @@ pub(super) const PIECE: usize = 580;
 /// the space (READING of 0xe8c380).
 const REFERENCES: [usize; 3] = [0xef8, 0xf08, 0xf48];
 /// An Agent: X4 is to look for its place anew.
-const TO_ANEW: usize = 0xf33;
+pub(super) const TO_ANEW: usize = 0xf33;
 /// The model that flies a spline: where it has asked the last route to (READING of 0xeb55a0).
 const ROUTE_TO: usize = 0x450;
 

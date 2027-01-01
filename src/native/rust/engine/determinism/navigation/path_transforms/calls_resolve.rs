@@ -16,6 +16,7 @@ use super::types::{
     SITE_FORMATION, SITE_TARGET_POINT, SITE_WALK, SiteTarget,
 };
 use crate::perf::pipe_path::reads_probe::{self, Kept, Now};
+use crate::perf::pipe_path::update_marks;
 
 /// Outcomes that left the call to X4's view caches (the 'rows_all' window rows them).
 fn is_fallback(outcome: Outcome) -> bool {
@@ -92,6 +93,7 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
     if in_window(call, outcome) {
         window_row_write(call, context.class, outcome);
     }
+    update_marks::read(call.out);
     result
 }
 

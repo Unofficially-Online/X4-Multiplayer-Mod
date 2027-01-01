@@ -1,11 +1,11 @@
 //! Tests of the zones another PC has: which were there when it got the sector, and what is remembered.
 use x4::Address;
 
-use super::Decides;
 use super::zones::{
-    Again, CHECKS, GO_MOST, Last, Lately, REFRESHES, ahead, is_full, is_going, is_let_go, keep_old, passes,
-    since_of, then, was_there,
+    Again, CHECKS, ENDED_EVENT, GO_MOST, Last, Lately, REFRESHES, ahead, is_full, is_going, is_let_go,
+    keep_old, passes, since_of, then, waits, was_there,
 };
+use super::{Decides, leave};
 
 /// An object of the save was there; one made since is known by the step in its key.
 #[test]
@@ -162,4 +162,18 @@ fn a_ship_works_out_how_it_flies_on_every_pc_or_on_none() {
     }
     assert_eq!([then(false, true).1, then(true, false).1], [Some(0), Some(1)]);
     assert_eq!([then(true, true).1, then(false, false).1], [None, None]);
+}
+
+/// A load's place is told by the looks behind the hand-over: X4 looks at it when the sector opens, at everything else at once.
+#[test]
+fn a_load_on_a_rope_is_looked_at_when_its_sector_opens() {
+    assert!(waits(true, false) && !waits(true, true));
+    assert!(!waits(false, false) && !waits(false, true));
+}
+
+/// X4 has three events around an end: the look, what ends the thing, and what tells of it. Scripts listen to the last.
+#[test]
+fn scripts_listen_to_the_word_of_an_end_not_to_what_ends() {
+    assert_eq!([0xec, leave::ENDS, ENDED_EVENT], [0xec, 0xeb, 0xed]);
+    assert_ne!(ENDED_EVENT, leave::ENDS);
 }

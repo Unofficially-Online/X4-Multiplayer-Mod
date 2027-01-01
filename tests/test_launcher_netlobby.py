@@ -930,6 +930,17 @@ class SessionStart(unittest.TestCase):
                 netlobby.late_join(self.options, flow, game, start, lambda text: None)
             self.assertEqual((runs[0] == 'in-place', len(prepares)), (in_place, prepared), env)
             self.assertIn('native_gate_again = ', extras[-1])   # the joiner's config has the host's in-place switches
+            self.assertNotIn('split_sides', extras[-1])
+
+    def test_who_turned_the_automatic_reports_off_sends_no_ships_behind_a_split(self):
+        from lockstep.launcher import report
+        line = "X4LAN_CONFIG.native_gate_split_sides = 'hear'\n"
+        for settings, said in (({'auto': True}, ''), ({'auto': False}, line), ({}, line), (None, ''),
+                               ({'auto': False, 'saved_auto': True}, ''),       # a test rig's word is not the player's
+                               ({'auto': True, 'saved_auto': False}, line)):
+            self.assertEqual(report.sides_line(settings), said, settings)
+            self.assertEqual(netlobby.sides_line(mock.Mock(report_settings=settings)), said, settings)
+        self.assertEqual(netlobby.sides_line(object()), '')
 
     def test_play_session_writes_again_foreign_when_reused(self):
         game = FakeGame(self.folder.path / 'game')

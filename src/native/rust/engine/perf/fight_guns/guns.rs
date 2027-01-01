@@ -24,7 +24,7 @@ use crate::perf::fight_move::{batch::participating, owned};
 
 use super::batch::{self, Batch, CAP, Part};
 use super::escape::{self, Page};
-use super::{aim_trace, hooks, listeners, rest, x4_needs as n};
+use super::{aim_trace, hooks, listeners, noticed, rest, x4_needs as n};
 
 /// X4's Move of a weapon.
 type Move = extern "C" fn(Opaque);
@@ -362,14 +362,19 @@ extern "C" fn note_target(controller: usize, target: usize) {
         GUNS.note(i, NOTED);
         return;
     }
-    game::<Note>(n::NOTE_TARGET)(controller, target);
+    notes(controller, target);
+}
+
+/// X4's note, and the same for every other player who steers that target (`noticed`).
+fn notes(controller: usize, target: usize) {
+    noticed::for_all(controller, || game::<Note>(n::NOTE_TARGET)(controller, target));
 }
 
 /// A target note held back in part 1.
 fn give_note(i: usize) {
     let (controller, target) = NOTES.at(i);
     NOTES_GIVEN.fetch_add(1, Relaxed);
-    game::<Note>(n::NOTE_TARGET)(controller, target);
+    notes(controller, target);
 }
 
 /// The effect lookups' first call: nothing to drop, or not on a worker.
@@ -934,6 +939,7 @@ pub(super) fn fields(row: &mut Row<'_>) {
     GUNS.fields(row, NAMES, &REASONS);
     row.u64("fg_answered", load(&ANSWERED));
     row.u64("fg_notes", load(&NOTES_GIVEN));
+    noticed::fields(row);
     for (name, count) in ["fg_tails", "fg_bodies", "fg_animated", "fg_only_body"].iter().zip(&TAILS) {
         row.u64(name, load(count));
     }

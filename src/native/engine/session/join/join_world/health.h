@@ -153,6 +153,43 @@ static int join_shield_read(const unsigned char *object, unsigned char **group, 
     }
     return 1;
 }
+/* X4 puts one mover into another (U::NestableMovementController): the cube a scrap works presses is thrown out by the formula for
+ * slowing down, inside of one that makes it small (U::ScaleController), and stays so for good. The outer one hands every question
+ * on to the one inside (0x675590, READING), so where the cube lies is the inner one's word alone. A turn saw the outer one, which
+ * it does not know, and told nothing of it. MEASURED (row 479, find479b-0594, both PCs' saves of 30,655): of 346 wrecks five lay
+ * 130 to 550 m elsewhere on each PC, all five such cubes, pressed while their sectors had owners. X4's search for a free place
+ * goes round one: a ship far from everybody flew to another place on each PC, and the game parted.
+ * The mover that says where a thing is: `controller`, or the one inside of it when that is one of the three linear ones. Only
+ * where a turn or a put reads and writes (own_snap): a late join has all of it from the save.
+ * X4MP_CUBES=0: as before, the same on every PC, for the red game. */
+#define JOIN_MOVERS_DEEP 4u
+static int join_movers_want = -1;
+static volatile LONG64 join_movers_inside; /* movers found inside of another one, each PC's own: above 0 this stands */
+static unsigned char *join_mover(unsigned char *controller) {
+    unsigned char *at = controller;
+    if (join_movers_want < 0) {
+        char v[4] = "";
+        join_movers_want = !(GetEnvironmentVariableA("X4MP_CUBES", v, sizeof(v)) == 1 && v[0] == '0');
+    }
+    for (unsigned deep = 0; join_movers_want && at && deep < JOIN_MOVERS_DEEP; deep++) {
+        uintptr_t vtable = 0, getter = 0;
+        if (!join_read(at, &vtable, 8) || !join_read((void *)(vtable + 0x30), &getter, 8)) {
+            break;
+        }
+        if (getter == (uintptr_t)(X4P(JOIN_POSE_GETTER_LINEARD)) || getter == (uintptr_t)(X4P(JOIN_POSE_GETTER_LINEARV)) ||
+            getter == (uintptr_t)(X4P(JOIN_POSE_GETTER_LINEAR))) {
+            if (deep) {
+                InterlockedIncrement64(&join_movers_inside);
+            }
+            return at;
+        }
+        if (getter != (uintptr_t)(X4P(X4_RVA_NESTABLE_MOVEMENT_CONTROLLER_POSE_AT_TIME)) ||
+            !join_read(at + X4_OFF_NESTABLE_MOVEMENT_CONTROLLER_INSIDE, &at, 8)) {
+            break;
+        }
+    }
+    return controller;
+}
 /* A controller's pose form as the census reads it; *kind is its vtable RVA. -1: unreadable.
  * 1 and 2: the two transform getters. 3: the linear controllers' start transform, which the census does not
  * hash. 0: none (navigation, dock, unknown, stop-and-align and towing controllers). */

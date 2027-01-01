@@ -13,6 +13,7 @@ use super::events_tests::{THERE, a_table, stays, string};
 use super::lent;
 use super::numbers::{OWN_FIRST, OWN_NEXT};
 use super::orders::{self, Called, X4};
+use super::points;
 use super::trade::Course;
 use super::values::{Maker, Reader, VALUE, Writer, letters};
 
@@ -46,6 +47,8 @@ const MARKS: usize = 0x28;
 pub(super) const TRADE: usize = 0x60;
 /// See `STATE`.
 const BUILD: usize = 0x68;
+/// Its point: whose, four words with the number in the third; and behind that how far it is.
+const POINT: usize = 0x38;
 
 /// A trade both PCs know, by the number it has on both.
 const DEAL: u64 = 0x3_0000_0007;
@@ -179,6 +182,13 @@ extern "C" fn resize(vector: Address, count: usize) {
 /// A counted value is let go.
 extern "C" fn release(_: Address) {}
 
+/// X4's point for an order: it says no to one that is at work.
+extern "C" fn point(order: Address, point: *const [u32; 4], _: u8) -> u8 {
+    assert!(order.offset(STATE).load_plain::<u32>() < 5, "X4 would begin it anew");
+    order.offset(POINT).store_plain::<[u32; 4]>(Address::new(point.addr()).load_plain());
+    1
+}
+
 /// The other PC.
 pub(super) const OTHER: X4 = X4 {
     maker: Maker { resize, ..THERE },
@@ -186,6 +196,7 @@ pub(super) const OTHER: X4 = X4 {
     remove_all,
     remove,
     release,
+    point,
     key: |_| None,
     trade: |name| (name != EARLY).then_some(name),
     course,
@@ -245,6 +256,35 @@ pub(super) fn seen(order: Address) -> (Vec<u8>, u32, [u8; 2], u32, [u64; 2], Vec
         [TRADE, BUILD].map(|at| order.offset(at).load_plain()),
         values,
     )
+}
+
+/// An order has the point a player gave it again when it is made anew, and it has still to come there. The point of a script of X4's
+/// does not go with it.
+#[test]
+fn a_players_point_goes_with_its_order() {
+    let with = |whose: u64, number: u64| {
+        let own = order("Wait", 5, &[[1, 7]]);
+        own.offset(POINT).store_plain::<[u64; 3]>([whose, number, 3]);
+        own
+    };
+    let owners = ship(&[with(0, 4), with(0x1230, 0), with(0, 0)], None);
+    let other = ship(&[], None);
+    OTHER.anew(other, &mut Reader(&sent(owners))).expect("orders");
+    let points: Vec<[u64; 3]> = orders::queue(other).map(|own| own.offset(POINT).load_plain()).collect();
+    assert_eq!(points, [[0, 4, 0], [0; 3], [0; 3]]);
+}
+
+/// A ship's orders are made anew from the count before to the count behind, or until nobody waits for that any more: so long no point
+/// of theirs is full.
+#[test]
+fn points_wait_while_orders_are_made_anew() {
+    let own = ship(&[], None);
+    let had = points::had(own);
+    assert!(points::are_anew());
+    points::has_here(own, had);
+    assert!(!points::are_anew());
+    drop(points::had(own));
+    assert!(!points::are_anew());
 }
 
 /// A trader at its critical point whose goods move, or have come, begins with its next order on every PC, and the deal is not

@@ -55,12 +55,12 @@ use super::whereto::{self, Goes};
 use super::{
     Decides, PLAN, aboard, after, asks, attention, berths, bodied, books, borders, built, carried, chased,
     choices, claims, comes_out, craft, crews, decides, doings, drops, ends, events, expands, fallen, fleets,
-    found, gives, hands, hushed, job_notes, job_ships, jumps, just_put, key_aboard, known, lacks, laid_out,
-    launch_over, launched, leaders, local, lone, looks, loot, mined, misfits, nameless_ends, newer, orders,
-    people, pieces, pilot, plans_apart, poses, powers, purse, radars, records, region_things, remains,
-    rezoned, rooms_go, salvage, saves, script_ends, standing, stepped, stock, suit_home, taken_in, takers,
-    told, tows, trade, travel, turns, undone, waits, wanted, way_out, wheeled, wings, wreck_ends, wrecks,
-    yards, zones,
+    found, gives, hands, how_hard, hushed, job_notes, job_ships, jumps, just_put, key_aboard, known, lacks,
+    laid_out, launch_over, launched, leaders, local, lone, looks, loot, mined, misfits, nameless_ends, newer,
+    orders, people, pieces, pilot, plans_apart, poses, powers, purse, radars, records, region_things,
+    remains, rezoned, rooms_go, salvage, salvos, saves, script_ends, standing, stepped, stock, suit_home,
+    taken_in, takers, told, tows, trade, travel, turns, undone, waits, wanted, way_out, wheeled, wings,
+    wreck_ends, wrecks, yards, zones,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve::local_of;
 use crate::determinism::creation::{world_created, world_identity};
@@ -209,7 +209,7 @@ impl Leaving {
     }
 
     /// The same into the zone `zone`, which has no name for all yet, asked for in this step; both are this PC's runtime IDs.
-    fn into_unnamed(event: Address, ship: u64, zone: u64) -> Option<Self> {
+    pub(super) fn into_unnamed(event: Address, ship: u64, zone: u64) -> Option<Self> {
         let mut own = Self::into(event, ship, 0)?;
         own.stands_by_number(zone, gate::tick() as u32);
         Some(own)
@@ -220,6 +220,13 @@ impl Leaving {
         self.set_key(TARGET, zone);
         self.0[HAS] |= HAS_NUMBER;
         self.0[QUEUE] = since;
+    }
+
+    /// The zone it stands by the number of has the name `key`, by which all PCs know it.
+    pub(super) fn gets_name(&mut self, key: u64) {
+        self.set_key(TARGET, key);
+        self.0[HAS] &= !HAS_NUMBER;
+        self.0[QUEUE] = 0;
     }
 
     /// Where it goes has a name all PCs know, or it goes nowhere.
@@ -454,7 +461,9 @@ impl Leaving {
         poses::begins(runtime);
         if is_everybodys {
             just_put::puts(runtime);
+            salvos::crossed(ship, self.ship());
             plans_apart::crossed(ships(), key_with_drones);
+            how_hard::anew(ships());
         }
         way_out::crossed(ship);
         true
@@ -468,6 +477,7 @@ impl Leaving {
             wings::enters(ship, target.offset(component::RUNTIME_ID.offset).load_plain::<u64>());
             self.dispatch(ship, target, time);
             way_out::crossed(ship);
+            how_hard::anew(core::iter::once(ship));
         }
         both.is_some()
     }
@@ -1447,11 +1457,7 @@ pub(super) fn name_targets(goes: impl Fn(u64, u32) -> Goes, stays: impl Fn(u64))
         let mut own = kept.get();
         let goes = if own.has_name() { Goes::Waits } else { goes(own.target(), own.0[QUEUE]) };
         match goes {
-            Goes::Into(key) => {
-                own.set_key(TARGET, key);
-                own.0[HAS] &= !HAS_NUMBER;
-                own.0[QUEUE] = 0;
-            }
+            Goes::Into(key) => own.gets_name(key),
             Goes::Nowhere => {
                 stays(own.ship());
                 continue;

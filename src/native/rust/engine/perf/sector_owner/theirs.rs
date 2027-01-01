@@ -4,13 +4,22 @@
 //! PLAYER decided whose event it was. With a ship of theirs that fights far away, in the sector of another PC, that PC works
 //! the hit out and hears of it, as the only one, or throws it away as something from a sector that is not its own.
 //! READING of X4 (ScriptEventHandler::OnPlayerOwnedObjectAttackedObject, OnPlayerOwnedObjectKilled, OnKilledComponent) and of
-//! its own words for the events: of these nine kinds five leave the first value empty and name the ship or its victim behind
+//! its own words for the events: of the first nine kinds five leave the first value empty and name the ship or its victim behind
 //! it, so what an event is about (`events::about`) was not found either.
 //! Now the first thing such an event names that lies in a sector says whose it is, and where one thing hit another the one
 //! that was hit is asked first: a hit is worked out where the victim lies, and the shooter may be through a gate while its
 //! missile still flies. Two kinds name the shooter before the victim (`VICTIM_BEHIND`). The scripts that wait for it note the loss
 //! of standing, the warning, the police, the crew's experience, a mission's kill: they hear it on every PC, with the
 //! sector's turn, as everything else that happens there.
+//! A HIT ON THE SHIP A PLAYER IS ON (`SHIP_HIT`) is the tenth: nothing first, then what was hit, the shooter, and the missile or the
+//! bullet. MEASURED (volley438-0594, both logs): unguided missiles burst at player 1's ship in a sector that was PC 1's from step
+//! 1,950 on. PC 1 told 45 hits with its turns, and both PCs' scripts heard them. PC 2, where the same ship was hit by its own
+//! copies of the missiles, handed 45 more to the script at once and alone. That took two shared numbers each time, the first in
+//! 1,956, and the game parted in 1,957. READING: X4 posts it past its queue (0x608020 for a missile, 0xd528f0 for a bullet), and a
+//! copy's touch comes out of the physics, so neither a Move nor a source said where it was, and it was everybody's. Now the
+//! place of what was hit decides. `sown_ev_ship_hits`: such hits in a place with an owner that came with no sector's Move, once
+//! for every script that listened: each PC's own number. `X4MP_SHIP_HIT_TOLD=0`, the same on every PC, is for the test that shows
+//! the fault: they are counted, and everybody's as before.
 //! A DEAL of the player's own that begins, is called off or is over (`DEALS`) is posted on the player, too, and names nothing but
 //! the deal: so the player's sector decided. MEASURED (sells-buys-0498, step 7,868): the player stood in a sector nobody owns,
 //! a deal in an owned one was over, and its owner's PC heard of that at once and alone; the worlds parted there. Now the
@@ -116,6 +125,8 @@ use crate::players::slots::pilot_fire;
 const FIGHTS: [u32; 4] = [0x4ba, 0x4bb, 0x4bc, 0x4be];
 /// _owned_killed_object, _owned_collected_resource, _owned_dropped_objects, _owned_money_updated, event_player_attacked_object.
 const OTHERS: [u32; 5] = [0x4bf, 0x4c0, 0x4c1, 0x4c2, 0x4c5];
+/// event_player_ship_hit: nothing, what was hit, the shooter, the missile or the bullet (0x9b8440, 0xcac0d0). See the head.
+pub(super) const SHIP_HIT: u32 = 0x4c3;
 
 /// The two of them whose values are nothing, the shooter, the victim; in the others the victim, or the one thing there is,
 /// comes first.
@@ -151,6 +162,8 @@ pub(super) const STOPS: &[u8] = b"stopactivity";
 static TOLD: AtomicU64 = AtomicU64::new(0);
 /// Those another sector decided than the player's own, each once for every script that listened: this PC's own number.
 static AWAY: AtomicU64 = AtomicU64::new(0);
+/// See the head: `sown_ev_ship_hits`.
+static SHIP_HITS: AtomicU64 = AtomicU64::new(0);
 /// The same as `TOLD` and `AWAY`, of `MADE` and `WORKS`.
 static WORKS_TOLD: AtomicU64 = AtomicU64::new(0);
 static WORKS_AWAY: AtomicU64 = AtomicU64::new(0);
@@ -177,6 +190,9 @@ static IN_RECORDS: AtomicU64 = AtomicU64::new(0);
 /// See the head; read as a session begins.
 const SWITCH: &CStr = c"X4MP_DRIVE_TOLD";
 static ASKS_IN_RECORDS: AtomicBool = AtomicBool::new(true);
+/// The same for `SHIP_HIT`.
+const HIT_SWITCH: &CStr = c"X4MP_SHIP_HIT_TOLD";
+static ASKS_AT_HITS: AtomicBool = AtomicBool::new(true);
 
 /// Players whose start of a travel was put where their ship's stands,
 static STARTS: AtomicU64 = AtomicU64::new(0);
@@ -194,7 +210,7 @@ fn flier_of(ship: Address) -> Address {
 
 /// X4 tells a player of a deed or a thing of theirs with this keyword.
 pub(super) fn is_deed(keyword: u32) -> bool {
-    FIGHTS.contains(&keyword) || OTHERS.contains(&keyword)
+    FIGHTS.contains(&keyword) || OTHERS.contains(&keyword) || keyword == SHIP_HIT
 }
 
 /// X4 tells its player with this keyword of something that is made for their company.
@@ -301,20 +317,25 @@ pub(super) fn raised_by(handler: Address) -> Option<(Decides, u64)> {
         }
         return Some(of_deal(sector, in_sector));
     }
-    let away = match keyword {
-        _ if is_deed(keyword) => &AWAY,
-        _ if is_work(keyword) => &WORKS_AWAY,
-        _ => return None,
-    };
     let sector_at = |n| {
         let object = registry::find(component_in(handler, n)?)?;
         Some(local::sector_key(Address::of(object).value()))
     };
-    let sector = place_of(keyword, sector_at)?;
-    if sector != local::source_sector() {
-        count(away);
+    let sector = done_in(keyword, sector_at)?;
+    let known = in_sector(sector);
+    if keyword == SHIP_HIT {
+        SHIP_HITS.fetch_add((known.0 != Decides::Everyone).into(), Relaxed);
+        return Some(known).filter(|_| ASKS_AT_HITS.load(Relaxed));
     }
-    Some(in_sector(sector))
+    if sector != local::source_sector() {
+        count(if is_deed(keyword) { &AWAY } else { &WORKS_AWAY });
+    }
+    Some(known)
+}
+
+/// The sector a deed or a work was done in, as `place_of` finds it; None: the event is neither, or it lies in no sector.
+pub(super) fn done_in(keyword: u32, sector_at: impl Fn(usize) -> Option<u64>) -> Option<u64> {
+    if is_deed(keyword) || is_work(keyword) { place_of(keyword, sector_at) } else { None }
 }
 
 /// Who works out a deal in the sector `sector` (`known` says it of a sector), and the sector. None: it is nowhere, and nobody
@@ -367,12 +388,15 @@ pub(super) fn told(keyword: u32) {
 
 /// Another session begins.
 pub(super) fn forget() {
-    let mut text = [0; 4];
-    let length = net::environment_variable(SWITCH, &mut text);
-    ASKS_IN_RECORDS.store(!(length == 1 && text[0] == b'0'), Relaxed);
+    for (switch, is_on) in [(SWITCH, &ASKS_IN_RECORDS), (HIT_SWITCH, &ASKS_AT_HITS)] {
+        let mut text = [0; 4];
+        let length = net::environment_variable(switch, &mut text);
+        is_on.store(!(length == 1 && text[0] == b'0'), Relaxed);
+    }
     [
         &TOLD,
         &AWAY,
+        &SHIP_HITS,
         &WORKS_TOLD,
         &WORKS_AWAY,
         &DEALS_AWAY,
@@ -414,6 +438,7 @@ pub(super) fn latest_fields(row: &mut Row<'_>) {
 /// The newest: see `says_off`.
 pub(super) fn newest_fields(row: &mut Row<'_>) {
     row.u64("sown_ev_off_said", OFF_SAID.load(Relaxed));
+    row.u64("sown_ev_ship_hits", SHIP_HITS.load(Relaxed));
 }
 
 /// The part of the `PERF_YOUNG` row: the first the same on every PC, the others each PC's own.

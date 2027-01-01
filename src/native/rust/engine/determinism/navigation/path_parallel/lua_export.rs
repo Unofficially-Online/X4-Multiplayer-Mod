@@ -7,6 +7,7 @@ use super::c_api;
 use super::site_patch::{arm, keyed_arm};
 use super::status_write::write_status;
 use super::types::{ALTS, MAX_HELPERS, ORDER_FORWARD, ORDER_REVERSE, ORDER_SIZE};
+use crate::perf::pipe_path::update_marks::{self, Whose};
 
 /// The status method's buffer (C's `char out[4096]`, twice that: `PERF_ENGINE` leaves out a section that does not fit,
 /// and the counters of all stations together pass 4096).
@@ -115,8 +116,10 @@ enum StatusKind {
     Fresh,
     /// `PERF_SINCE`: newer ones, and the guns' (`perf/rows::write_perf_since`).
     Since,
-    /// `PERF_NOW`: the newest of them (`perf/rows::write_perf_now`).
+    /// `PERF_NOW`: and those since (`perf/rows::write_perf_now`).
     Now,
+    /// `PERF_NEXT`: the newest of them (`perf/rows::write_perf_next`).
+    Next,
     /// `PLAYERS_LOOK`: what this PC has of each player (`perf/sector_owner/judge`).
     Players,
     /// `SECTOR_OWNERS`: which PC works out which sector, when that is news (`perf/sector_owner/judge`).
@@ -129,16 +132,33 @@ enum StatusKind {
     Lists,
 }
 
+/// The marks of a ship (see `path_parallel_status`).
+fn marks(lua: &mut Lua) -> i32 {
+    let whose = lua.text(2).and_then(Whose::of);
+    let [from, to, behind] = [3, 4, 5].map(|at| lua.number(at));
+    let behind = if whole(behind, 4e9) { to_u32_c(behind) } else { 0 };
+    let whose = whose.filter(|_| c_api::accept_ui() != 0 && whole(from, 4e9) && whole(to, 4e9));
+    let mut out = [0u8; OUT];
+    lua.push_status_row(c"path_parallel_status", &mut out, |row| {
+        if let Some(whose) = whose {
+            update_marks::lines(row, whose, to_u32_c(from), to_u32_c(to), behind);
+        }
+        row.end()
+    });
+    1
+}
+
 /// gate.path_parallel_status(): the PATH_PARALLEL row, or nil.
 /// - `'background'`: core background stage, picture, window, bank_writer, and `sb_*` row (`perf/rows::write`)
 /// - `'perf'`: dedicated `PERF_ENGINE` row (`ui_thread`, `pres_hooks`, `own_ui`, `perf_engine`, `m2b_*`, `m3b_*`, `oos_*`, `brm_*`)
 /// - `'modules'`: `PERF_MODULES`, the same modules in a game whose sectors have owners, whose counters fill `PERF_ENGINE`; else nil
 /// - `'rest'`: `PERF_REST`, those of the owners' counters it has no room for; else nil
 /// - `'more'`, `'newer'`, `'last'`, `'near'`, `'hands'`, `'unlike'`, `'latest'`, `'newest'`, `'young'`, `'fresh'`, `'since'`,
-///   `'now'`: `PERF_MORE`, `PERF_NEWER`, `PERF_LAST`, `PERF_NEAR`, `PERF_HANDS`, `PERF_UNLIKE`, `PERF_LATEST`, `PERF_NEWEST`,
-///   `PERF_YOUNG`, `PERF_FRESH`, `PERF_SINCE` and `PERF_NOW`, the owners' newer counters in such a game; else nil
+///   `'now'`, `'next'`: `PERF_MORE`, `PERF_NEWER`, `PERF_LAST`, `PERF_NEAR`, `PERF_HANDS`, `PERF_UNLIKE`, `PERF_LATEST`, `PERF_NEWEST`,
+///   `PERF_YOUNG`, `PERF_FRESH`, `PERF_SINCE`, `PERF_NOW` and `PERF_NEXT`, the owners' newer counters in such a game; else nil
 /// - `'players'`: `PLAYERS_LOOK`, what this PC has of each player in such a game; else nil
 /// - `'owners'`: `SECTOR_OWNERS`, which PC works out which sector in such a game, when that is news; else empty
+/// - `'marks'`: the lines of one ship's updates (`marks`)
 /// - `'step'`: dedicated `STEP_BREAKDOWN` row (`tick=... total_us=... bcache_us=... path_us=... move_us=... render_us=... ui_us=... wait_us=... other_us=...`)
 pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     // gate.path_parallel_status('phase', 0 | 4) (test only, the probe's phase plan): true when applied.
@@ -155,6 +175,21 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     }
     if lua.text(1) == Some(b"v3_probe".as_slice()) {
         return crate::perf::v3_probe::lua_looks(lua);
+    }
+    // gate.path_parallel_status('marks', KEY, FROM, TO[, BEHIND]): what the full updates of the ship KEY (hex; '0': of
+    // every ship; 'far': of every far one) began with and left in the steps FROM to TO, a line each (`perf/pipe_path/update_marks`), or nil; with
+    // BEHIND, the number a line ended with (at=), those behind that line.
+    if lua.text(1) == Some(b"marks".as_slice()) {
+        return marks(lua);
+    }
+    // gate.path_parallel_status('marks_hold'): no new marks for the rest of the session; the step they ended at, or nil.
+    if lua.text(1) == Some(b"marks_hold".as_slice()) {
+        let held = (c_api::accept_ui() != 0).then(update_marks::hold).flatten();
+        match held {
+            Some(step) => lua.push_number(step as f64),
+            None => lua.push_nil(),
+        }
+        return 1;
     }
     let kind = match lua.text(1) {
         Some(b"background") => StatusKind::Background,
@@ -173,6 +208,7 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
         Some(b"fresh") => StatusKind::Fresh,
         Some(b"since") => StatusKind::Since,
         Some(b"now") => StatusKind::Now,
+        Some(b"next") => StatusKind::Next,
         Some(b"players") => StatusKind::Players,
         Some(b"owners") => StatusKind::Owners,
         Some(b"people") => StatusKind::People,
@@ -200,6 +236,7 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
                 StatusKind::Fresh => crate::perf::rows::write_perf_fresh(row),
                 StatusKind::Since => crate::perf::rows::write_perf_since(row),
                 StatusKind::Now => crate::perf::rows::write_perf_now(row),
+                StatusKind::Next => crate::perf::rows::write_perf_next(row),
                 StatusKind::Players => crate::perf::sector_owner::judge::write(row),
                 StatusKind::Owners => crate::perf::sector_owner::judge::owners(row),
                 StatusKind::People => crate::perf::sector_owner::people_list::next(row),

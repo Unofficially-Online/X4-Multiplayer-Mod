@@ -121,8 +121,8 @@ use super::events::count;
 use super::pieces::us_since;
 use super::{
     Decides, adrift, asks, chairs, decides, decks, doorways, exhaust, far_parts, flies, inert, known, leave,
-    level, local, loops, part_masses, part_order, part_turns, pieces, pilot, put_back, scans, script_chairs,
-    swivels, travel, underway,
+    level, local, loops, mounts, part_masses, part_order, part_turns, pieces, pilot, put_back, scans,
+    script_chairs, swivels, travel, underway,
 };
 use crate::determinism::attention::view_points::PLAYERS_MAX;
 use crate::players::factions::faction_present;
@@ -174,6 +174,8 @@ struct Doors {
     kind: extern "C" fn(Address) -> i32,
     /// See `chair_turns`; 0: no.
     turns: extern "C" fn(Address, Address, i32, i32) -> i32,
+    /// One number of how the joints of this ship itself stand, `mounts::does`; not 0 behind it: they stand straight from now on.
+    mounts: extern "C" fn(Address, i32) -> u64,
 }
 
 /// What `Doors::settles` says (session/own_snap/aims_of.h, folds_of.h).
@@ -613,6 +615,11 @@ pub(super) fn joints(gun: Address) -> u64 {
     DOORS.get().map_or(0, |doors| (doors.joints)(gun))
 }
 
+/// See `Doors::mounts`; without C's part no ship has any.
+pub(super) fn mounts(ship: Address, puts: bool) -> u64 {
+    DOORS.get().map_or(0, |doors| (doors.mounts)(ship, puts.into()))
+}
+
 /// Of what `Doors::settles` said of some guns: how many stood beside their places, had a speed, did not show what their flag
 /// says, had to be let be with that, were at rest without a word, and were still to fold in though they are out.
 pub(super) fn had(all: impl Iterator<Item = u32>) -> [u64; 6] {
@@ -630,10 +637,11 @@ fn anew(record: Address, own: Address, key: u64, is_open: bool) {
 }
 
 /// The live body `own` of the thing with this `key`, which has this `record`, has the parts that go with how near somebody is
-/// (`far_parts`), in one order and where they are now,
+/// (`far_parts`, `mounts`), in one order and where they are now,
 /// weighs what a ship weighs now and is as hard to turn as all that makes it, and stands where its thing is.
 pub(super) fn refresh(record: Address, own: Address, key: u64, is_open: bool) {
     let holder = pointer(record.offset(physics_record::proposed::SHAPE_HOLDER));
+    mounts::settle(record, key, is_open);
     if let Some(holder) = holder.filter(|_| is_open) {
         far_parts::settle(record, holder, key);
     }

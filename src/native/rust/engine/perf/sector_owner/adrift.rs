@@ -36,6 +36,10 @@
 //! sector opened, in s4-0557b-19-mods it was turned otherwise behind an opening that had put the tug once more, and both games
 //! parted by that alone. X4's formula flies what is told on to the step it is put in, on every PC, behind the tug, which is put
 //! in that step, too, and with the next step the rope pulls again (session/own_snap/adrift_of.h).
+//! THE LOAD ON A PLAYER'S OWN ROPE IS TOLD BY THAT PLAYER'S PC, as their ship is (`again`): they see it, and the sector's owner
+//! has it where it lies behind its tug there. So the owner's list leaves it out and he asks for it under a name of its own
+//! (`rope_name`), and every PC puts it where the player has it, flown on for the steps between, as the tug is. FOUND BY READING.
+//! `sown_rr_ropes`: loads this PC told so, above 0 on the PC of a player who tows something in a sector of another.
 //! In a sector that stands nothing moves between the turn and the opening: nothing is done there.
 //! BETWEEN THE LAST LOOK AND THE OPENING lie some ten steps more, and what the physics pushes in them no look sees. MEASURED
 //! (tow159-0562): the wreck 30ca3 was put with 281 other things behind the look of 98fcb that found it otherwise, the next look
@@ -54,6 +58,17 @@
 //! not found so on the other PC, which had 34 bodies that drift where the owner had 36. `sown_rr_odd_last` names the last two:
 //! step, key, the thing's level of nearness here (0: it is not here), X4's table of what moves it, what it hangs in, the ship
 //! that tows it and that one's level. Nothing hangs on it.
+//! IT WAS IN ANOTHER ZONE. A place counts from the zone a thing hangs in, so one that hung in another zone here was left as it
+//! was, in every round. In that game the wreck 8003b2ae2038817e was at level 5 of nearness on one PC and at 7 on the other in
+//! 11,216, alone of all that is in the sector: the difference of the two `sown_at_opens_sum` has this one answer (MEASURED); that
+//! its zone was another one is INFERENCE, for each zone's own level was alike. X4 takes a load on a rope from zone to zone on
+//! each PC by itself, and looks at once when its sector is handed over, at a place no turn tells (`zones::drifting`).
+//! So what is told goes into the zone its owner has it in first, where it is in the world, and then moves as told: every PC in
+//! the same step. `sown_rr_zoned`: things that did, `sown_rr_zoned_loads`: those on a rope, each PC's own; above 0 on one says that
+//! the case came up. `sown_rr_ours_went`: the farthest the load on the rope of this PC's own player was put by a list, in
+//! millimetres, for that player sees it. `X4MP_LOAD_ZONES=0`: nothing goes into another zone, as before; the same on every PC, for a
+//! counter-proof. `X4MP_TEST_LOAD_GAP=1` (test only, on one PC): in the step a sector is handed over each load on a rope in it goes
+//! into another zone here, that with the lowest key, where it is in the world. `sown_rr_gap`: how many loads that were.
 //!
 //! `sown_rr_told`: sectors whose things were told and set, `sown_rr_things`: how many, `sown_rr_sum`: which, when, and how they moved
 //! then: the same on every PC, and above 0 they say that this stands. `sown_rr_looks`: numbers made of a sector, the same too. Each
@@ -74,16 +89,20 @@
 //! of a thing's bodies counts, and a look that has no room says nothing at all: MEASURED (hulls46b-0565, both logs): 626 rocks and
 //! crates in 4fa79 had two bodies each, both looks before that sector opened failed (`_failed` 2 on both PCs), and it opened
 //! without anybody having compared what drifts there.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::c::slice_mut;
 use x4::data::{component, positional};
 use x4::math::sqrtf;
-use x4::{Address, Cell, Row, gate, image, lockstep, os, registry};
+use x4::{Address, Cell, Row, gate, image, lockstep, net, os, registry};
 
 use super::events::count;
 use super::lasts::Lasts;
-use super::{again, asks, attention, equal, hangs, leave, pieces, poses, put_back, tows};
+use super::{
+    again, asks, attention, bays, equal, forts, hangs, laid_out, leave, local, pieces, poses, put_back, tows,
+};
+use crate::determinism::attention::view_points;
 
 /// Words of a thing, and the bytes they are.
 const WORDS: usize = 15;
@@ -97,10 +116,14 @@ const MOST: usize = 1 << 12;
 pub(super) const ROUNDS: u32 = 2;
 /// The word of a thing with what moves it and, in its upper half, its marks,
 const MARKS: usize = 6;
+/// The word with the key of what it hangs in, from where its place counts.
+pub(super) const IN: usize = 8;
 /// and the one of a ship's wreck (OWN_SNAP_DRIFT_SHIP).
 const WRECK: u64 = 0x100 << u32::BITS;
 /// and the one of a load on a rope (OWN_SNAP_DRIFT_ROPE).
 const ROPE: u64 = 0x400 << u32::BITS;
+/// The name of a load in the record that asks for it is its key turned over like a station's (`forts`), and otherwise here.
+const NAMED: u64 = 1 << 57;
 /// What the piece of a sector begins with, "SODRFT01": a ship's begins with its key.
 const MAGIC: u64 = 0x3130_5446_5244_4f53;
 /// That, and the key of the sector.
@@ -168,13 +191,34 @@ static SINCE: AtomicU64 = AtomicU64::new(0);
 static SINCE_MOST: AtomicU64 = AtomicU64::new(0);
 static SINCE_AGE: AtomicU64 = AtomicU64::new(0);
 static MOST_READ: AtomicU64 = AtomicU64::new(0);
+static ZONED: AtomicU64 = AtomicU64::new(0);
+static ZONED_LOADS: AtomicU64 = AtomicU64::new(0);
+static OURS_WENT: AtomicU64 = AtomicU64::new(0);
+static ROPES: AtomicU64 = AtomicU64::new(0);
+/// See the head.
+const SWITCH: &CStr = c"X4MP_LOAD_ZONES";
+/// See `SWITCH`.
+static GOES: AtomicBool = AtomicBool::new(true);
+/// See the head.
+const TEST: &CStr = c"X4MP_TEST_LOAD_GAP";
+/// See `TEST`,
+static TESTS: AtomicBool = AtomicBool::new(false);
+/// and `sown_rr_gap`.
+static GAP: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
     let all = [&TOLD, &THINGS, &SUM, &LOOKS, &TAKEN, &BODIES, &ODD, &FAILED, &LATE, &LEFT, &US];
     let kinds =
         [&WRECKS, &WRECKS_ELSE, &LOADS, &LOADS_ELSE, &OPENS, &OPENS_SUM, &SINCE, &SINCE_MOST, &SINCE_AGE];
-    all.into_iter().chain(kinds).chain([&MOST_READ]).for_each(|own| own.store(0, Relaxed));
+    let says = |switch, what| {
+        let mut text = [0; 4];
+        net::environment_variable(switch, &mut text) == 1 && text[0] == what
+    };
+    GOES.store(!says(SWITCH, b'0'), Relaxed);
+    TESTS.store(says(TEST, b'1'), Relaxed);
+    let zoned = [&MOST_READ, &ZONED, &ZONED_LOADS, &OURS_WENT, &ROPES, &GAP];
+    all.into_iter().chain(kinds).chain(zoned).for_each(|own| own.store(0, Relaxed));
     LAST.iter().for_each(|own| own.set(NO_LOOK));
     ODD_LAST.clear();
 }
@@ -375,10 +419,56 @@ pub(super) fn name(own: Address, key: u64, group: u64) {
     }
 }
 
-/// Write down how everything moves that drifts in the sector with this key; the bytes, None: it could not be done.
-pub(super) fn write(room: &mut [u8], key: u64) -> Option<usize> {
+/// Write down how everything moves that drifts in the sector with this key, but what another player's PC tells; the bytes, None:
+/// it could not be done.
+pub(super) fn write(to: &mut [u8], key: u64) -> Option<usize> {
     let from = os::performance_counter();
-    done(from, leave::here(key).and_then(those).and_then(|all| lay(room, key, all)))
+    let count = leave::here(key).and_then(those).map(<[Adrift]>::len);
+    let count = count.map(|count| without(&THOSE[..count], |own| teller(own) != 0));
+    done(from, count.and_then(|count| lay(to, key, room(count))))
+}
+
+/// `all` without those `is_out` says yes to, in their order; how many they are then.
+pub(super) fn without(all: &[Cell<Adrift>], is_out: impl Fn(&Adrift) -> bool) -> usize {
+    let mut used = 0;
+    for own in all.iter().map(Cell::get) {
+        if !is_out(&own) {
+            all[used].set(own);
+            used += 1;
+        }
+    }
+    used
+}
+
+/// The slot of the player whose PC tells the load `own`, for they are in its tug; 0: the owner of the sector does, as all else.
+fn teller(own: &Adrift) -> u32 {
+    let load = Some(own).filter(|own| is_load(own)).and_then(|own| leave::here(own[0]));
+    load.and_then(tows::towed_by).and_then(registry::find).map_or(0, |tug| again::teller(Address::of(tug)))
+}
+
+/// The owner of the sector `key`: the names of the loads in it he asks other players' PCs for, and their slots.
+pub(super) fn theirs(key: u64) -> impl Iterator<Item = (u64, u32)> {
+    let all = leave::here(key).and_then(those).unwrap_or_default();
+    all.iter().map(|own| (rope_name(own[0]), teller(own))).filter(|&(_, slot)| slot != 0)
+}
+
+/// What the load with this key goes by in the record that asks for it, and the key of the one with this name.
+pub(super) const fn rope_name(key: u64) -> u64 {
+    forts::name_of(key) ^ NAMED
+}
+
+/// The key of the load that goes by `name`; None: it is the key or the name of something else, or nobody tows it here.
+pub(super) fn load_of(name: u64) -> Option<u64> {
+    let is_one = |&key: &u64| leave::here(name).is_none() && leave::here(key).is_some_and(tows::is_on_a_rope);
+    Some(rope_name(name)).filter(is_one)
+}
+
+/// Write down how the load with this key moves, as a sector's piece with it alone; the bytes, None: it could not be done.
+pub(super) fn write_load(to: &mut [u8], key: u64) -> Option<usize> {
+    let load = leave::here(key)?;
+    let bytes = lay(to, local::sector_key(load.value()), &[of(load)?]);
+    ROPES.fetch_add(bytes.is_some().into(), Relaxed);
+    bytes
 }
 
 /// The piece of the sector `key` whose things move like `all`; its bytes, None: too little room.
@@ -418,8 +508,52 @@ fn odd(tick: u64, key: u64) -> [u64; 7] {
     [tick, key, level(thing), table, if up.is_null() { 0 } else { named(up) }, ship, near]
 }
 
+/// `told` as they move behind the put, each as `read` has the one with its key; how many they are, for one may not be here. Only
+/// these, for a sector can come in two pieces: what the second one tells is still otherwise on some PC behind the first.
+pub(super) fn behind(told: &[Cell<Adrift>], read: impl Fn(u64) -> Option<Adrift>) -> usize {
+    let mut used = 0;
+    for own in told.iter().filter_map(|own| read(own.get()[0])) {
+        told[used].set(own);
+        used += 1;
+    }
+    used
+}
+
+/// The thing `own` moves as told: what `set` says of it (`Doors::set`). Where it can not be, for it hangs in another zone here, it
+/// `goes` into its owner's first, by both keys. True: it did.
+pub(super) fn put_one(
+    own: &Adrift,
+    set: impl Fn(&Adrift) -> i32,
+    goes: impl FnOnce([u64; 2]) -> bool,
+) -> (i32, bool) {
+    match set(own) {
+        -1 if goes([own[0], own[IN]]) => (set(own), true),
+        was => (was, false),
+    }
+}
+
+/// The `thing` with this key goes into the `zone` with that one, where it is in the world. False: it is there, or can not go.
+fn into_zone([thing, zone]: [u64; 2]) -> bool {
+    bays::is_zone(zone) && pieces::into_place(thing, zone) == Some(1)
+}
+
+/// Every PC in the step in which the sector with these `objects` (their runtime IDs) is handed over; see `TEST`.
+pub(super) fn handed(objects: &[Cell<u64>]) {
+    if !TESTS.load(Relaxed) {
+        return;
+    }
+    let live = || objects.iter().filter_map(|own| registry::find(own.get())).map(Address::of);
+    let key = |own: Address| leave::key_by_all(hangs::runtime_of(own));
+    for load in live().filter(|&own| tows::is_on_a_rope(own)) {
+        let up = load.offset(component::PARENT.offset).load_plain::<Address>();
+        let others = live().filter(|&own| own != up && !laid_out::is_highway(own));
+        let other = others.filter_map(key).filter(|&key| bays::is_zone(key)).min();
+        GAP.fetch_add(key(load).zip(other).is_some_and(|(load, to)| into_zone([load, to])).into(), Relaxed);
+    }
+}
+
 /// Every PC, its owner's too, in the step the ships of its round are put, behind them: what drifts in the sector moves as `piece`
-/// says. How all move then, in one number, as `pieces::put_staying` says it; None: the sector is not here, or it could not be done.
+/// says. How these move then, in one number, as `pieces::put_staying` says it; None: the sector is not here, or it could not be done.
 pub(super) fn put(piece: &[u8]) -> Option<[u64; 2]> {
     let from = os::performance_counter();
     let is_set = read(piece).zip(DOORS.get()).and_then(|((key, all), doors)| {
@@ -427,7 +561,10 @@ pub(super) fn put(piece: &[u8]) -> Option<[u64; 2]> {
         let used = all.into_iter().try_fold(0, |used, own| add(&THOSE, used, own))?;
         let told = in_order(room(used));
         for own in told {
-            let was = (doors.set)(own);
+            let (was, is_zoned) =
+                put_one(own, |own| (doors.set)(own), |to| GOES.load(Relaxed) && into_zone(to));
+            ZONED.fetch_add(is_zoned.into(), Relaxed);
+            ZONED_LOADS.fetch_add((is_zoned && is_load(own)).into(), Relaxed);
             match was {
                 0 => {}
                 1 => count(&TAKEN),
@@ -443,15 +580,22 @@ pub(super) fn put(piece: &[u8]) -> Option<[u64; 2]> {
             }
         }
         let is_told = |thing: u64| told.binary_search_by_key(&thing, |own| own[0]).is_ok();
+        let ours = view_points::player_ship_addr(view_points::local_slot_now()).map(hangs::runtime_of);
         poses::each_body(|record, body, owner| {
             if attention::chain(owner).any(|at| at == sector)
                 && leave::key_by_all(hangs::runtime_of(owner)).is_some_and(is_told)
             {
-                BODIES.fetch_add(put_back::again(record, body).1.is_some().into(), Relaxed);
+                let (before, now) = put_back::again(record, body);
+                BODIES.fetch_add(now.is_some().into(), Relaxed);
+                if let Some(now) = now.filter(|_| ours.is_some() && tows::towed_by(owner) == ours) {
+                    OURS_WENT.fetch_max(apart(&before, &now), Relaxed);
+                }
             }
         });
-        THINGS.fetch_add(told.len() as u64, Relaxed);
-        Some((key, number_of(those(sector)?)))
+        let count = told.len();
+        THINGS.fetch_add(count as u64, Relaxed);
+        let count = behind(&THOSE[..count], |key| leave::here(key).and_then(of));
+        Some((key, number_of(room(count))))
     });
     let (key, number) = done(from, is_set)?;
     count(&TOLD);
@@ -487,6 +631,9 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
 /// The newest of all, in the `PERF_NOW` row.
 pub(super) fn since_fields(row: &mut Row<'_>) {
     ODD_LAST.field(row, "sown_rr_odd_last");
+    row.u64("sown_rr_zoned", ZONED.load(Relaxed)).u64("sown_rr_zoned_loads", ZONED_LOADS.load(Relaxed));
+    row.u64("sown_rr_ours_went", OURS_WENT.load(Relaxed)).u64("sown_rr_ropes", ROPES.load(Relaxed));
+    row.u64("sown_rr_gap", GAP.load(Relaxed));
 }
 
 /// What C calls (session/own_snap/sums.h).

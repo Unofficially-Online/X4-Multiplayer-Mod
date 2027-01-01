@@ -447,6 +447,12 @@ static void own_snap_aim_joint_off(void *ctx, uint16_t group, uint16_t joint, un
         *(uint32_t *)ctx |= OWN_SNAP_GUN_TIME;
     }
 }
+/* `gun` aims at nobody and none of its joints stands elsewhere (`is_off`): X4 says "at rest" with its next idle step. */
+static int own_snap_gun_is_home(unsigned char *gun, uint32_t is_off) {
+    unsigned char *controller = NULL;
+    return !(is_off & OWN_SNAP_GUN_BESIDE) && join_read(gun + OWN_SNAP_AIM_CONTROLLER, &controller, 8) &&
+           own_snap_aim_kind(controller) == OWN_SNAP_AIM_NONE;
+}
 /* perf/sector_owner/poses.rs: the joints of `gun`, which is at rest, stand as if it had never turned. X4 lets one that turns
  * all round rest at the next whole turn (0xe1f840), 2 pi k as a float: some last digits beside 0. And a joint that comes to
  * its place keeps the speed it came with; the gun's next aim begins with that. The time it last turned at goes, too: X4 only
@@ -459,7 +465,6 @@ static void own_snap_aim_joint_off(void *ctx, uint16_t group, uint16_t joint, un
 static uint32_t own_snap_gun_settles(unsigned char *gun) {
     own_snap_aim_turns none = {NULL, NULL};
     unsigned char *const in_place = join_gun_in_place(gun);
-    unsigned char *controller = NULL;
     const unsigned char there = 1;
     uint32_t is_off = 0;
     if (!in_place) {
@@ -467,8 +472,7 @@ static uint32_t own_snap_gun_settles(unsigned char *gun) {
     }
     (void)join_ikv_walk(gun, own_snap_aim_joint_off, &is_off);
     if (!own_snap_aim_rests(gun)) {
-        if ((is_off & OWN_SNAP_GUN_BESIDE) || !join_read(gun + OWN_SNAP_AIM_CONTROLLER, &controller, 8) ||
-            own_snap_aim_kind(controller) != OWN_SNAP_AIM_NONE) {
+        if (!own_snap_gun_is_home(gun, is_off)) {
             return 0; /* it aims, or is on its way home */
         }
         is_off |= OWN_SNAP_GUN_LATE;
@@ -480,19 +484,42 @@ static uint32_t own_snap_gun_settles(unsigned char *gun) {
     return is_off;
 }
 /* perf/sector_owner/homeward.rs: one number of the joints of `gun`, their values, times, speeds and where to. 0: it has none,
- * 1: they are in their places. */
+ * 1: they are in their places. 2: all are at 0 and it aims at nobody, but X4 has not said yet that it is at rest. */
 static uint64_t own_snap_gun_joints(unsigned char *gun) {
     own_snap_aim joints;
+    uint32_t is_off = 0;
     if (!join_gun_in_place(gun)) {
         return 0;
     }
     if (own_snap_aim_rests(gun)) {
         return 1;
     }
+    (void)join_ikv_walk(gun, own_snap_aim_joint_off, &is_off);
+    if (own_snap_gun_is_home(gun, is_off)) {
+        return 2;
+    }
     joints.n = joints.left = 0;
     (void)join_ikv_walk(gun, own_snap_aim_joint, &joints);
     const uint64_t sum = own_snap_aim_sum(&joints);
-    return sum > 1u ? sum : 2u;
+    return sum > 2u ? sum : 3u;
+}
+/* perf/sector_owner/mounts.rs: how the joints of `ship` itself stand, which carry its engines or its wings and which X4 turns as it
+ * flies. 0: it has none, 1: all are at 0, else one number of their values, times and speeds. And if it `puts`, they stand from
+ * now on as X4 makes them, at 0, and never turned: the byte that says that a gun's joints rest is not asked for a ship's. */
+static uint64_t own_snap_ship_mounts(unsigned char *ship, int32_t puts) {
+    own_snap_aim_turns none = {NULL, NULL};
+    own_snap_aim joints;
+    uint32_t is_off = 0;
+    joints.n = joints.left = 0;
+    if (join_ikv_walk(ship, own_snap_aim_joint, &joints) <= 0 || !joints.n) {
+        return 0;
+    }
+    (void)join_ikv_walk(ship, own_snap_aim_joint_off, &is_off);
+    if (puts && is_off) {
+        (void)join_ikv_walk(ship, own_snap_aim_joint_put, &none);
+    }
+    const uint64_t sum = own_snap_aim_sum(&joints);
+    return !(is_off & OWN_SNAP_GUN_BESIDE) ? 1u : sum > 1u ? sum : 2u;
 }
 /* `gun` aims at nobody any more. */
 static void own_snap_aim_clear(unsigned char *gun) {

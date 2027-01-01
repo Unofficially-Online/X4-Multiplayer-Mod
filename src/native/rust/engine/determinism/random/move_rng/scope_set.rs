@@ -2,7 +2,7 @@
 //! portable ID and class, and the caller's word put back after (C's mrng_run, mrng_npc, mrng_leak, mrng_player).
 use x4::c::{Opaque, Word};
 use x4::guard::{self, Flow};
-use x4::{Component, Ordering, gate};
+use x4::{Address, Component, Ordering, gate};
 
 use super::c_api::{self, MoveFn};
 use super::rows_log::move_row_log;
@@ -10,6 +10,7 @@ use super::sites::MOVE_SITES;
 use super::state::{FALLBACK, STATE};
 use super::types::{DOMAIN, PLAYER, RUNTIME_MASK, RUNTIME_TAG, UNKNOWN_DRAWS};
 use crate::perf::fight_move::later::{Kind, later};
+use crate::perf::sector_owner::greetings;
 
 /// The kind of an NPC's Move.
 const NPC: u32 = 0;
@@ -105,7 +106,11 @@ pub fn scope_run(site: u32, original: MoveFn, rng: Option<Word<u64>>, object: Op
     }
     guard::finally_flow(
         || {
-            original(object);
+            if site == NPC {
+                greetings::moves(Address::new(object.value()), seed, || original(object));
+            } else {
+                original(object);
+            }
             Flow::Done(())
         },
         |abnormal| {

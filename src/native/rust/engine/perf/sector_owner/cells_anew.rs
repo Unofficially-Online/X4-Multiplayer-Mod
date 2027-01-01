@@ -58,9 +58,9 @@ use x4::{Address, Cell, Row, gate, lockstep, os, registry};
 
 use super::events::count;
 use super::pieces::us_since;
-use super::{Decides, decides, leave, local, near, reach, spun};
+use super::{Decides, decides, leave, local, near, reach, share, spun};
 use crate::determinism::attention::region_camera::{
-    STANDINS, all_records, ancestor, entries, holder, levels, view_point,
+    STANDINS, all_records, ancestor, entries, holder, holds, level_of, levels, view_point,
 };
 use crate::determinism::attention::view_points::{PLAYERS_MAX, local_slot_now, slot_index_find};
 
@@ -294,6 +294,18 @@ pub(crate) fn before(stores: impl Iterator<Item = Address>, empties: impl Fn(Add
     if is_done {
         SINCE.store(from.cast_unsigned(), Relaxed);
     }
+}
+
+/// The live `rock` of `field` lies in a cell that is there, with content, in a store that keeps the `cluster`: the record of how it
+/// lies can go back into it. Where nobody looks on there is none, and X4 makes the cell anew out of its own number. Asked outside
+/// the passes: a store is in use from one pass to the next, so these are the ones C goes by for the record (rc_fs_return).
+pub(super) fn has_cell(field: Address, rock: Address, cluster: Address) -> bool {
+    let (id, level) = (runtime_of(cluster), level_of(field));
+    let Some(place) = share::place_in(rock, cluster).filter(|_| id != 0 && level > 0) else {
+        return false;
+    };
+    let mut stores = STORES_NOW.iter().map(Cell::get).filter(|own| !own.is_null());
+    stores.any(|own| holder(own) == id && holds(own, level, place))
 }
 
 /// X4 is about to go over the cells of `store`, for the view at the place `at` in this PC's list.

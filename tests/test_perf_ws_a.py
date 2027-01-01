@@ -305,6 +305,7 @@ mock_gate.path_parallel_status=function(kind)
   if kind=='fresh' then return 'pz=on sown_sy_sum=1 pz_left_out=0' end
   if kind=='since' then return 'pv=on sown_dw_looked=2 pv_left_out=0' end
   if kind=='now' then return 'pk=on sown_prk_looked=1 pk_left_out=0' end
+  if kind=='next' then return 'pj=on sown_pt_points=1 pj_left_out=0' end
   return old(kind)
 end
 for t = 1, 260 do state.issued = t; update() end
@@ -335,6 +336,7 @@ state.active = 0; update()
         self.assertTrue(any('PERF_FRESH tick=200 pz=on sown_sy_sum=1 pz_left_out=0' in l for l in lines))
         self.assertTrue(any('PERF_SINCE tick=200 pv=on sown_dw_looked=2 pv_left_out=0' in l for l in lines))
         self.assertTrue(any('PERF_NOW tick=200 pk=on sown_prk_looked=1 pk_left_out=0' in l for l in lines))
+        self.assertTrue(any('PERF_NEXT tick=200 pj=on sown_pt_points=1 pj_left_out=0' in l for l in lines))
         self.assertTrue(any('PERF_NEWEST_STOP px=on' in l for l in lines))
         plain = _make_harness()
         plain.execute('for t = 1, 260 do state.issued = t; update() end')

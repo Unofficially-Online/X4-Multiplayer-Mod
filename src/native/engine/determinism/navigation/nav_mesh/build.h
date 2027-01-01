@@ -203,6 +203,10 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
             joined = 0;
         }
     }
+    if (nmesh_b.is_cut) {
+        nmesh_cut_id = id;
+        ++nmesh_cuts;
+    }
     nmesh_busy_now = 0;
     nmesh_held = 0;
     nmesh_deferred = 0;

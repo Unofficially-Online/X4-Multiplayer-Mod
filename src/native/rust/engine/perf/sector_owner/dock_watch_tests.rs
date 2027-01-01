@@ -11,6 +11,7 @@ const fn at_rest(lies: bool, store: bool) -> Set {
         state: 1,
         marks: [store || !lies, false, false, store, false, lies, false, !lies],
         events: [false; 4],
+        tied: false,
     }
 }
 
@@ -33,6 +34,7 @@ fn only_what_is_otherwise_is_told() {
         let mut own = set;
         own.marks[7] = !own.marks[7];
         assert!(own.is_at_rest());
+        assert_eq!(Set { tied: true, ..set }.is_at_rest(), !set.marks[3], "a store that is a ship's own");
     }
 }
 
@@ -51,8 +53,9 @@ fn each_has_its_own_bit() {
         own.events[at] = true;
         own.word()
     });
-    let all: Vec<_> = marks.chain(events).collect();
-    assert_eq!(all, (3..15).map(|bit| 5 | 1 << bit).collect::<Vec<_>>());
+    let tied = Set { tied: true, ..none }.word();
+    let all: Vec<_> = marks.chain(events).chain([tied]).collect();
+    assert_eq!(all, (3..16).map(|bit| 5 | 1 << bit).collect::<Vec<_>>());
     assert_eq!(Set { state: 9, ..Set::default() }.word(), 7, "a state that is none of X4's");
 }
 

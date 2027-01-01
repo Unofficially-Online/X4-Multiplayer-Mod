@@ -2,6 +2,7 @@
 extern crate std;
 
 use super::Decides;
+use super::in_fields::Home;
 use super::lacks::Did;
 use super::numbers::{by_key, maker_of, scattered, spelled};
 use super::passing::names_at;
@@ -181,14 +182,20 @@ fn a_code_has_a_maker() {
     assert!(maker_of(&zone[1..]).is_none() && maker_of(&[]).is_none());
 }
 
-/// A piece of rock its owner has no longer goes with him. One of a region X4 puts back itself, and where nobody else decides nobody
-/// told so.
+/// A piece of rock its owner has no longer goes with him. One of a region goes back into its field with the owner's word, too: X4
+/// puts none back in a sector that stands. Where nobody else decides nobody told so.
 #[test]
 fn what_a_drone_has_carried_off_ends_everywhere() {
-    assert_eq!(becomes(Decides::Elsewhere, false), Off::Ends);
-    assert_eq!(becomes(Decides::Elsewhere, true), Off::Stays);
+    assert_eq!(becomes(Decides::Elsewhere, None), Off::Ends);
+    assert_eq!(becomes(Decides::Elsewhere, Some(Home::Field)), Off::GoesBack);
+    // A piece of a broken rock never stands in a field's list, and X4 has no place there for one whose field it does not know.
+    assert_eq!(
+        [Home::Region, Home::Loose].map(|home| becomes(Decides::Elsewhere, Some(home))),
+        [Off::Ends; 2]
+    );
     for who in [Decides::Here, Decides::Everyone] {
-        assert_eq!([false, true].map(|is_regions| becomes(who, is_regions)), [Off::NotTold; 2]);
+        let homes = [None, Some(Home::Field), Some(Home::Region), Some(Home::Loose)];
+        assert_eq!(homes.map(|home| becomes(who, home)), [Off::NotTold; 4]);
     }
 }
 

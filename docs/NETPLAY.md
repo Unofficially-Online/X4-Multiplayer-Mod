@@ -1188,7 +1188,7 @@ the cap in the tip.
 
 `x4ls server --slots N [--draw K] [--ping-target MS] [--name NAME] [--public]` is `x4ls host` unattended for a PC that only
 holds the game: its X4 is slot 1, parked (`X4LS_PARKED=1:K`, docs/LAUNCHER.md "A parked host": one step of every K drawn,
-default 30; 0 for a PC without a GPU on software Vulkan), and slots 2..N are drop-in slots (`HOST|p|1+(N-1)|name`, coop
+default 1, every step: with fewer the server's flight map of a big station can differ from the players'), and slots 2..N are drop-in slots (`HOST|p|1+(N-1)|name`, coop
 only: in factions mode slot 1 would hold X4's own player faction). A host with drop-in slots alone starts at once, so the
 game runs from the start and players join it while it runs, on the master's relay as every drop-in game.
 - **Server slot.** Its session's recipe carries `native_gate_server_slot = 1` (netkit: `X4LS_SERVER_SLOT`, the session kept

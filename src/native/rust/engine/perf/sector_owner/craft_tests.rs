@@ -1,5 +1,7 @@
 //! The real ships of the mass traffic (`craft`).
 use x4::Address;
+use x4::data::highway_traffic_spawn_source::proposed::slot;
+use x4::data::{class_id, component, zone};
 
 use super::craft;
 
@@ -24,6 +26,74 @@ fn a_traffic_forgets_ships_that_are_gone() {
     assert_eq!(craft::forgets(at, |runtime| runtime > 71), 0);
     let ships = [low, own, high].map(|node| Address::new(node + 0x48).load_plain::<usize>());
     assert_eq!(ships, [71, 0, 73]);
+}
+
+/// What a ship comes from tells the ones made for a tunnel, by the function that makes such a source anew; one that comes from
+/// nothing X4 keeps is none, nor is one of any other source.
+#[test]
+fn a_ship_made_for_a_tunnel_is_known_by_its_source() {
+    let mut table = [1_usize; slot::CLONE.0 as usize + 1];
+    let mut source = [0_usize; 1];
+    let mut ship = [0_usize; 0x3e8 / 8];
+    let own = Address::new(ship.as_mut_ptr() as usize);
+    let clone = Address::new(0x5b_fa10);
+    assert!(!craft::is_made_anew_by(own, clone));
+    source[0] = table.as_mut_ptr() as usize;
+    ship[0x3e0 / 8] = source.as_mut_ptr() as usize;
+    assert!(!craft::is_made_anew_by(own, clone));
+    table[slot::CLONE.0 as usize] = clone.value();
+    assert!(craft::is_made_anew_by(own, clone));
+}
+
+/// THE FAULT, by reading: a ship of the traffic keeps its source when a player gets it, so it ended with the traffic.
+#[test]
+fn a_ship_of_the_traffic_that_is_a_players_is_none_any_longer() {
+    let mut source = [0_usize; 1];
+    let mut ship = [0_usize; 0x3e8 / 8];
+    let own = Address::new(ship.as_mut_ptr() as usize);
+    let its = Address::new(0x2b9_71a0);
+    assert!(!craft::is_still_from(own, its, |_| false), "it comes from nothing");
+    ship[0x3e0 / 8] = source.as_mut_ptr() as usize;
+    assert!(!craft::is_still_from(own, its, |_| false), "it comes from something else");
+    source[0] = its.value();
+    assert_eq!([false, true].map(|is_theirs| craft::is_still_from(own, its, |_| is_theirs)), [true, false]);
+}
+
+/// X4 lets a ship out at the tunnel's end, and a player may claim one: neither ends as a sector opens. In the tunnel a ship hangs in
+/// the highway's scene.
+#[test]
+fn a_tunnel_ship_that_is_outside_or_a_players_stays() {
+    type Is = extern "C" fn(Address, i32) -> i32;
+    extern "C" fn nothing(_: Address, _: i32) -> i32 {
+        0
+    }
+    extern "C" fn a_zone(_: Address, class: i32) -> i32 {
+        (class == zone::CLASS_ID).into()
+    }
+    extern "C" fn a_highway(_: Address, class: i32) -> i32 {
+        (class == zone::CLASS_ID || class == class_id::proposed::HIGHWAY as i32).into()
+    }
+    let table = |is: Is| {
+        let mut table = [0_usize; component::slot::IS_CLASS.0 as usize + 1];
+        table[component::slot::IS_CLASS.0 as usize] = is as usize;
+        table
+    };
+    let (none, zone, highway) = (table(nothing), table(a_zone), table(a_highway));
+    let thing = |table: &[usize], parent: usize| {
+        let mut own = [0_usize; 0x78 / 8];
+        (own[0], own[component::PARENT.offset / 8]) = (table.as_ptr() as usize, parent);
+        own
+    };
+    let at = |own: &[usize]| own.as_ptr() as usize;
+    let (road, outside) = (thing(&highway, 0), thing(&zone, 0));
+    let scene = thing(&none, at(&road));
+    let goes = |parent: usize, is_theirs: bool| {
+        let ship = thing(&none, parent);
+        craft::goes_with_tunnel(Address::new(at(&ship)), |_| is_theirs)
+    };
+    assert!(goes(at(&scene), false) && goes(at(&road), false));
+    assert!(!goes(at(&scene), true));
+    assert!(!goes(at(&outside), false) && !goes(0, false));
 }
 
 /// From its hand-over on a sector has none of these ships, and no other sector is meant by that. Whether a zone's traffic is off

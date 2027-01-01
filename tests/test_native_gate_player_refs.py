@@ -328,6 +328,19 @@ class RefsTests(unittest.TestCase):
         self.assertIn('PLAYER_REF why=removed fix=signal where=ai owner=-/- holds=3:player obj=0x300 cue=0x3f0 path=order.fight.protect.ship '
                       'var=$leaderpilot target=0x310', rows)
 
+    def test_whose_listeners_a_story_copy_has_is_left_as_the_load_makes_it(self):
+        # The copy's watch makes its listeners again when this variable is not the player's object of now (PLAYER_RELISTEN). The
+        # repoint wrote the new object there first, and player 2's waiting steps went on hearing player 1 (31 Dec).
+        mark = '<value name="$X4LAN_Listening" type="component" value="[0x%x]"/>\n'
+        at = '<value name="$CurrentPlayerShip" type="component" value="[0x%x]"/>\n' % SHIP[1]
+        _, _, before, counts = self.judged()
+        for held in (P[2], P[1]):   # slot 2's object, which the continue takes out; another player's
+            _, s, findings, now = self.judged(save_text().replace(at, mark % held + at))
+            self.assertEqual([r.obj for r in s.md if r.var == '$X4LAN_Listening'], [held])
+            self.assertEqual([(f.cue, f.var) for f in findings], [(f.cue, f.var) for f in before])
+            self.assertEqual(now['ours'], counts['ours'] + 1)
+            self.assertNotIn('$X4LAN_Listening', refs.plan(s, findings, refs.objects_of(SLOTS), P[1]).vars)
+
     def test_a_running_sessions_save_names_only_another_players_objects(self):
         _, _, findings, _ = self.judged(live=True)
         self.assertEqual(sorted((f.cue, f.var, f.why) for f in findings),

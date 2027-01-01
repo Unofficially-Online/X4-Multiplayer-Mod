@@ -40,14 +40,18 @@ static uint32_t uirep_point_number(unsigned slot, uint32_t point) {
     return company > 0 && point && point < UIREP_POINT_BAND ? point + UIREP_POINT_BAND * (uint32_t)company : point;
 }
 #ifdef X4_RUST_BRIDGE
-extern int32_t x4sown_is_far(void); /* perf/sector_owner/travel.rs; without Rust: players/on_foot/pilot_foot/receipt.h */
+extern int32_t x4sown_points_closed(void); /* perf/sector_owner/released.rs */
+#else
+static int32_t x4sown_points_closed(void) {
+    return x4sown_is_far(); /* players/on_foot/pilot_foot/receipt.h */
+}
 #endif
 /* The player has no company to use a point for, among players who have their own. And with sectors that have owners the
- * points stay closed for everybody: the other clients' copy of such a ship's orders lags behind its owner's, and nothing
- * makes a release wait for the owner yet. */
+ * points stay closed for everybody, unless a word of one client releases them (native_gate_sector_points): who has come
+ * there only the owner of his sector knows at once. */
 static int uirep_points_closed(unsigned hook, unsigned slot) {
     return hook >= UIREP_H_POINT_SET && hook <= UIREP_H_POINT_AUTO_ORDER &&
-           (x4sown_is_far() || uitrade_company_number(slot) < 0);
+           (x4sown_points_closed() || uitrade_company_number(slot) < 0);
 }
 
 #ifndef X4MP_RUST_UI_REPLAY /* this part's C; Rust: src/native/rust/engine/presentation/ui/replay/ui_replay */

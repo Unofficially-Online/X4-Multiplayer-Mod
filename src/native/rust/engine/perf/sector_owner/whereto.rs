@@ -33,16 +33,31 @@
 //! `sown_in_first`: crossings of this PC's whose zone was told so. Goal 0: `sown_in_unsure`, those that waited too long for that
 //! and went as before. `sown_oz_back`: zones that were gone on this PC, their sector's, when such a record came: each is a ship
 //! that would have been lost here.
-//! Not covered: a ship with a player aboard that a script puts from a sector that is everybody's into such a zone (`jumps`).
+//!
+//! A ROCK FIELD'S ZONE NEVER GETS A NAME ON A PC THAT DOES NOT WORK ITS SECTOR OUT (`local::has_no_name`): X4's thread for regions makes
+//! those around each player that counts, on every PC, and the owner's alone get names, which his next turn tells. A ship put into one
+//! before that waited here for a name that was not to come, and stayed where it was. MEASURED (row 474, tunnel466b-0594): both PCs made
+//! 15 such zones in 9e5 in step 1,729; on player 2's, the owner's, they had names in 1,730, on player 1's none (`rec_owned`). A
+//! script's warp of player 1's ship into that sector in 1,890 was given up 201 steps later (`sown_in_late`), and the ship never came.
+//! In tunnel466-0594 the same warp came in 1,290, before any of these: X4 made a zone for it, that had its name one step later, and
+//! the ship came. X4's stories put their ships so. That the zone without a name was one of the 15 is INFERENCE.
+//! So such a zone gets the name of its place, on the PC whose ship goes into it (`names`), and the record tells it as any other. The
+//! owner has two zones at that place then, as where X4 has made one here for the ship. It gets its name only in a step in which the
+//! record can go (`open_zones::can_tell`): a zone with a name on this PC alone would stay behind the opening. One that was made while
+//! the sector was everybody's has a number all PCs share, and none has a name for it: every PC gives it the record's (`is_named`),
+//! and nobody makes another. `sown_in_given` counts the first, `sown_in_shared` the second, each PC's own; `sown_in_ungiven`, goal 0:
+//! looks at one that could get none.
+//! A ship with a player aboard that a script puts from a sector that is everybody's goes by the same (`jumps`).
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::zone;
-use x4::{Address, Cell, Row, registry};
+use x4::{Address, Cell, Row, gate, registry};
 
 use super::attention::runtime_of;
 use super::events::count;
 use super::leave::Leaving;
-use super::{Decides, decides, leave, local, open_zones, turns, waits, zones};
+use super::{Decides, decides, leave, local, open_zones, put_down, share, turns, waits, zones};
+use crate::determinism::creation::world_created;
 
 /// So many steps one waits at most. A record takes some ten; the last turns of a sector that is handed over some dozens.
 pub(super) const PATIENCE: u64 = 200;
@@ -50,6 +65,8 @@ pub(super) const PATIENCE: u64 = 200;
 pub(super) const REST: u64 = 40;
 /// So many crossings wait at one time for a record of their zone.
 const MOST: usize = 64;
+/// So many zones of rock fields without a name are remembered: some thirty come at once where a player flies in.
+const FIELD_ZONES: usize = 1024;
 
 /// In place of the first look's step: the record is done.
 const DONE: u64 = u64::MAX;
@@ -73,6 +90,15 @@ static WAITS: [Cell<Wait>; MOST] = [const { Cell::new([0; 4]) }; MOST];
 static FIRST: AtomicU64 = AtomicU64::new(0);
 /// and those that went without one: they waited too long, or there is no room for more told zones.
 static UNSURE: AtomicU64 = AtomicU64::new(0);
+
+/// Zones of rock fields that were left without a name on this PC, the last ones,
+static FIELDS: zones::Lately<FIELD_ZONES> = zones::Lately::new();
+/// those of them that got one because a ship goes into them,
+static GIVEN: AtomicU64 = AtomicU64::new(0);
+/// those with a number all PCs share that got their name by a record,
+static SHARED: AtomicU64 = AtomicU64::new(0);
+/// and looks at one that could get none.
+static UNGIVEN: AtomicU64 = AtomicU64::new(0);
 
 /// What becomes of a crossing into a zone that has no name for all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,9 +124,53 @@ static LONGEST: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
-    let all = [&ASKED, &NAMED, &NOWHERE, &LATE, &LONGEST, &FIRST, &UNSURE];
+    let all = [&ASKED, &NAMED, &NOWHERE, &LATE, &LONGEST, &FIRST, &UNSURE, &GIVEN, &SHARED, &UNGIVEN];
     all.into_iter().for_each(|own| own.store(0, Relaxed));
     WAITS.iter().for_each(|own| own.set([0; 4]));
+    FIELDS.clear();
+}
+
+/// X4's thread for regions has made the zone with the runtime ID `zone`, and it gets no name (`local::has_no_name`). On any thread.
+pub(super) fn is_left_unnamed(zone: u64) {
+    FIELDS.add(zone);
+}
+
+/// Whether a zone without a name gets that of its place when a ship goes into it: one `of_a_field`, for any other gets its own at
+/// the end of a step. Where nobody works the sector out, as `who` says, the others would hear of it by no record.
+pub(super) const fn gets_one(who: Decides, of_a_field: bool) -> bool {
+    of_a_field && !matches!(who, Decides::Everyone)
+}
+
+/// The zone at `own` with the runtime ID `runtime` gets the name of its place in `sector` now. None: it is none of `FIELDS`, or
+/// it can get none.
+fn names(own: Address, runtime: u64, sector: u64) -> Option<u64> {
+    let may_get_one = gate::on_frame_thread() && gets_one(decides(sector), FIELDS.has(runtime));
+    if !may_get_one || !open_zones::can_tell(sector) {
+        return None;
+    }
+    let place = leave::here(sector).and_then(|space| share::place_in(own, space));
+    let name = place.map(|place| put_down::name_at(gate::tick(), sector, place));
+    let name = name.filter(|&name| world_created::adopt(runtime, name));
+    count(if name.is_some() { &GIVEN } else { &UNGIVEN });
+    name
+}
+
+/// Every PC but the teller's, before the record of the zone `key` at the place `at` in `sector` is done: when that is one every PC has
+/// by its number `runtime` (0: it is not) and none by a name, it gets this one here, too.
+pub(super) fn is_named(runtime: u64, key: u64, sector: u64, at: [f32; 3]) {
+    let is_its = |own: &Address| local::sector_key(own.value()) == sector;
+    let own = Some(runtime).filter(|&own| own != 0 && FIELDS.has(own)).and_then(registry::find);
+    let Some(own) = own.map(Address::of).filter(is_its) else { return };
+    let place = leave::here(sector).and_then(|space| share::place_in(own, space));
+    let lies_there = place.is_some_and(|own| own.iter().zip(at).all(|(own, at)| (own - at).abs() < 1.0));
+    if lies_there && leave::key_by_all(runtime).is_none() {
+        count(if world_created::adopt(runtime, key) { &SHARED } else { &UNGIVEN });
+    }
+}
+
+/// Whether all PCs have a zone by its number: that `is_own` or is one all share. A zone `of_a_field` had no name on any PC.
+pub(super) const fn by_number(is_own: bool, of_a_field: bool) -> bool {
+    !is_own && !of_a_field
 }
 
 /// This PC, before its message of step `now`: the zone `crossing` goes into is there on every PC when that is told now. One X4 made
@@ -192,7 +262,7 @@ pub(super) fn where_to(runtime: u64) -> Goes {
     };
     let sector = local::sector_key(own.value());
     let all_have = |key: u64| {
-        !leave::only_here(runtime)
+        by_number(leave::only_here(runtime), FIELDS.has(runtime))
             || open_zones::has(key)
             || match decides(sector) {
                 Decides::Everyone => true,
@@ -200,7 +270,8 @@ pub(super) fn where_to(runtime: u64) -> Goes {
                 Decides::Elsewhere => zones::is_his(own, sector),
             }
     };
-    by_name(leave::key_by_all(runtime), all_have, || open_zones::wants_for_a_ship(runtime))
+    let name = leave::key_by_all(runtime).or_else(|| names(own, runtime, sector));
+    by_name(name, all_have, || open_zones::wants_for_a_ship(runtime))
 }
 
 /// See `where_to`: the zone has this `name`; `all_have` says it of the name, and `tell` has the others get the zone.
@@ -217,6 +288,13 @@ pub(super) fn by_name(
         }
         None => Goes::Waits,
     }
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_in_given", GIVEN.load(Relaxed));
+    row.u64("sown_in_shared", SHARED.load(Relaxed));
+    row.u64("sown_in_ungiven", UNGIVEN.load(Relaxed));
 }
 
 /// The part of the row for the newest.

@@ -239,15 +239,27 @@ pub(super) fn is_nowhere(ship: Address) -> bool {
     !has_zone(parent_of(ship).load_plain::<Address>())
 }
 
+/// `ship` hangs in a highway, or in the scene X4 shows its tunnel with.
+pub(super) fn is_in_highway(ship: Address) -> bool {
+    let space = space_from(parent_of(ship).load_plain::<Address>());
+    !space.is_null() && is_highway(space)
+}
+
 /// `at` is a zone, but no highway, or lies in one.
-fn has_zone(mut at: Address) -> bool {
+fn has_zone(at: Address) -> bool {
+    let space = space_from(at);
+    !space.is_null() && is_space(space) && !is_highway(space)
+}
+
+/// The first zone or highway from `at` up; it is NULL, or neither of the two, when there is none.
+fn space_from(mut at: Address) -> Address {
     for _ in 0..PARENTS {
         if at.is_null() || is_space(at) {
             break;
         }
         at = parent_of(at).load_plain::<Address>();
     }
-    !at.is_null() && is(at, zone::CLASS_ID) && !is_highway(at)
+    at
 }
 
 /// Where `own` says what it hangs on.

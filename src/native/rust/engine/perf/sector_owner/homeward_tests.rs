@@ -1,7 +1,7 @@
 //! The time of a missed step, and one number of how guns stand.
 use x4::Cell;
 
-use super::homeward::{IN_PLACE, NO_JOINTS, times_of, with, word};
+use super::homeward::{AT_REST, IN_PLACE, NO_JOINTS, is_out, times_of, with, word};
 
 /// A step has its own time and that of the one before, or none at all.
 #[test]
@@ -27,6 +27,7 @@ fn the_order_of_guns_does_not_count_and_a_joint_does() {
     assert_ne!(sum(three), sum([three[0], (8, 2), three[2]]));
     assert_ne!(sum(three), sum([(7, IN_PLACE), (8, 100), three[2]]), "whose they are counts");
     assert!(NO_JOINTS < IN_PLACE);
+    assert!(![NO_JOINTS, IN_PLACE, AT_REST].into_iter().any(is_out) && is_out(AT_REST + 1));
 }
 
 /// A test's line tells a gun that aims from one on its way home, and two that stand otherwise.

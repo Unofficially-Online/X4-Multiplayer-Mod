@@ -21,7 +21,7 @@ take). One row per finding:
   removed        a player object that the continue takes out (slots 2..N)
   other          another player's object, in a cue of a player's own
   unowned_other  a player 2..N's ship in a cue nobody owns (named; not wrong: the upkeep missions of that ship)
-Our own MD scripts (X4LAN_*) keep their own references and are not judged.
+Our own MD scripts (X4LAN_*) keep their own references and are not judged. Nor is a story copy's $X4LAN_Listening (LISTENING).
 
 The repoint (plan, applied by the continue in its one copy of the save, so every client loads the same file):
   - a ship, or player 1's object (both are in the save): the value is written anew in the copy (fix=save);
@@ -82,6 +82,11 @@ SIGNAL = 'x4lan_player_repoint'
 ESCORT = 'order.fight.protect.ship'
 VAR = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]{0,63}')
 OURS = re.compile(r'(?i)x4lan')
+# Whose objects a story copy's listeners were last made on (native_gate_plot_copies.step_watch): left as the load makes it.
+# The copy's watch sees by it that the player's object is a new one and makes the listeners again (PLAYER_RELISTEN). The
+# repoint came first (31 Dec 2026): it wrote the new object there, the row never came, and player 2's waiting steps went on
+# hearing player 1.
+LISTENING = '$X4LAN_Listening'
 OWNED_SCRIPT = re.compile(r'_P([2-8])$')
 MAX_SLOTS = 8
 MAX_VARS = 64
@@ -171,6 +176,7 @@ class Scan:
         self.boarding = {}            # a boarding operation's saved number -> (faction, [its attackers' saved numbers])
         self.objects = {}             # the slots' objects the scan was given ({saved number: (slot, kind)})
         self.line_ending = b'\n'
+        self.md_text = None           # the fast form: the md section's text and the lines before it (native_gate_story_heal)
         self.how = 'fast'             # the form of the pass: 'fast' or 'line by line (why)'
 
 
@@ -613,7 +619,7 @@ def judge(s, objects, removed, scripts=None, keep=None):
     out, counts = [], Counter()
     for r in s.md:
         script = s.script_of.get(r.cue) or ''
-        if OURS.search(script):
+        if OURS.search(script) or r.var == LISTENING:
             counts['ours'] += 1
             continue
         held, kind = objects[r.obj]
@@ -844,7 +850,7 @@ def plan(s, findings, objects, keep=None, definition=None, before=None):
     left, here = unfinished(s, before), {(e[0], names[e[2] - 1], path) for e, path in zip(entries, paths)}
     taken = 0
     for cue, slot, var, path, waits in left.entries:   # a player who did not come in the session that saved
-        if (cue, var, path) in here:
+        if (cue, var, path) in here or var == LISTENING:   # (a build before 31 Dec 2026 listed that one, too)
             continue
         if var not in names:
             names.append(var)
@@ -985,9 +991,9 @@ def memory_lines(removed, end):
 
 
 def rewrite(line, edit, removed=None):
-    """What the copy writes for a source line with an edit (plan().edits, active_edit(), memory_place()): the line with its
-    value written anew, an attribute taken out, or the line with lines inserted before or after it. removed: the persons
-    the copy took out, for the place of their values."""
+    """What the copy writes for a source line with an edit (plan().edits, active_edit(), memory_place(), a story's heal()):
+    the line with its value written anew, an attribute taken out or changed, or the line with lines inserted before or
+    after it. removed: the persons the copy took out, for the place of their values."""
     if edit[0] == 'persons':
         end = line[len(line.rstrip(b'\r\n')):] or b'\n'
         data = edit[2] + memory_lines(removed, end)
@@ -998,10 +1004,10 @@ def rewrite(line, edit, removed=None):
         return edit[1] + line
     if edit[0] == 'after':
         return line + edit[1]
-    if edit[0] == 'drop':
+    if edit[0] in ('drop', 'swap'):   # swap: with something else in its place
         if line.count(edit[1]) != 1:
             raise RefsError(f'a rewritten line does not hold {edit[1].decode()} once: {line[:120]!r}')
-        return line.replace(edit[1], b'')
+        return line.replace(edit[1], edit[2] if edit[0] == 'swap' else b'')
     _, was, want = edit
     old = b'[0x%x]' % was
     if line.count(old) != 1:

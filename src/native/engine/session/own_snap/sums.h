@@ -19,6 +19,9 @@ extern int32_t x4sown_was_owned(uint64_t sector); /* 1: it has or had an owner *
 extern uint64_t x4sown_sums_held(const uint64_t *runtimes, size_t count); /* a number for what these objects hold */
 extern uint64_t x4sown_sums_people(const uint64_t *runtimes, size_t count); /* and for what is ordered and done there */
 extern uint64_t x4sown_sums_solid(const uint64_t *runtimes, size_t count); /* and for the ships that fly through what they touch */
+/* perf/sector_owner/staff.rs: who is aboard and who works there, in six numbers; what each is stands there */
+enum { OWN_SNAP_STAFF = 6 };
+extern void x4sown_sums_staff(const uint64_t *runtimes, size_t count, uint64_t *numbers);
 /* So much was left out of the sums so far: the sign of zeros (join_flight_zeros), shields of wrecks, the times of engines whose
  * ship has no autopilot */
 extern void x4sown_sums_left(uint64_t zeros, uint64_t wrecks, uint64_t rests);
@@ -174,6 +177,44 @@ static void own_snap_docks_put(const join_tables *t, char *row, size_t size) {
     snprintf(row + used, size - used, " promised=%u waiting=%llu", promised, (unsigned long long)waiting);
 }
 
+/* The runtime IDs of the objects of `t`, to be freed; NULL: no memory. */
+static uint64_t *own_snap_runtimes_of(const join_tables *t) {
+    uint64_t *const runtimes = malloc((size_t)(t->nids ? t->nids : 1u) * sizeof(*runtimes));
+    for (uint32_t i = 0; runtimes && i < t->nids; i++) {
+        runtimes[i] = t->ids[i].runtime;
+    }
+    return runtimes;
+}
+
+/* The numbers of x4sown_sums_staff to the end of `row`: a count as it is, a sum in eight digits. */
+static void own_snap_staff_row(const uint64_t numbers[OWN_SNAP_STAFF], char *row, size_t size) {
+    static const struct {
+        const char *name;
+        int is_count;
+    } own[OWN_SNAP_STAFF] = {{"crew", 0},   {"crewmen", 1},   {"posts", 0},
+                             {"labour", 0}, {"labourers", 1}, {"coming", 0}};
+    for (unsigned i = 0; i < OWN_SNAP_STAFF; i++) {
+        const size_t used = strlen(row);
+        if (own[i].is_count) {
+            snprintf(row + used, size - used, " %s=%llu", own[i].name, (unsigned long long)numbers[i]);
+        } else {
+            own_snap_sum_put(row, size, own[i].name, numbers[i]);
+        }
+    }
+}
+
+/* " crew=<sum> crewmen=<n> posts=<sum> labour=<sum> labourers=<n> coming=<sum>" to the end of `row`; nothing without memory. In the
+ * row alone, as the docks are. */
+static void own_snap_staff_put(const join_tables *t, char *row, size_t size) {
+    uint64_t *const runtimes = own_snap_runtimes_of(t);
+    if (runtimes) {
+        uint64_t numbers[OWN_SNAP_STAFF] = {0};
+        x4sown_sums_staff(runtimes, t->nids, numbers);
+        own_snap_staff_row(numbers, row, size);
+    }
+    free(runtimes);
+}
+
 /* `runtime` is one of the `count` people at `people`. */
 static int own_snap_is_one_of(uint64_t runtime, const uint64_t *people, size_t count) {
     size_t i = 0;
@@ -209,11 +250,8 @@ static uint64_t own_snap_sum_order(const join_tables *t, const uint64_t *people,
 
 /* One number for the objects of `t` by `sum`, one of perf/sector_owner's. 0 in `*ok`: no memory. */
 static uint64_t own_snap_sum_by(uint64_t (*sum)(const uint64_t *, size_t), const join_tables *t, int *ok) {
-    uint64_t *runtimes = malloc((size_t)(t->nids ? t->nids : 1u) * sizeof(*runtimes));
+    uint64_t *const runtimes = own_snap_runtimes_of(t);
     *ok = runtimes != NULL;
-    for (uint32_t i = 0; *ok && i < t->nids; i++) {
-        runtimes[i] = t->ids[i].runtime;
-    }
     const uint64_t all = *ok ? sum(runtimes, t->nids) : 0;
     free(runtimes);
     return all;
@@ -894,9 +932,11 @@ static int own_snap_sums_put(uint64_t sector, uint64_t tick, char *row, size_t s
         own_snap_sum_put(row, size, "hits", own_snap_hits_sum(&t, &foes));
         own_snap_sum_put(row, size, "foes", foes);
         own_snap_sum_put(row, size, "halts", own_snap_halts_sum(&t));
+        own_snap_sum_put(row, size, "hard", own_snap_hard_sum(&t));
         own_snap_sum_put(row, size, "tows", own_snap_tows_sum(&t));
         own_snap_sum_put(row, size, "parks", own_snap_parks_sum(&t));
         own_snap_sum_put(row, size, "boxes", own_snap_boxes_sum(&t));
+        own_snap_staff_put(&t, row, size);
         own_snap_nav_put(row, size);
         own_snap_bodies_put(&t, row, size);
         if (x4sown_was_owned(sector)) {
@@ -1018,6 +1058,7 @@ typedef struct {
     uint64_t (*joints)(unsigned char *gun);  /* aims_of.h */
     int (*kind)(unsigned char *config);
     int (*turns)(unsigned char *on, unsigned char *name, int kind, int is_active);
+    uint64_t (*mounts)(unsigned char *ship, int32_t puts); /* aims_of.h */
 } own_snap_pose_doors;
 extern void x4sown_poses_by(const own_snap_pose_doors *doors);
 /* The physics scenes that the mod made, for each sector with another player in it (determinism/attention/view_scenes.h), at
@@ -1050,6 +1091,7 @@ typedef struct {
     int32_t (*opens)(unsigned char *ship, int32_t stays);
     uint64_t (*number)(unsigned char *ship, double now);
     double (*began)(unsigned char *ship);
+    void (*keeps)(unsigned char *ship, double start, double length);
 } own_snap_fought_doors;
 extern void x4sown_fought_by(const own_snap_fought_doors *doors);
 
@@ -1065,7 +1107,8 @@ static void own_snap_back_by(void) {
     x4sown_touches_by(&touches);
     static const own_snap_pose_doors poses = {pfslot_chair_stands, own_snap_scenes_of_ours,
                                               own_snap_gun_rests,  own_snap_gun_joints,
-                                              pfslot_chair_kind,   pfslot_chair_turns};
+                                              pfslot_chair_kind,   pfslot_chair_turns,
+                                              own_snap_ship_mounts};
     x4sown_poses_by(&poses);
     static const own_snap_adrift_doors adrift = {own_snap_adrift_read, own_snap_adrift_set};
     x4sown_adrift_by(&adrift);
@@ -1073,7 +1116,8 @@ static void own_snap_back_by(void) {
     x4sown_opened_by(&opened);
     static const own_snap_computer_doors computers = {own_snap_no_click};
     x4sown_computers_by(&computers);
-    static const own_snap_fought_doors fought = {own_snap_halt_opens, own_snap_halt_number, own_snap_halt_began};
+    static const own_snap_fought_doors fought = {own_snap_halt_opens, own_snap_halt_number, own_snap_halt_began,
+                                                 own_snap_halt_keeps};
     x4sown_fought_by(&fought);
     static const own_snap_back_doors doors = {own_snap_back_begin, own_snap_back_add};
     join_tables_free(&own_snap_back);

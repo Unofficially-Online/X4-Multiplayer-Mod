@@ -896,6 +896,7 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
        if op==22 then
         if text:match('^at:') then saved=text;return 'role=joins' end
         if text:match('^words:') then words=text;return 'role=joins same=1' end
+        if text=='points' then points=(words or 'none')..' '..tick;return 'role=joins' end
         local slot,on=text:match('^(%d):([01])$')
         joins=slot and joins-joins%2^slot+joins%2^(slot-1)+on*2^(slot-1) or tonumber(text:match('^=(%d+)%.'))
         told=not slot and text or told
@@ -935,6 +936,14 @@ g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.re
         joined = self.joiner(text, extra=self.OWNERS)
         self.assertEqual(joined.eval('words'), 'words:1f.0.38001.')
         self.assertTrue([l for l in self.lines(joined) if 'SECTOR_WORDS letters=11 role=joins same=1' in l])
+        self.assertIsNone(joined.eval('points'))
+
+    def test_who_joins_has_the_coordination_points_open_before_the_first_step(self):
+        # Row 489: a click of the others in that step is done on the joiner, too (engine/perf/sector_owner/released.rs)
+        points = self.OWNERS + 'X4LAN_CONFIG.native_gate_sector_points=true;'
+        _, text = self.session(extra=points + 'whole=1;', inputs={5: self.record(join.OP_SAVE_AT, 9, mask=1, nonce=7)})
+        seen = self.joiner(text, extra=points + 'seen=gate.own_snap;gate.own_snap=function(op,tick,text) if text=="points" then first=first or tick end return seen(op,tick,text) end;')
+        self.assertEqual(seen.eval('first'), 0)
 
     def test_adapters_without_a_provider_are_refused(self):
         stub = 'X4LAN_NATIVE_PLAYER_ORDERS={bind=function() end,apply=function() end,proposal=function() end};'

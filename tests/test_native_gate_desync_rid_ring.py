@@ -133,5 +133,63 @@ class DesyncRidRing(unittest.TestCase):
         self.assertIsNone(why)
 
 
+class DesyncMarks(unittest.TestCase):
+    """ticklog.update_marks: the marks of the parted step, then of the step before and of the one behind it; each question
+    goes on behind the last line of the one before, and there is a most lines. Behind them the far ships' marks of the 64 steps
+    since the look before. The gate's answer is a stand-in; every fourth mark is a far ship's."""
+
+    def setUp(self):
+        lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          ticklog = {emit = function(rows) out = rows end}
+          marks, asked = {}, 0   -- the step of each mark; five lines an answer
+          gate = {path_parallel_status = function(what, key, from, to, behind)
+            asked = asked + 1
+            local text = {}
+            for n = behind + 1, #marks do
+              if marks[n] >= from and marks[n] <= to and #text < 5 and (key == '0' or key == 'far' and n % 4 == 0) then
+                text[#text + 1] = string.format('UPDATE_MARK tick=%d key=%x sums=1.2 at=%d', marks[n], n, n)
+              end
+            end
+            return #text > 0 and table.concat(text, '\\n') or nil
+          end}
+        ''')
+        for name in ('MARKS_MAX', 'MARKS_FAR_MAX'):
+            lua.execute(f'ticklog.{name}=' + re.search(rf'^ticklog\.{name}=(\d+)', PROBE, re.M).group(1))
+        lua.execute(chunk('update_marks'))
+
+    def test_each_mark_once_the_parted_step_first(self):
+        lua = self.lua
+        lua.execute('for n = 1, 40 do marks[n] = 98 + math.floor((n - 1) / 8) end; ticklog.update_marks(100)')
+        rows = list(lua.eval('out').values())
+        self.assertEqual(rows[0], 'DESYNC_MARKS first=100')
+        steps = [int(re.search(r' tick=(\d+)', r).group(1)) for r in rows[1:]]
+        self.assertEqual(steps, [100] * 8 + [99] * 8 + [101] * 8 + [98] * 2)      # the last two: the far ones of the step before those
+        self.assertEqual(len(set(rows)), 27)
+        self.assertEqual(lua.eval('asked'), 11)         # two answers and an empty one a step; one and an empty one for the far ones
+
+    def test_the_far_ships_of_the_steps_since_the_look_before(self):
+        lua = self.lua
+        lua.execute('for n = 1, 400 do marks[n] = 30 + math.floor((n - 1) / 4) end; ticklog.update_marks(100)')
+        rows = list(lua.eval('out').values())[1:]
+        far = [int(re.search(r' tick=(\d+)', r).group(1)) for r in rows[12:]]
+        self.assertEqual(far, list(range(36, 99)))      # 64 steps before the parted one to two before it, one far ship a step
+        self.assertEqual(len(set(rows)), len(rows))
+
+    def test_the_first_steps_of_a_game_have_no_look_before(self):
+        lua = self.lua
+        lua.execute('for n = 1, 8 do marks[n] = 1 + math.floor((n - 1) / 4) end; ticklog.update_marks(2)')
+        self.assertEqual(len(list(lua.eval('out').values())), 9)
+
+    def test_a_busy_place_ends_at_the_most_lines(self):
+        lua = self.lua
+        lua.execute('for n = 1, 9000 do marks[n] = 100 end; ticklog.update_marks(100)')
+        self.assertLess(lua.eval('#out'), 3010)
+
+    def test_no_marks_no_row(self):
+        self.lua.execute('ticklog.update_marks(100)')
+        self.assertIsNone(self.lua.eval('out'))
+
+
 if __name__ == '__main__':
     unittest.main()

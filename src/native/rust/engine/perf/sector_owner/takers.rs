@@ -92,6 +92,8 @@ const ROOM: usize = 0x20;
 const WARES: usize = 0x28;
 /// See `ROOM`.
 const INLINE: usize = 2;
+/// Two numbers so near are the same for X4.
+const NEARLY: f32 = 0.0001;
 /// A list has no more wares: X4 knows some 200.
 const MANY: usize = 1024;
 /// X4's number of the event by which the part looks at the wreck again,
@@ -521,6 +523,25 @@ pub(super) fn set_most(list: Address, much: u32) -> bool {
         at.offset(size_of::<u64>()).store_plain::<u32>(word ^ much);
     }
     true
+}
+
+/// There is `by` times as much of each ware in the list at `list`, rounded down, as X4 has it (0x125bc0).
+pub(super) fn multiply(list: Address, by: f32) {
+    if by.abs() < NEARLY {
+        list.offset(WARES).store_plain::<usize>(0);
+    }
+    if (by - 1.0).abs() < NEARLY {
+        return;
+    }
+    let [room, count] = list.offset(ROOM).load_plain::<[usize; 2]>();
+    let first = if room == INLINE { list } else { list.load_plain::<Address>() };
+    for i in 0..if first.is_null() { 0 } else { count.min(MANY) } {
+        let at = first.offset(i * 16);
+        let [ware, much] = at.load_plain::<[u64; 2]>();
+        let word = ware as u32 & 0x7fff_ffff;
+        let much = ((word ^ much as u32).cast_signed() as f32 * by) as i32;
+        at.offset(size_of::<u64>()).store_plain::<u32>(word ^ much.cast_unsigned());
+    }
 }
 
 /// See `most_of`, with where it stands in front.

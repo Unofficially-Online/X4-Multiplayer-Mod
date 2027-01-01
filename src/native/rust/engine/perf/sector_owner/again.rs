@@ -68,8 +68,8 @@ const NO_PIECE: u64 = 0;
 const NOT_HERE: u64 = 1;
 /// What the record of who was asked says instead of how many follow: it does not know how many are told by now.
 pub(super) const ANSWER: u64 = u64::MAX;
-/// Ships that are asked for, at most: each player is in one, and may have been in another one a moment ago.
-const ASKS_MOST: usize = 2 * PLAYERS_MAX;
+/// Ships that are asked for, at most: each player is in one, and may have been in another one a moment ago. And what each tows.
+const ASKS_MOST: usize = 4 * PLAYERS_MAX;
 
 /// A ship the owner has to tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,7 +323,7 @@ pub(super) fn tell(place: usize, keys: &[u64], tick: u64) -> bool {
     }
     let is_flying = PLAN.named(place).is_some_and(|(key, _)| flies::is_so(key));
     let by = |ship: u64| if is_flying { leave::here(ship).map_or(0, teller) } else { 0 };
-    let mut asked = [(0, 0); PLAYERS_MAX];
+    let mut asked = [(0, 0); 2 * PLAYERS_MAX];
     let mut own = [0; equal::MOST_FLYING];
     let [mut asks, mut others] = [0; 2];
     for &ship in keys {
@@ -335,6 +335,13 @@ pub(super) fn tell(place: usize, keys: &[u64], tick: u64) -> bool {
             *to = ship;
             others += 1;
         }
+    }
+    // With what drifts there each player's PC tells the load on that player's rope.
+    let is_drift = |&key: &u64| forts::key_of(key).is_some_and(adrift::is_named);
+    let sector = PLAN.named(place).map(|(key, _)| key).filter(|_| is_flying && keys.iter().any(is_drift));
+    for (to, own) in asked[asks..].iter_mut().zip(sector.into_iter().flat_map(adrift::theirs)) {
+        *to = own;
+        asks += 1;
     }
     let (asked, own) = (&asked[..asks], &own[..others]);
     // What this PC told about one of them is done first, or it would come behind the answer.
@@ -365,7 +372,7 @@ fn is_asking() -> bool {
 }
 
 /// Whose PC tells the live `ship` in a sector that flies, by the slot; 0: its owner's, as every other ship.
-fn teller(ship: Address) -> u32 {
+pub(super) fn teller(ship: Address) -> u32 {
     whose_word(jumps::aboard(ship), level::pilot_of(ship), view_points::local_slot_now())
 }
 
@@ -425,6 +432,9 @@ fn post(due: &Due, tick: u64) {
     let sent = pieces::post_part(records::AGAIN, tick, about, |room| {
         if let Some(sector) = wounds::key_of(due.ship) {
             return wounds::write(room, sector);
+        }
+        if let Some(load) = adrift::load_of(due.ship) {
+            return adrift::write_load(room, load);
         }
         match forts::key_of(due.ship) {
             Some(sector) if adrift::is_named(sector) => adrift::write(room, sector),

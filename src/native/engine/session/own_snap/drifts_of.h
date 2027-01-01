@@ -22,6 +22,8 @@
  * other steps than its owner's, which counts for nothing while the sector has an owner; when it is handed over, every PC
  * lets it look in the same ones (perf/sector_owner/missiles.rs).
  * A wreck that something else moves here than at its owner gets what it has there (glides_of.h).
+ * A cube of scrap drifts by the second formula inside of another mover, which is not one of these: the one inside is read and
+ * written (join_mover, MEASURED there).
  * Not covered: any other thing of that kind, and a missile that flies up to a speed of its own (U::TargetSpeedController).
  * They are counted as apart, as before.
  * Included by drives_of.h. */
@@ -60,16 +62,18 @@ static int own_snap_drift_kind(uint32_t kind) {
            kind == X4_RVA_LINEAR_ACCELERATION_CONTROLLER_VTABLE;
 }
 
-/* What moves `object`, and its table into `table`; NULL: nothing does, or it could not be read. */
+/* What moves `object`, the mover inside when one of these three is inside of another one, and its table into `table`; NULL: nothing
+ * does, or it could not be read. */
 static unsigned char *own_snap_mover(const unsigned char *object, uintptr_t *table) {
     unsigned char *controller = NULL;
     uintptr_t is = 0;
-    return join_read(object, &is, 8) &&
-                           (world_class_flags(is) & (0x80000000u | OWN_SNAP_CLASS_MOVES)) == OWN_SNAP_CLASS_MOVES &&
-                           join_read(object + JOIN_CONTROLLER, &controller, 8) && controller &&
-                           join_read(controller, table, 8)
-                   ? controller
-                   : NULL;
+    if (!join_read(object, &is, 8) ||
+        (world_class_flags(is) & (0x80000000u | OWN_SNAP_CLASS_MOVES)) != OWN_SNAP_CLASS_MOVES ||
+        !join_read(object + JOIN_CONTROLLER, &controller, 8) || !controller) {
+        return NULL;
+    }
+    controller = join_mover(controller);
+    return join_read(controller, table, 8) ? controller : NULL;
 }
 
 /* The controller that lets `object` drift, its kind into `kind`; NULL: it does not drift. `ship`: OWN_SNAP_DRIFT_SHIP for the

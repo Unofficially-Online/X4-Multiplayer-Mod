@@ -3,14 +3,17 @@
 //! MEASURED (loop3k-places-0591, three PCs): a sector opened in 9,013. The sum of all docks (`docks=` of SECTOR_OWNER_SUMS) was
 //! unlike on one PC alone, which had owned it up to 8,174, and every other number alike: nobody was promised a dock, and nobody
 //! waited for one. In 9,015 a bay went to a ship from the store beside it on that PC, and to one from outside on the other two, and
-//! the game parted in 9,027. That the docks were why is not shown. In 16 games of these kits, that one with them, `docks=` was unlike
+//! the game parted in 9,027. What `books` says of a store that is a ship's own fits that; no game has shown it yet, and there it
+//! would have a line of `k`. In 16 games of these kits, that one with them, `docks=` was unlike
 //! at 6 of 2,918 openings, in four sectors: each time on the PC whose own the sector had been, up to that opening or once before.
 //! The sum says that a dock is set otherwise, and neither which one nor how.
 //!
 //! So behind the closing of the books in the step of an opening (`books::close_late`), and after each of `STEPS` steps:
 //! - `k` and the sector's key: each dock that is not at rest, and later each that is set otherwise than a step before. Its key, and
 //!   behind it what `Set::word` makes of it. If it belongs to somebody else than before, that ship's key a second time, a 1 far
-//!   before it (`WHOSE`), with the last 16 bits of the dock's key; the dock's own key there says that it is nobody's now;
+//!   before it (`WHOSE`), with the last 16 bits of the dock's key; the dock's own key there says that it is nobody's now.
+//!   A dock with a ship that is being built can be that ship's on the old owner's PC alone (MEASURED in saves), so the first bit
+//!   of its line may be unlike; that this does no harm is INFERENCE;
 //! - `j` and a station's or ship's key: who waits there, when its lists are others than a step before: each one's key, with the
 //!   number of the list in the first of four digits (1: wants in, 2: wants out, 3: is to come up) and its place there behind it;
 //! - `q` and a ship's key, for a script that asks a station to let it in: the station's key and X4's answer, 2 it has a dock, 3 it
@@ -50,6 +53,8 @@ pub(super) struct Set {
     pub(super) marks: [bool; 8],
     /// The events of `books::OF_A_DOCK` that wait for it.
     pub(super) events: [bool; 4],
+    /// It belongs to somebody while a ship lies in it: right for a dock with that ship, and never for a store.
+    pub(super) tied: bool,
 }
 
 /// Of `Set::marks`: it may let its ship down,
@@ -85,22 +90,24 @@ impl Set {
             berths::is_free(dock),
         ];
         let state = dock.offset(books::STATE).load_plain::<u32>();
-        (Self { state, marks, events: books::OF_A_DOCK.map(|kind| books::due(dock, kind).is_some()) }, whose)
+        let events = books::OF_A_DOCK.map(|kind| books::due(dock, kind).is_some());
+        (Self { state, marks, events, tied: !whose.is_null() && !lies.is_null() }, whose)
     }
 
     /// As every PC leaves a dock behind the closing of the books: about to do nothing, open, kept for nobody and promised to
-    /// nobody, and a ship in it may go down later.
+    /// nobody, and a ship in it may go down later. A store is no ship's own.
     pub(super) fn is_at_rest(self) -> bool {
         let is = |mark: usize| self.marks[mark];
         let goes_on = self.events[..3].contains(&true);
         self.state == books::RESTS
-            && !(is(SHUT) || is(KEPT) || is(BUILT) || is(PROMISED) || goes_on)
+            && !(is(SHUT) || is(KEPT) || is(BUILT) || is(PROMISED) || goes_on || is(STORE) && self.tied)
             && is(MAY_STORE) == (is(STORE) || !is(LIES))
     }
 
-    /// The four digits of a line: what it is about to do in the last three bits, the marks above it, the events above these.
+    /// The four digits of a line: what it is about to do in the last three bits, the marks above it, the events above these, and
+    /// in the first bit whether it is the own of somebody while a ship lies in it.
     pub(super) fn word(self) -> u16 {
-        let marks = self.marks.into_iter().chain(self.events);
+        let marks = self.marks.into_iter().chain(self.events).chain([self.tied]);
         marks.zip(3..).fold(self.state.min(7) as u16, |all, (is, at)| all | u16::from(is) << at)
     }
 }

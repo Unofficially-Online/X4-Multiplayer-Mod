@@ -2,7 +2,7 @@
 extern crate std;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::greetings::{AGAIN, ROOM, Way, forget, into, looks_at, notes, takes};
+use super::greetings::{AGAIN, ROOM, Way, forget, instead, into, is_behind, looks_at, notes, takes};
 
 /// Two tests share the list of those that wait.
 static ONE: Mutex<()> = Mutex::new(());
@@ -18,6 +18,31 @@ fn a_clock_is_set_as_x4_sets_it() {
     assert!((looks_at(now, 0) - now - 0.9).abs() < 1e-9);
     assert!((looks_at(now, u64::MAX) - now - 1.0).abs() < 1e-9);
     assert_ne!(looks_at(now, 7 << 40).to_bits(), looks_at(now, 9 << 50).to_bits(), "not all in one step");
+}
+
+/// THE FAULT, seated-0594, 6,691: the looker's animation ended on PC 2 in that very step, so X4 drew the time of the next look
+/// behind it. The word is the one of that person and step.
+#[test]
+fn a_look_behind_an_animation_is_followed_by_the_same_look() {
+    let (now, was, word) = (4_956.381_3, 4_956.35, 0x469f_1971_c2a8_fdce);
+    let [first, second] = [0.963_133_64, 0.923_309_96];
+    assert!(!is_behind(first, word), "PC 1: nothing was drawn before it");
+    assert!(is_behind(second, word), "PC 2");
+    assert!(first > 0.95 && second < 0.95, "19 steps later on PC 2, 20 on PC 1");
+    let next = |ahead: f64| instead(was, now + ahead, now, || 7 << 40);
+    assert_eq!(next(first), Some(looks_at(now, 7 << 40)));
+    assert_eq!(next(first), next(second));
+    assert_eq!(instead(was, was, now, || panic!("nobody is asked for")), None, "X4 did not look");
+}
+
+/// Whoever is to greet nobody for now keeps a minute and up to a half more, and nothing is said of what was drawn before.
+#[test]
+fn whoever_greets_nobody_waits_as_long_as_x4_has_it() {
+    for number in [0, 7 << 40, u64::MAX] {
+        let next = instead(10.0, 100.0 + 71.0, 100.0, || number).unwrap_or_default();
+        assert!((160.0..=190.0).contains(&next), "{next}");
+    }
+    assert!(!is_behind(71.0, 5));
 }
 
 /// THE FAULT, rope-0567-26walk, 6,861: the crew of 1e564 kept the clocks each PC had. A sector is gone through once

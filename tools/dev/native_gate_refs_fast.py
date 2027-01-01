@@ -502,6 +502,7 @@ def scan(save, objects, refs, look=None):
     del edges
 
     md = Md(s, reader.md, objects, refs)
+    s.md_text = reader.md
     md.missing, md.aside = set(), refs.Scan()   # aside: the loop's other findings of a script read for its cues alone
     for name in refs.CUE_TABLES:
         table = Cues(md.load)

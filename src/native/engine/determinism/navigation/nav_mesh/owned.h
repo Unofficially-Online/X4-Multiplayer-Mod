@@ -32,6 +32,13 @@
  * 6.7 in 2,061 and docks19-start1 6.1 in 2,072, and in none of them was the next plan taken in that step. READING: X4 keeps a plan
  * in its set until it is built, so as its sector opened it counted there as one of everybody's that waited behind itself.
  * One that hurries still has the join of its opening wait: the others have it already, and their people walk by it.
+ * THIS PC'S OWN IS LEFT OFF WHERE EVERYBODY'S COME BEHIND IT. In the step of a hand-over the plans of that sector wait behind the
+ * one this PC has in hand, and are to be taken in that step on every PC: the join waited for the one in hand. MEASURED (507 games
+ * of kits 0560 to 0594): in four it was a big station's, 338 or 390 tiles and 22 to 45 s of work, and the step stood 12.0 to 32.3
+ * seconds on the one PC. Now the thread makes no more of its tiles (some 0.1 s each), X4 frees what there is, and the plan is set
+ * aside to be made anew behind everybody's: nobody else knows of it, so it is each PC's own matter when it comes. NOT COVERED: a
+ * rebuild, whose boxes are out of X4's list by then, is waited for as before (none of the four was one; the longest took 24 s).
+ * plans_left= says how many were left off.
  * A SHIP THAT CAME OUT OF A SECTOR WITH AN OWNER has a plan there that one PC alone asked for, and no opening makes them the same: its
  * plans stay each PC's own wherever it flies, until a sector it is in opens (perf/sector_owner/plans_apart.rs).
  * NOT COVERED: a plan one PC has and another asks for only when the sector is everybody's again: with 'agreed' it waits for its
@@ -224,6 +231,7 @@ typedef struct {
     int is_shared; /* and every PC has asked for it, as that sector is about to be everybody's */
     int is_handed; /* it was taken as this PC's own, and its sector is handed over now, or open */
     int waits; /* it is known for one of an owned sector, and one of everybody's waits behind it, or it hurries and is late */
+    int leaves; /* it is this PC's own alone: it is left off for the one behind it */
 } nmesh_asked;
 /* Under the lock: a plan is in flight that has its input, and waits to be built and released. */
 static int nmesh_in_flight_locked(void) {
@@ -232,7 +240,7 @@ static int nmesh_in_flight_locked(void) {
 }
 /* The join, without the lock: X4 and the sectors have locks of their own. */
 static nmesh_asked nmesh_ask(unsigned char *cache) {
-    nmesh_asked own = {0, 0, 0, 0, 0};
+    nmesh_asked own = {0, 0, 0, 0, 0, 0};
     EnterCriticalSection(&nmesh_lock);
     const int is_in_flight = nmesh_in_flight_locked(), is_judged = nmesh_b.judged, is_owned = nmesh_b.owned;
     const int is_shared = nmesh_b.shared;
@@ -257,6 +265,7 @@ static nmesh_asked nmesh_ask(unsigned char *cache) {
     const int is_late = what == NMESH_COMMON && (!is_shared || nmesh_is_hurried(id));
     /* One of a sector that is about to be everybody's holds up no other of that kind: they are taken one behind the other. */
     own.waits = is_late || (nmesh_common_waits && nmesh_common_waits(cache, what == NMESH_HANDED));
+    own.leaves = own.waits && !is_shared && what != NMESH_HANDED && what != NMESH_COMMON && nmesh_ask_call;
     return own;
 }
 /* Under the lock, in the join of step `tick`, with what it has `asked` just before: a plan of an owned sector is released now when
@@ -314,6 +323,8 @@ static int nmesh_owned_locked(uint64_t tick, const nmesh_asked *asked) {
     if (nmesh_b.owned && nmesh_b.release > tick &&
         ((is_built && (!nmesh_b.shared || hurries)) || asked->waits)) {
         nmesh_owned_first += !is_built;
+        /* One in a join: a second one would take the place of the first (nmesh_cut_id), and nobody would ask for that again. */
+        nmesh_b.is_left = !is_built && asked->leaves && nmesh_b.kind == NMESH_K_GENERATE && !nmesh_cut_id;
         nmesh_hurried_out += is_built && hurries;
         nmesh_b.release = tick;
         nmesh_b.k = tick > nmesh_b.take ? tick - nmesh_b.take : 1;

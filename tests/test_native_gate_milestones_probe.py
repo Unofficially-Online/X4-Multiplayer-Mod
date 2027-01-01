@@ -960,10 +960,12 @@ class MilestoneProbeTests(unittest.TestCase):
     def owners(self, whole='0', joins='0.0.0.'):
         """Sectors with an owner from now on (their records need more than one client's wire, so not from the start): a
         stand-in for their doors (op 22 'save:..', op 23 whole=)."""
-        self.lua.execute("local gate=package.loadlib('gate')();whole='" + whole + """';left=139;shut={};wakes={};lost=''
+        self.lua.execute("local gate=package.loadlib('gate')();whole='" + whole + """';left=139;shut={};wakes={};last={};lost=''
           X4LAN_CONFIG.native_gate_sector_owner={every=600,spread=true,lane=true}
           gate.own_snap=function(op,tick,text)
+            if op==22 and text=='save:last' then last[#last+1]=tick;return 'role=joins' end
             if op==22 then shut[#shut+1]=text..'@'..state.issued;return 'role=joins' end
+            if op==23 and text=='begun' then return 'people=812 us=40100' end
             if op==23 and text=='wakes' then wakes[#wakes+1]=tick;return 'role=wakes tick='..tick end
             if op==23 then return 'role=whole tick='..tick..' whole='..whole..' left='..left..' joins=""" + joins + """ far=1 took=812 full=5/4/3/2/1 longest=97' end
             if op==19 then return 'role=share sectors=0 far=1' end
@@ -1002,6 +1004,64 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(1601)   # the owners come back
         self.assertEqual(self.shut(), ['save:2@301', 'save:0@1601'])
 
+    def test_a_resync_is_not_dropped_for_a_players_save_that_waits(self):
+        """31 Dec, a test game: a player's save waited for the sectors, the Resync pressed meanwhile was dropped as
+        one_on_its_way, and no save named desync ever came. Now it waits as well; a second press is still served by the first."""
+        self.player_session()
+        self.owners()
+        self.to(100)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|quicksave|mine');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(500)
+        self.assertEqual(self.shut(), ['save:3@336'])
+        for age in (17, 18):
+            self.lua.execute(f"events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,{age})")
+            self.to(self.lua.eval("state.issued") + 40)
+        self.to(1000)
+        # The launcher lets a press go 30 s behind its step without a row of a save named desync: here is one, before that step.
+        said = [row for row in self.rows('PLAYER_SAVE') if rejoin.SAVE_PUT_OFF.search(row)]
+        due, _ = map(int, rejoin.SAVE_AGREED.search('\n'.join(self.rows('PLAYER_SAVE reached name=desync'))).groups())
+        self.assertEqual([rejoin.SAVE_PUT_OFF.search(row).group(1) for row in said], ['sectors'], self.rows('PLAYER_SAVE'))
+        self.assertLess(int(said[0].split(' at=')[1]), due)
+        dropped = self.rows('PLAYER_SAVE dropped')
+        self.assertEqual((len(dropped), ' name=desync ' in dropped[0]), (1, True), self.rows('PLAYER_SAVE'))   # the second press
+        self.assertEqual([one.split('@')[0] for one in self.shut()], ['save:3', 'save:2'], self.shut())
+        self.assertFalse(any(rejoin.SAVE_ARMED.search(row) for row in self.rows('PLAYER_SAVE')))
+        self.lua.execute("whole='1'")
+        made = set()
+        for tick in range(1001, 1500):
+            self.to(tick)
+            for call in list(self.lua.globals().calls.values()):
+                T = int(call.split(',')[0])
+                if T == tick and T not in made:
+                    made.add(T)
+                    self.lua.execute(f"save_text='done|{T}{DONE}'")
+        saved = self.rows('PLAYER_SAVE saved name=')
+        self.assertEqual(sorted(row.split(' name=')[1].split('-t')[0] for row in saved), ['desync', 'mine'], self.rows('PLAYER_SAVE'))
+        self.assertFalse(self.rows('GAVE_UP'))
+
+    def test_a_resync_behind_a_players_save_says_that_it_waits_for_player_1(self):
+        """The same with player 1 out in the suit, or dead: the player's save is looked at every 300 steps, or stays the first."""
+        for why in ('player1_in_suit', 'player1_dead'):
+            with self.subTest(why):
+                self.setUp()
+                self.player_session()
+                self.to(100)
+                if why == 'player1_dead':
+                    self.dead('3')
+                else:
+                    self.suit(True)
+                self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|quicksave|mine');events['X4LAN_Saves.RequestTime'](nil,10)")
+                self.to(500)
+                self.assertTrue(self.rows('PLAYER_SAVE postponed name=mine'), self.rows('PLAYER_SAVE'))
+                self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,17)")
+                self.to(1300)
+                due, _ = map(int, rejoin.SAVE_AGREED.search('\n'.join(self.rows('PLAYER_SAVE reached name=desync'))).groups())
+                said = [row for row in self.rows('PLAYER_SAVE') if rejoin.SAVE_PUT_OFF.search(row)]
+                self.assertTrue(said, self.rows('PLAYER_SAVE'))
+                self.assertEqual({rejoin.SAVE_PUT_OFF.search(row).group(1) for row in said}, {why})
+                self.assertLess(int(said[0].split(' at=')[1]), due)
+                self.assertFalse(self.rows('PLAYER_SAVE armed name=desync'))
+
     def test_a_resyncs_save_comes_later_when_nobody_can_say_that_all_is_done(self):
         """Somebody joined since the start: steps are waited for, and as many as before are left behind them."""
         self.player_session()
@@ -1037,10 +1097,26 @@ class MilestoneProbeTests(unittest.TestCase):
         wakes = list(self.lua.globals().wakes.values())
         self.assertEqual(len(wakes), 1, wakes)
         self.assertTrue(700 < wakes[0] < T, (wakes, T))
+        # Nobody plays on behind it: whoever has no script yet is to begin right before it (sector_owner/last_save.rs).
+        self.assertEqual(list(self.lua.globals().last.values()), wakes)
         self.to(T)
         self.lua.execute(f"save_text='done|{T}{DONE}'")
         self.to(T + 1)
         self.assertTrue(self.rows(f'PLAYER_SAVE saved name=host-left-t{T} tick={T}'), said)
+        self.assertTrue(self.rows(f'SECTOR_SAVES last name=host-left-t{T} people=812 us=40100 at='), self.rows('SECTOR_SAVES'))
+
+    def test_only_a_save_nobody_plays_on_behind_is_a_last_one(self):
+        """31 Dec (row 482): a Resync's is; a person's, the autosave's and the one a split makes by itself are not."""
+        for asked, last in (('desync|desync', 1), ('desync|desync-apart', 1), ('desync|desync-split', 0), ('quicksave|mine', 0)):
+            with self.subTest(asked=asked):
+                self.setUp()
+                self.player_session()
+                self.owners(whole='1')
+                self.to(100)
+                self.lua.execute(f"events['X4LAN_Saves.Request'](nil,'1|{asked}');events['X4LAN_Saves.RequestTime'](nil,10)")
+                self.to(500)
+                self.assertEqual(len(list(self.lua.globals().wakes.values())), 1, asked)
+                self.assertEqual(len(list(self.lua.globals().last.values())), last, asked)
 
     def test_a_save_x4_makes_already_is_made_before_the_one_of_those_whose_host_left(self):
         self.player_session()

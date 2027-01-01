@@ -1,7 +1,6 @@
 X4 ONLINE SERVER, @LABEL@, for X4 Online @VERSION@
-
 A PC that holds your game while nobody plays on it. Your friends come and go with the ordinary X4 Online @VERSION@:
-they install nothing new. The server is an X4 that draws nothing, so it needs no graphics card. This is a TEST version.
+they install nothing new. The server is an X4 that shows nothing, so it needs no graphics card. This is a TEST version.
 
 YOU NEED
 - Windows 10, 11 or Windows Server with its desktop, 64 bit, with 16 GB of memory, 6 processors and 60 GB of free disk. No
@@ -11,7 +10,7 @@ YOU NEED
   signed in there, and Steam lets an account play X4 on one PC at a time.
 
 SET IT UP
-1. Unpack this folder where you may write, for example C:\X4-Online-Server.
+1. Unpack this folder where you may write, such as C:\X4-Online-Server. Over test 1: STOP SERVER first, and the world stays.
 2. Close X4 on that PC, then start "START SERVER". (Windows may warn of an unknown publisher: More info, Run anyway. If its
    firewall asks, Cancel is fine: everything goes through our lobby server.) The first time it asks where X4 is, how many
    friends, one company for all or a company each, which mods, a name, who may join, and whether problem reports are sent.
@@ -20,7 +19,7 @@ SET IT UP
 
 EVERY DAY
 - "FRESH START" every 6 to 8 hours with 16 GB of memory, once a day with 32 GB. X4 takes up to 1 GB more each hour, and only
-  a new start gives it back. It saves, ends and starts again in about 4 minutes, with the same join code.
+  a new start gives it back. It saves, ends and starts again in 4 to 6 minutes, same join code.
 - "STOP SERVER" saves and ends: tell your friends first. "START SERVER" goes on; after more than 2 minutes with a new code.
 - "SETTINGS" asks the questions again, shows who holds which place, and lets one go. "NEW GAME" (close X4 first) begins
   another world with the companies and mods chosen there; the old one stays in its saves.
@@ -31,12 +30,14 @@ GOOD TO KNOW
 - Nobody presses Resync at a server. A friend whose page asks for it, or whose line was cut, leaves and presses Join again.
 - The world goes on while nobody is there: factions fight, stations trade, missions run out. The ship you sat in cannot be
   destroyed while you are away, but only from the next common load on. Your other ships and stations are not protected.
-- The game saves itself every 15 minutes. If X4 crashes, the server starts it again; if Windows does, press START SERVER.
+- It saves every 15 minutes. After a crash of X4 or a lost line it goes on by itself; after one of Windows press START SERVER.
 - A join makes everybody load together once: 2 to 5 minutes. A dead line holds all up 30 seconds, while loading 3 minutes.
 - A friend's place stays theirs, known by their name (keep it). New friends get places nobody has played, seven people in
-  all; then let one go in SETTINGS: the next new friend gets its ship and all else it has.
-- Mods: into X4's extensions folder there before NEW GAME (GOG: copied from a PC that has the mod). Every friend needs the
-  same files. Best are mods that add ships or wares; those that work for "the player" do little: nobody sits at the server.
+  all; then let one go in SETTINGS. That gives it away: its ship, or its whole company, is the next new friend's from then on.
+- Mods: into X4's extensions folder there before NEW GAME; every friend needs the same files. Best are mods that add ships or
+  wares; those that work for "the player" do little: nobody sits at the server.
+- DLC: a world keeps the DLCs X4 has there at NEW GAME, and every friend needs them all. A friend may pick a start while
+  waiting; its story comes along. Without DLC only The Untested Explorer and The Dedicated Warrior work, other picks do not.
 - Saves and logs lie in app\repo\.local\runs; old ones go by themselves, never saves made by hand. Your X4 folder stays as is.
 
 HOW MUCH OF THIS IS SHOWN
@@ -56,5 +57,4 @@ X4 has to be in a CrossOver bottle, up to date; it need not show a picture there
 TAKE IT AWAY
 STOP SERVER (it also clears x4ls-lanes\c7 on X4's drive), then delete this folder and Documents\Egosoft\X4\45857 (Mac: also
 C:\X4-Online-Server in the bottle). If x4ls-lanes\c7 stays, START and STOP once more; no script: it links into X4's folders.
-
 An unofficial fan project, not affiliated with or supported by Egosoft. No file of X4 is in this package.

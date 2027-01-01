@@ -23,6 +23,7 @@
 //! A ship on a super highway is in no sector either, but it lies in the world: a cluster is above it. What falls out of it falls
 //! as ever, by shared numbers, for every PC works such a highway out (`lies`).
 //! A test's log names each rock that breaks, and all else out of which something falls by shared numbers (`note`).
+//! WHAT A HIT BREAKS OFF A CRYSTAL in such a sector falls on every PC, by a record: `chipped`.
 //! Not covered: why the rock broke on one PC alone, or ends once more on one alone: whoever listens hears of that end there only.
 //! What X4 tells of the pieces while a mission's script breaks the thing: it is
 //! heard as that script's word, as before (`events::raised_by`). And what falls out of a ship's or a station's hold: X4 has other
@@ -38,7 +39,9 @@ use x4::{Address, Cell, Row, gate, image, lockstep};
 use super::attention::chain;
 use super::events::{VALUES, count};
 use super::wrote::{self, Things};
-use super::{Decides, asks, decides, known, laid_out, leave, let_fall, local, region_things};
+use super::{
+    Decides, asks, broken_ore, chipped, decides, known, laid_out, leave, let_fall, local, region_things,
+};
 use crate::determinism::scripts::md::script_rng::{self, Running};
 
 /// X4 rolls what falls out of a thing, and makes it: the thing, what for (1: it ends, 2: it was hit, 5: a script says so), who
@@ -148,6 +151,9 @@ extern "C" fn falls(victim: Address, why: u32, whom: Address, forced: u8) {
     if asks::wanted() {
         note(victim, sector, [why, forced.into(), may.into(), how as u32, who as u32]);
     }
+    if why == chipped::HIT && matches!(how, How::Own | How::Put) && chipped::hit(victim, who) {
+        return;
+    }
     match how {
         How::Nothing => run(),
         How::Nowhere => count(&NOWHERE),
@@ -155,17 +161,25 @@ extern "C" fn falls(victim: Address, why: u32, whom: Address, forced: u8) {
             count(&COMMON);
             let sum = lockstep::seed(SUM.load(Relaxed), gate::tick(), name_of(victim), why.into(), sector, 0);
             SUM.store(sum, Relaxed);
-            run();
+            broken_ore::breaks(victim, why, false, run);
         }
         How::Own => {
             count(&OWN);
-            run();
+            broken_ore::breaks(victim, why, true, run);
         }
         How::Put => {
             count(&OWN);
             count(&PUT);
+            let run = || broken_ore::breaks(victim, why, true, run);
             let_fall::out_of(victim, why, || local::of_thing(victim.value(), run));
         }
+    }
+}
+
+/// X4's own function, for a thing out of which something is to fall by a record: see `FallsFn`.
+pub(super) fn x4s(victim: Address, why: u32, whom: Address, forced: u8) {
+    if let Some(x4s) = X4S_OWN.get() {
+        x4s(victim, why, whom, forced);
     }
 }
 

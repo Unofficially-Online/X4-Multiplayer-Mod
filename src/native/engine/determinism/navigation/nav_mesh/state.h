@@ -72,6 +72,7 @@ static uint64_t nmesh_owned_builds, nmesh_owned_first;
 static uint64_t nmesh_shared_builds, nmesh_shared_late;
 /* Plans one PC had in hand as its own when their sector was handed over or opened: agreed on from that step on (owned.h). */
 static uint64_t nmesh_handed;
+static uint64_t nmesh_cuts; /* this PC's own that were left off, and are made anew (owned.h) */
 /* Whose turn it is (in_turn.h), under the lock: everybody's plans are under way (`common_run`), or they wait
  * since the step `shut` (0: they do not) until every PC has said that it has none in hand (`opens`). */
 static int nmesh_common_run, nmesh_opens;

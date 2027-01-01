@@ -1,5 +1,5 @@
 //! What a test's line says of a gun and of what else moves on a ship.
-use super::homeward::{IN_PLACE, NO_JOINTS};
+use super::homeward::{AT_REST, IN_PLACE, NO_JOINTS};
 use super::swivels::words;
 
 /// A gun at rest that plays nothing is another one than a gun X4 has made no joints for, or whose joints are on their way.
@@ -23,4 +23,5 @@ fn what_began_later_is_in_the_second_word() {
     assert_ne!(own[1], later[1]);
     assert_ne!(own[0], words(Some(IN_PLACE), false, Some([1, 8, 6]))[0]);
     assert_ne!(words(Some(77), false, None)[1], words(Some(78), false, None)[1]);
+    assert_eq!(words(Some(AT_REST), false, None), words(Some(IN_PLACE), false, None), "at rest is at rest");
 }

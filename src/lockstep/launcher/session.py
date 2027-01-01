@@ -916,7 +916,7 @@ def client_tail(arm_at=None, checkpoint_at=None, relay_host=None, adaptive=False
         tail += adaptive_tail(tick_dynamic=tick_dynamic)
     elif window:
         tail += window_tail(window)
-    return tail + test_desync_tail() + test_script_tail() + test_restart_tail() + parked_tail()
+    return tail + test_desync_tail() + test_sides_tail() + test_script_tail() + test_restart_tail() + parked_tail()
 
 
 def log_rows_line(overlay):
@@ -945,7 +945,7 @@ def phase_rows_line(overlay):
     return '' if own else 'X4LAN_CONFIG.native_gate_phase_summary = true\n'
 
 
-TEST_DESYNC = re.compile(r'([1-8]):(\d{1,7})(:world|:once)?')
+TEST_DESYNC = re.compile(r'([1-8]):(\d{1,7})(:world|:once|:ship)?')
 PARKED = re.compile(r'([1-8])(?::(\d{1,4}))?')
 
 
@@ -965,7 +965,8 @@ def parked_tail(text=None):
 
 
 def test_desync_tail(text=None):
-    """Test only. X4LS_TEST_DESYNC='K:T' or 'K:T:world' splits client K from step T onward. 'K:T:once' differs only at T
+    """Test only. X4LS_TEST_DESYNC='K:T' or 'K:T:world' splits client K from step T onward. 'K:T:once' differs only at T.
+    'K:T:ship' only moves player 1's ship (and makes a scout) on client K at T: the check then parts by the ship itself
     (native_gate_test_desync, docs/NETPLAY.md "The desync report"); every client of the session gets the same line and
     only client K acts on it. '' without it."""
     text = (os.environ.get('X4LS_TEST_DESYNC', '') if text is None else text).strip()
@@ -973,9 +974,16 @@ def test_desync_tail(text=None):
         return ''
     found = TEST_DESYNC.fullmatch(text)
     if not found:
-        raise SystemExit(f"X4LS_TEST_DESYNC must be 'slot:step', 'slot:step:once' or 'slot:step:world', got {text!r}")
-    mode = {None: '', ':world': ', world = true', ':once': ', once = true'}[found.group(3)]
+        raise SystemExit(f"X4LS_TEST_DESYNC must be 'slot:step', 'slot:step:once', 'slot:step:ship' or 'slot:step:world', got {text!r}")
+    mode = {None: '', ':world': ', world = true', ':once': ', once = true',
+            ':ship': ', ship = true'}[found.group(3)]
     return f'X4LAN_CONFIG.native_gate_test_desync = {{slot = {found.group(1)}, tick = {found.group(2)}{mode}}}\n'
+
+
+def test_sides_tail():
+    """Test only. X4LS_TEST_SIDES=hear on one player's launcher: that PC as if its player had turned the automatic reports off
+    (report.sides_line; a test rig's launcher sends none, whatever its player's file says). '' without it."""
+    return "X4LAN_CONFIG.native_gate_split_sides = 'hear'\n" if os.environ.get('X4LS_TEST_SIDES') == 'hear' else ''
 
 
 def test_script_tail(text=None):

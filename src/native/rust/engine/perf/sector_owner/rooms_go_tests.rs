@@ -2,7 +2,7 @@
 use super::Decides::{Elsewhere, Everyone, Here};
 use super::passing::names_at;
 use super::records::{DOORS, ROOMS};
-use super::rooms_go::{Fate, fate, may_go};
+use super::rooms_go::{Fate, fate, may_go, with};
 
 /// THE FAULT: a ship crossed in a record, and the PCs its player's view did not count on ended its rooms alone.
 #[test]
@@ -52,4 +52,18 @@ fn rooms_are_told_behind_their_event() {
 fn their_record_names_both_and_has_one_door() {
     assert_eq!(names_at(ROOMS), Some(0b11));
     assert_eq!(DOORS.iter().filter(|door| (door.first..=door.last).contains(&ROOMS)).count(), 1);
+}
+
+/// Row 490's witness: two ships left in one step are the same in either order, and rooms that went on one PC alone show, as do
+/// those that went there a step later.
+#[test]
+fn rooms_that_go_on_one_pc_alone_show_in_the_sum() {
+    let [first, second] = [(0x9_2dab, 0x77, 9_080), (0x1_7056, 0x78, 9_080)];
+    let all = |rooms: &[(u64, u64, u64)]| {
+        rooms.iter().fold(0, |sum, &(whole, inside, tick)| with(sum, whole, inside, tick))
+    };
+    assert_eq!(all(&[first, second]), all(&[second, first]));
+    assert_ne!(all(&[first, second]), all(&[first]));
+    assert_ne!(all(&[first]), all(&[(first.0, first.1, first.2 + 1)]));
+    assert_ne!(all(&[first]), 0);
 }

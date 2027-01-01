@@ -2,7 +2,7 @@
 extern crate std;
 use std::vec::Vec;
 
-use super::jumps::{Jump, again, goes, slots_of};
+use super::jumps::{Jump, again, goes, slots_of, teller};
 use super::leave::Leaving;
 
 /// THE FAULT (s73-busy and s76-busy, step 3,242): a script's warp put a player into an owned sector at once, and two steps
@@ -24,10 +24,21 @@ fn a_ship_that_is_moved_twice_ends_at_the_last_place() {
         crossing
     };
     assert_eq!(into(7).target(), 7);
-    let first = Jump { crossing: into(7), sector: 70, since: 100, slots: 1 };
+    let first = Jump { crossing: into(7), sector: 70, since: 100, slots: 1, asked: 0 };
     assert_eq!(again(first, Some(into(7)), 70), first, "a flight asks again");
     assert_eq!(again(first, Some(into(8)), 80), Jump { crossing: into(8), sector: 80, ..first });
     assert_eq!(again(first, None, 90), Jump::NONE, "it goes there now, and nothing waits");
+}
+
+/// Where a script put a ship is said by one PC: that of the lowest slot aboard that still plays. Its word counts for the put it was
+/// told for, and not for a later one or another ship.
+#[test]
+fn one_word_says_where_a_script_put_a_ship() {
+    assert_eq!([0b111, 0b110, 0b001].map(|there| teller(0b110, there)), [Some(2), Some(2), None]);
+    assert_eq!(teller(0b110, 0b101), Some(3), "slot 2 has left");
+    let put = Jump { crossing: Leaving::staying(0x99, 0), sector: 70, since: 100, slots: 1, asked: 120 };
+    assert!(put.is_for(120, 0x99) && !put.is_for(100, 0x99) && !put.is_for(120, 0x98));
+    assert!(!Jump { asked: 0, ..put }.is_for(0, 0x99), "its word is here");
 }
 
 /// A sector that is never handed over does not keep a player for ever.

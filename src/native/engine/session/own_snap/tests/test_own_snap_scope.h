@@ -105,6 +105,55 @@ typedef struct {
     unsigned nk;
 } test_osw_node;
 static test_osw_node test_osw[9];
+/* How hard two ships are to hit and since when is one number, whichever comes first; what is no ship has none. */
+static _Alignas(16) unsigned char test_hard_ship[3][0xb40];
+static void *test_hard_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x401u && runtime <= 0x403u ? test_hard_ship[runtime - 0x401u] : NULL;
+}
+static uint64_t test_hard_sum(const join_tables *t, float number, double since) {
+    memcpy(test_hard_ship[0] + JOIN_EVADE_VALUE, &number, 4);
+    memcpy(test_hard_ship[0] + JOIN_EVADE_AT, &since, 8);
+    return own_snap_hard_sum(t);
+}
+static void test_hard_ships(void) {
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    join_id_rec ids[3];
+    join_tables t;
+    memset(ids, 0, sizeof(ids));
+    memset(&t, 0, sizeof(t));
+    memset(test_hard_ship, 0, sizeof(test_hard_ship));
+    for (unsigned i = 0; i < 3; i++) {
+        const uintptr_t table = (uintptr_t)X4P(i == 2 ? 0x2b43330u : join_evade_vt[2]);
+        const float fresh = 1.0f;
+        const double never = -1.0;
+        ids[i].runtime = 0x401u + i;
+        ids[i].portable = 0x41u + i;
+        memcpy(test_hard_ship[i], &table, 8);
+        memcpy(test_hard_ship[i] + 8, &ids[i].runtime, 8);
+        memcpy(test_hard_ship[i] + JOIN_EVADE_VALUE, &fresh, 4);
+        memcpy(test_hard_ship[i] + JOIN_EVADE_AT, &never, 8);
+    }
+    join_world_find = test_hard_find;
+    join_world_map = test_hard_ship;
+    t.ids = ids;
+    t.nids = 3;
+    const uint64_t fresh = own_snap_hard_sum(&t), lifted = test_hard_sum(&t, 7.0f, -1.0);
+    const uint64_t asked = test_hard_sum(&t, 7.0f, 512.5), run_down = test_hard_sum(&t, 1.0f, 512.5);
+    assert(fresh && fresh != lifted && lifted != asked && asked != run_down && run_down != fresh);
+    memset(test_hard_ship[2] + JOIN_EVADE_VALUE, 0, 12); /* no ship */
+    assert(own_snap_hard_sum(&t) == run_down);
+    const join_id_rec first = ids[0];
+    ids[0] = ids[1];
+    ids[1] = first;
+    assert(own_snap_hard_sum(&t) == run_down);
+    t.nids = 0;
+    assert(!own_snap_hard_sum(&t));
+    join_world_find = find;
+    join_world_map = map;
+}
 static void *test_osw_find(void *map, uint64_t runtime, unsigned mode) {
     (void)map;
     (void)mode;
@@ -1193,36 +1242,125 @@ static void test_own_snap_boxes(void) {
     assert(!list.n);
     free(list.records);
 }
-/* What is left in a shield group when its last generator is shot down goes, and nothing else does. */
-static void test_own_snap_drained(void) {
-    static _Alignas(16) unsigned char group[3][0x100];
-    const unsigned char *list[3];
-    const double left = 250.0, hit = 4000.0, room = 500.0;
-    uint64_t most = 0;
-    memset(group, 0, sizeof(group));
-    for (unsigned i = 0; i < 3; i++) {
-        unsigned char *const g = group[i];
+/* What is left in a shield group when its last generator is shot down goes, and a group no part of its ship points to is full; no
+ * other is touched. The ship 0x601, whose list has all of them, a part of it that was told, 0x701, and a generator without a
+ * name, 0x602. */
+enum { TEST_DRY, TEST_DRY_HELD, TEST_HELD, TEST_LOOSE, TEST_NAMELESS, TEST_NO_RATE, TEST_GROUPS };
+static _Alignas(16) unsigned char test_drained_group[TEST_GROUPS][0x100];
+static const unsigned char *test_drained_list[TEST_GROUPS];
+static unsigned char test_drained_things[3][0x700];
+static const double test_drained_left = 250.0, test_drained_hit = 4000.0, test_drained_room = 500.0;
+static void *test_drained_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x601 && runtime <= 0x602 ? test_drained_things[runtime - 0x601]
+           : runtime == 0x701                   ? test_drained_things[2]
+                                                : NULL;
+}
+static void test_drained_make(void) {
+    static const uint64_t runtimes[3] = {0x601, 0x602, 0x701}, nameless = 0x602;
+    static const unsigned holds[3] = {TEST_HELD, TEST_NAMELESS, TEST_DRY_HELD};
+    const uintptr_t vtable = 0x1050, list[2] = {(uintptr_t)test_drained_list, (uintptr_t)(test_drained_list + TEST_GROUPS)};
+    const uintptr_t generators[2] = {(uintptr_t)&nameless, (uintptr_t)(&nameless + 1)};
+    const float rate = 10.0f, factor = 1.0f;
+    memset(test_drained_group, 0, sizeof(test_drained_group));
+    memset(test_drained_things, 0, sizeof(test_drained_things));
+    for (unsigned i = 0; i < TEST_GROUPS; i++) {
+        unsigned char *const g = test_drained_group[i];
         *(void **)(g + JOIN_SHIELD_SOURCE) = X4P(JOIN_SHIELD_SOURCE_VT);
         memcpy(g + JOIN_SHIELD_SOURCE + 8, &(unsigned char *){g}, 8);
-        list[i] = g;
+        memcpy(g + JOIN_SHIELD_VALUE, &test_drained_left, 8);
+        memcpy(g + JOIN_SHIELD_CHANGED, &test_drained_hit, 8);
+        memcpy(g + JOIN_SHIELD_FACTOR, &factor, 4);
+        if (i != TEST_DRY && i != TEST_DRY_HELD) {
+            memcpy(g + JOIN_SHIELD_MAX, &test_drained_room, 8);
+        }
+        if (i != TEST_NO_RATE) {
+            memcpy(g + JOIN_SHIELD_RATE, &rate, 4);
+        }
+        test_drained_list[i] = g;
     }
-    memcpy(group[0] + JOIN_SHIELD_VALUE, &left, 8);
-    memcpy(group[0] + JOIN_SHIELD_CHANGED, &hit, 8);
-    memcpy(group[2], group[0], sizeof(group[0])); /* the same with a generator that works */
-    memcpy(group[2] + JOIN_SHIELD_SOURCE + 8, &(unsigned char *){group[2]}, 8);
-    memcpy(group[2] + JOIN_SHIELD_MAX, &room, 8);
-    const uintptr_t first = (uintptr_t)list;
-    assert(own_snap_drains(first, first + sizeof(list)) == 1);
+    memcpy(test_drained_group[TEST_NAMELESS] + JOIN_SHIELD_BEGIN, generators, 16);
     for (unsigned i = 0; i < 3; i++) {
-        double has[2];
-        memcpy(&has[0], group[i] + JOIN_SHIELD_VALUE, 8);
-        memcpy(&has[1], group[i] + JOIN_SHIELD_CHANGED, 8);
-        assert(has[0] == (i == 2 ? left : 0.0) && has[1] == (i == 2 ? hit : 0.0));
+        memcpy(test_drained_things[i], &vtable, 8);
+        memcpy(test_drained_things[i] + 8, &runtimes[i], 8);
+        memcpy(test_drained_things[i] + JOIN_SHIELD_GROUP, &test_drained_list[holds[i]], 8);
     }
-    assert(!own_snap_drains(first, first + sizeof(list))); /* once */
+    memcpy(test_drained_things[0] + JOIN_SHGR_LIST, list, 16);
+}
+/* The group `which` has `value`, since `changed`. */
+static int test_drained_has(unsigned which, double value, double changed) {
+    double has[2];
+    memcpy(&has[0], test_drained_group[which] + JOIN_SHIELD_VALUE, 8);
+    memcpy(&has[1], test_drained_group[which] + JOIN_SHIELD_CHANGED, 8);
+    return has[0] == value && has[1] == changed;
+}
+static int test_drained_stays(unsigned which) {
+    return test_drained_has(which, test_drained_left, test_drained_hit);
+}
+static void test_own_snap_drained(void) {
+    const join_find_fn find = join_world_find;
+    const uintptr_t kind = join_need_vt;
+    const int zones_on = own_snap_zones_on, want = own_snap_loose_want;
+    __typeof__(view_points) views;
+    uintptr_t told[2] = {(uintptr_t)test_drained_group[TEST_HELD], (uintptr_t)test_drained_group[TEST_DRY_HELD]};
+    const own_snap_groups held = {told, 2};
+    const uintptr_t first = (uintptr_t)test_drained_list, end = first + sizeof(test_drained_list);
+    uint64_t put[2] = {0, 0}, most = 0;
+    join_health_rec hulls[2];
+    join_tables t;
+    memcpy(views, view_points, sizeof(views));
+    memset(view_points, 0, sizeof(view_points));
+    memset(hulls, 0, sizeof(hulls));
+    hulls[0].portable = 0x31;
+    hulls[1].portable = 0x41;
+    memset(&t, 0, sizeof(t));
+    t.health = hulls;
+    t.nhealth = 2;
+    join_world_find = test_drained_find;
+    join_need_vt = 0x1050;
+    own_snap_loose_want = 1;
+    /* sectors have no owners: nothing is touched */
+    test_drained_make();
+    own_snap_zones_on = 0;
+    own_snap_drained_rest(&t);
+    for (unsigned i = 0; i < TEST_GROUPS; i++) {
+        assert(test_drained_stays(i));
+    }
+    /* THE FAULT: the table a put is taken in with has records and no ids, so none was ever emptied */
+    own_snap_zones_on = 1;
+    assert(!t.nids);
+    own_snap_drained_rest(&t);
+    assert(test_drained_has(TEST_DRY, 0.0, 0.0) && test_drained_has(TEST_DRY_HELD, 0.0, 0.0));
+    /* and one with a generator that works, to which nothing points: full, or empty where nothing comes back */
+    assert(test_drained_has(TEST_LOOSE, test_drained_room, 0.0) && test_drained_has(TEST_NO_RATE, 0.0, 0.0));
+    /* what a part that was told, or its own generator, points to stays */
+    assert(test_drained_stays(TEST_HELD) && test_drained_stays(TEST_NAMELESS));
+    /* they are counted apart, and once */
+    test_drained_make();
+    own_snap_drains(first, end, &held, 0, put);
+    assert(put[0] == 2 && put[1] == 2);
+    own_snap_drains(first, end, &held, 0, put);
+    assert(put[0] == 2 && put[1] == 2);
+    /* a player's ship keeps what a part still has, though its generators are shot down, but not what nobody can hit */
+    test_drained_make();
+    memset(put, 0, sizeof(put));
+    own_snap_drains(first, end, &held, 1, put);
+    assert(put[0] == 1 && put[1] == 2 && test_drained_stays(TEST_DRY_HELD) && test_drained_has(TEST_DRY, 0.0, 0.0));
+    /* X4MP_LOOSE_SHIELDS=0, the counter-proof: those without a generator alone */
+    own_snap_loose_want = 0;
+    test_drained_make();
+    memset(put, 0, sizeof(put));
+    own_snap_drains(first, end, &held, 0, put);
+    assert(put[0] == 2 && !put[1] && test_drained_stays(TEST_LOOSE) && test_drained_stays(TEST_NO_RATE));
     assert(own_snap_is_drained(most));
-    memcpy(&most, &room, 8);
+    memcpy(&most, &test_drained_room, 8);
     assert(!own_snap_is_drained(most));
+    own_snap_loose_want = want;
+    own_snap_zones_on = zones_on;
+    join_need_vt = kind;
+    join_world_find = find;
+    memcpy(view_points, views, sizeof(views));
 }
 /* The same name is the same in a sum, whatever number it has on this PC, and another name is another one. */
 static void test_own_snap_shield_names(void) {
@@ -2243,6 +2381,92 @@ static void test_osd_post(void *source, void *event, double time, char immediate
 }
 static void *test_osd_alloc(size_t size) {
     return malloc(size);
+}
+/* A cube of scrap (join_world/health.h, join_mover): what lets it drift is inside of another mover, which only makes it small. */
+static void test_own_snap_cubes(void) {
+    unsigned char *const thing = test_osw[8].o;
+    const uintptr_t is_thing = 0x1088, slows = (uintptr_t)X4P(X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE),
+                    small = (uintptr_t)X4P(0x2c3e8f8u); /* U::ScaleController's table */
+    static unsigned char owners[0xb0], mine[0xb0], around[0x100], as_was[0x100];
+    unsigned char *const theirs = owners, *const here = mine, *const shell = around, *const nothing = NULL;
+    unsigned char *const inside = around + X4_OFF_NESTABLE_MOVEMENT_CONTROLLER_INSIDE;
+    unsigned char was[8], place[8];
+    const int zones_on = own_snap_zones_on, want = join_movers_want;
+    const unsigned classes = world_class_count;
+    const uint64_t taken = own_snap_drifts_taken;
+    uint32_t kind = 0, ship = 0;
+    for (unsigned i = 8; i < sizeof(owners); i++) {
+        owners[i] = (unsigned char)(3u * i + 1u);
+        mine[i] = (unsigned char)(5u * i + 2u);
+    }
+    memcpy(owners, &slows, 8);
+    memcpy(mine, &slows, 8);
+    memset(around, 0x77, sizeof(around));
+    memcpy(around, &small, 8);
+    /* what each of the two answers by when it is asked where the thing is */
+    void **const answers[2] = {(void **)(slows + 0x30), (void **)(small + 0x30)};
+    void *const answered[2] = {*answers[0], *answers[1]};
+    *answers[0] = X4P(JOIN_POSE_GETTER_LINEARD);
+    *answers[1] = X4P(X4_RVA_NESTABLE_MOVEMENT_CONTROLLER_POSE_AT_TIME);
+    memcpy(was, thing, 8);
+    memcpy(place, thing + JOIN_CONTROLLER, 8);
+    memcpy(thing, &is_thing, 8);
+    memcpy(thing + JOIN_CONTROLLER, &shell, 8);
+    world_classes[world_class_count++] = (world_class_cache){is_thing, OWN_SNAP_CLASS_MOVES};
+    own_snap_drive_class = test_osd_class;
+    own_snap_zones_on = 1;
+    join_id_rec id = {0x701, 0x41, WORLD_KEY_SAVED, 0};
+    join_pose_rec pose;
+    join_tables t;
+    memset(&t, 0, sizeof(t));
+    memset(&pose, 0, sizeof(pose));
+    t.ids = &id;
+    t.nids = 1;
+    const uint64_t told = 0x41;
+    own_snap_drive_rec out;
+    memcpy(inside, &theirs, 8);
+    /* THE FAULT: the outer one is none of those a turn knows, and its owner told nothing */
+    join_movers_want = 0;
+    assert(!own_snap_drives_tell(&t, &told, 1, OWN_SNAP_DRIFTS, &out) && !own_snap_drift(thing, &kind, &ship));
+    /* the one inside is told, with the place where it began */
+    join_movers_want = 1;
+    assert(join_mover(shell) == theirs && join_mover(theirs) == theirs && !join_mover(nothing));
+    assert(own_snap_drives_tell(&t, &told, 1, OWN_SNAP_DRIFTS, &out) == 1 && out.key == 0x41);
+    assert(own_snap_drift(thing, &kind, &ship) == theirs && kind == X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE && !ship);
+    pose.portable = 0x41;
+    assert(join_pose_form(join_mover(shell), &pose.kind) == 3 && pose.kind == kind);
+    pose.form = 3;
+    assert(join_pose_lanes(join_mover(shell), 3, pose.xyz));
+    t.pose = &pose;
+    t.npose = 1;
+    /* and goes into the one inside here; what makes it small stays as it is */
+    memcpy(inside, &here, 8);
+    memcpy(as_was, around, sizeof(around));
+    own_snap_drifts_place(&t);
+    own_snap_drives_put(&out, 1, NULL);
+    for (unsigned line = 0; line < 4; line++) {
+        const size_t at = OWN_SNAP_DRIFT_FROM + (size_t)16 * line;
+        assert(!memcmp(mine + at, owners + at, 12));
+    }
+    assert(!memcmp(mine + OWN_SNAP_DRIFT_BEGUN, owners + OWN_SNAP_DRIFT_BEGUN, 8) &&
+           !memcmp(mine + OWN_SNAP_DRIFT_SPEED, owners + OWN_SNAP_DRIFT_SPEED, 12) &&
+           !memcmp(mine + OWN_SNAP_DRIFT_LASTS, owners + OWN_SNAP_DRIFT_LASTS, 9) &&
+           own_snap_drifts_taken == taken + 1 && !memcmp(around, as_was, sizeof(around)));
+    /* with nothing inside it is what it is, and so is one with itself inside */
+    memcpy(inside, &nothing, 8);
+    assert(join_mover(shell) == shell && !own_snap_drift(thing, &kind, &ship));
+    memcpy(inside, &shell, 8);
+    assert(join_mover(shell) == shell);
+    *answers[0] = answered[0];
+    *answers[1] = answered[1];
+    memcpy(thing, was, 8);
+    memcpy(thing + JOIN_CONTROLLER, place, 8);
+    world_class_count = classes;
+    memset(&own_snap_dr, 0, sizeof(own_snap_dr));
+    own_snap_drive_class = own_snap_is_class;
+    own_snap_zones_on = zones_on;
+    join_movers_want = want;
+    own_snap_drifts_taken = taken;
 }
 /* What drifts (own_snap/drifts_of.h): the object 0x41 of the walk's world is a crate that was dropped. */
 static void test_own_snap_drifts(void) {
@@ -4512,6 +4736,10 @@ static void test_own_snap_halts(void) {
     memset(ship + X4_OFF_OBJECT_INFLUENCES, 0, 8);
     assert(!own_snap_halt_of(5, ship, &r) && own_snap_halt_opens(ship, 0) == 1 && own_snap_halt_of(5, ship, &r) &&
            !r.is_kept && own_snap_halts_taken == before);
+    /* a test keeps one from travelling that nobody hit, and its opening ends that */
+    own_snap_halt_keeps(ship, 660.0, 10.0);
+    assert(own_snap_halt_began(ship) == 660.0 && own_snap_halt_number(ship, 669.0) && !own_snap_halt_number(ship, 670.0));
+    assert(own_snap_halt_opens(ship, 0) == 2 && own_snap_halt_began(ship) == -1.0 && own_snap_halts_taken == before);
     memset(ship, 0, 8);
     assert(!own_snap_halt_put(ship, &sent) && !own_snap_halt_opens(ship, 0) && !own_snap_halt_number(ship, 0.0));
     join_flight_alloc = allocates;
@@ -5063,11 +5291,15 @@ static void test_own_snap_drives(void) {
     own_snap_hit_rec hit;
     const uint64_t by = 0x600, no_more = 0x999, nobody = 0;
     const double attacked[3] = {512.5, 512.5, -1.0}, not_yet[3] = {-1.0, -1.0, -1.0};
+    const double on_purpose[3] = {-1.0, -1.0, 512.5};
     const uint32_t method = 7;
     uint64_t foes = 1;
     assert(!own_snap_drives_tell(&t, NULL, 3, OWN_SNAP_HITS, hits) && !own_snap_hits_sum(&t, &foes) && !foes);
     memcpy(engine + JOIN_ATTK_TIMES, not_yet, 24);
     assert(!own_snap_drives_tell(&t, NULL, 3, OWN_SNAP_HITS, hits));
+    /* on purpose alone: each PC's own, so it is told, and no part of the number that must be alike */
+    memcpy(engine + JOIN_ATTK_TIMES, on_purpose, 24);
+    assert(own_snap_drives_tell(&t, NULL, 3, OWN_SNAP_HITS, hits) == 1 && !own_snap_hits_sum(&t, &foes) && foes);
     memcpy(engine + JOIN_ATTK_TIMES, attacked, 24);
     memcpy(engine + JOIN_ATTK_ATTACKER, &no_more, 8);
     memcpy(engine + OWN_SNAP_HIT_SHIP, &by, 8);
@@ -5097,6 +5329,7 @@ static void test_own_snap_drives(void) {
     assert(own_snap_dr.absent == 1 && !memcmp(engine + JOIN_ATTK_TIMES, not_yet, 24));
     memset(engine + JOIN_ATTK_ATTACKER, 0, 0x30);
     own_snap_hits_taken = hits_taken;
+    test_hard_ships();
     /* THE FAULT: somebody asked on one PC what a ship without an autopilot can do, and its engine kept the moment. With one it
      * is worked out in the same steps everywhere, and the moment counts; the factor always does */
     unsigned char *const pilot = test_osb_agent, *const wheel = test_osb_wheel;
@@ -5772,6 +6005,11 @@ static void test_own_snap_sums(void) {
     assert(!strcmp(row, "a pose=00000003"));
     own_snap_sum_put(row, sizeof(row), "longername", 1); /* no room: cut, and nothing behind it is touched */
     assert(strlen(row) == sizeof(row) - 1);
+    char staff[128] = "boxes=1";
+    own_snap_staff_row((const uint64_t[]){0x51, 3, 0x100000002ull, 0x53, 1500, 0}, staff, sizeof(staff));
+    assert(!strcmp(staff, "boxes=1 crew=00000051 crewmen=3 posts=00000003 labour=00000053 labourers=1500 coming=00000000"));
+    own_snap_staff_row((const uint64_t[OWN_SNAP_STAFF]){0}, row, sizeof(row)); /* no room */
+    assert(strlen(row) == sizeof(row) - 1);
     /* two PCs' record of one reserved place: what lay on X4's stack is out of it, the size beside it is not */
     join_resv_rec places[2];
     memset(places, 0, sizeof(places));
@@ -6146,6 +6384,7 @@ static void test_own_snap_walk(void) {
     test_own_snap_parks();
     test_own_snap_speed();
     test_own_snap_drifts();
+    test_own_snap_cubes();
     test_own_snap_loads();
     test_own_snap_missiles();
     test_own_snap_steers();

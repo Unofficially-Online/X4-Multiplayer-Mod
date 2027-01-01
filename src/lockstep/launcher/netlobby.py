@@ -1080,7 +1080,7 @@ class LobbyGame:
                 # the in-place switches, as every session of the release (the host's too): with them the probe of a kept
                 # X4 takes its next gate DLL copy (J4 14 Dec: without them the spent copy refused the join)
                 config += inplace_lines(int(getattr(self, 'inplace_left', 0) or 0))
-                config += foreign_lines(self, again=getattr(self, 'join_again', False))
+                config += foreign_lines(self, again=getattr(self, 'join_again', False)) + getattr(self, 'split_sides', '')
                 self.join_again = False
                 if mods.borrowed():
                     modoptions.plays_borrowed(profile.profile_dir(self.profile_id))
@@ -1572,6 +1572,12 @@ def own_chat_lines(o, profile_id, log):
     except (OSError, ValueError, SystemExit):
         told = ''
     return chat_key_lines(o, profile_id, log) + told
+
+
+def sides_line(flow):
+    """report.sides_line with this player's report settings."""
+    from . import report
+    return report.sides_line(getattr(flow, 'report_settings', None))
 
 
 def again_line(flow):
@@ -3105,6 +3111,7 @@ def play_awake(o, flow, lobby_game, start, relay, run_dir, log, arm_at, awakened
     log_from = log_size(lobby_game.log_path) if again else None   # a kept X4: the last round's rows are read already
     left = inplace_prepare(lobby_game, start, again, log)
     text += inplace_lines(left)
+    text += sides_line(flow)
     text += foreign_lines(lobby_game, again=again)   # fail-closed floor rebuild for reused or capture-kept X4
     if mods.borrowed():   # from here on X4 keeps the game's mod options in this profile, not the player's own
         modoptions.plays_borrowed(profile.profile_dir(lobby_game.profile_id))
@@ -3911,6 +3918,7 @@ class InPlaceJoin:
     def __init__(self, lobby_game, flow):
         self.game = lobby_game
         self.flow = flow
+        lobby_game.split_sides = sides_line(flow)   # for take_join's config
         self.view = lobby_game.view
         self.profile_id = lobby_game.profile_id
         self.proc = lobby_game.proc
@@ -3981,7 +3989,7 @@ def late_join(o, flow, lobby_game, start, log):
                                       client_hook=both(flow.client_line, watch.client_line) if watch else flow.client_line,
                                       rejoin=watch, own_settings=lobby.own_settings(o),
                                       profile_id=lobby_game.profile_id,   # its settings' profile, not slot k's
-                                      config_extra=inplace_lines(0))   # the in-place switches, as the host's session
+                                      config_extra=inplace_lines(0) + sides_line(flow))   # the in-place switches, as the host's session
     try:
         if running is not None:
             try:

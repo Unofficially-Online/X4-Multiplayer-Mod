@@ -567,6 +567,352 @@ function K.draws(p)
  return D
 end
 
+-- Both sides of a split in one log (native_gate_split_sides, ON BY DEFAULT). At the first unlike step each PC wrote only its
+-- own ships, so one player's report could not say which ship had parted: that took a second report, and often there is none.
+-- So each PC tells the others, behind the split and never before it: round 1, the sum of each part of the step's check and
+-- of each ship it looked at in that step; round 2, for the ships that are unlike (SIDES_SHIPS at most), their raw words in
+-- that step, in the one before and in a far ship's last look (64 steps before), and the marks of their last flight updates
+-- where the gate keeps any. Every PC writes its own and the others' side by side: which ship, which word first, both values.
+-- It travels in the chat's section as the scripts' draws do (presentation only, never in the receipt; the relay passes it on
+-- unread): a part with message number 0, only in a step where neither a line nor a draw goes out, and SIDES_FREE bytes stay for
+-- the sections behind the chat's. Everyone hears every part once and in order. Nobody waits for one: who says nothing is named as
+-- missing. Object numbers and the game's own values, no name. A PC that may not send (p.may: its player has turned the
+-- automatic reports off) says so in one part, and writes what it hears.
+--   part: version 1 | 0 | 'S' | round | first step u32 | offset u16 | whole u16 | data; numbers big endian.
+--   round 0, one byte: 1 may not send, 2 the step's ships are gone from the ring
+--   round 1: parts u8, {place in p.names u8, sum u32}; ships there u16, ships sent u16, {key's low half u32, sum u32} by key
+--   round 2: unlike ships u16, rows u16, {key 8, steps before u8, flags u16, type u32, ctl u32, space 8, 18 words u32}, round 3 follows u8
+--   round 3: marks u16, {key's low half u32, step u32, class u8, n u8, n sums u32}
+--   p: chat (the section's adapter so far), slot, hz, log(text), may(), names (of the check's parts), parts(step) -> {name=hex},
+--   ships(step) -> the gate's MOTION_STEP / MOTION_HASHES / MOTION_SHIP lines of that step or nil; the ships of a sector that has
+--   an owner are not in them, as they are not in the step's check: left_out() -> how many sectors that are now (sector sharing)
+--   hold() -> the step the gate's marks of the ships' updates were stopped at (they are few steps' worth: first of all), or nil: it
+--   keeps none; marks(key,from,to) -> its UPDATE_MARK lines of one ship, one ship a step (it looks through all of them)
+K.SIDES_HEAD,K.SIDES_HEAD_BYTES,K.SIDES_PART,K.SIDES_STEP,K.SIDES_LEAST,K.SIDES_FREE='010053',12,160,400,24,48   -- SIDES_STEP: all PCs' parts of one step
+K.SIDES_ROWS,K.SIDES_SHIPS,K.SIDES_LOOK,K.SIDES_MARK_STEPS,K.SIDES_MARK_NEAR,K.SIDES_MARKS=5000,16,64,100,10,10
+K.SIDES_WORDS={'place.x','place.y','place.z','turn.1','turn.2','turn.3','turn.4','turn.5','turn.6','turn.7','turn.8','turn.9',
+ 'speed.x','speed.y','speed.z','spin.x','spin.y','spin.z'}
+-- Eight hex digits as the float they are.
+function K.float(h)
+ local n=tonumber(h,16)
+ local sign,e,m=n>=2147483648 and -1 or 1,math.floor(n/8388608)%256,n%8388608
+ if e==255 then return m==0 and sign*math.huge or 0/0 end
+ if e==0 then return sign*m*2^-149 end
+ return sign*(1+m/8388608)*2^(e-127)
+end
+function K.sides(p)
+ local chat,log,names,hz=p.chat or {},p.log or function() end,p.names or {},p.hz or 60
+ local S={sent=0,bytes=0,waited=0,adapter={}}
+ local out,at={},0             -- the rounds that wait, as hex; how many bytes of the first one have gone
+ local last                    -- {step, bytes} of the part that went out last
+ local got={}                  -- slot -> what was heard of it: {round -> {hex=,whole=}, off=, lost=}
+ local seen={}                 -- slot -> the last step something of its was in the section (the draws: every 16 steps)
+ local text={}                 -- steps before -> the gate's lines of that step
+ local marked={}               -- this PC's marks of the unlike ships, for round 3
+ local function low(key) return ('0000000'..key):sub(-8) end
+ local function pad(v,n) return (string.rep('0',n)..v):sub(-n) end
+ local function put(round,data) out[#out+1]={head=string.format('%s%02x%08x',K.SIDES_HEAD,round,S.first),data=data};S.bytes=S.bytes+#data/2 end
+ local function list(t,sep) return #t>0 and table.concat(t,sep or ',') or '-' end
+
+ -- This PC heard of the game's first unlike step.
+ function S.begin(first,tick)
+  if S.first then return end
+  S.first,S.began=first,tick
+  local ok,held=pcall(p.hold or function() end)
+  S.held=ok and type(held)=='number' and held or nil
+  ok,S.left=pcall(p.left_out or function() end)
+  S.left=ok and tonumber(S.left) or '-'
+  S.moved=tick
+  local may=not p.may or p.may()
+  if not may then put(0,'01') end
+  for _,back in ipairs({0,1,K.SIDES_LOOK}) do text[back]=first-back>=1 and p.ships(first-back) or nil end
+  local rows={}
+  for line in (text[0] or ''):gmatch('[^\n]+') do
+   if line:sub(1,14)=='MOTION_HASHES ' then
+    for key,space,sum,flags in line:gmatch(' (%x+):(%x+):(%x+):(%x+)') do
+     if tonumber(flags,16)<128 then rows[#rows+1]=low(key=='0' and space or key)..sum:sub(-8) end   -- not a slice watch's extra rows
+    end
+   end
+  end
+  if not text[0] then if may then put(0,'02') end;return end
+  table.sort(rows)
+  local parts,sums={},p.parts and p.parts(first) or {}
+  for i,name in ipairs(names) do if sums[name] then parts[#parts+1]=string.format('%02x',i)..pad(sums[name]:sub(1,8),8) end end
+  local n=math.min(#rows,K.SIDES_ROWS)
+  local data=string.format('%02x%s%04x%04x%s',#parts,table.concat(parts),math.min(#rows,65535),n,table.concat(rows,'',1,n))
+  if may then put(1,data) else S.mine=data end      -- who sends nothing compares its own for itself
+ end
+
+ -- One slot's round 1: {parts={name=sum}, ships={low half of the key -> its sums}, total=, last= (the last key sent, when cut)}.
+ local function round1(hex)
+  local r,i={parts={},ships={}},3
+  for _=1,tonumber(hex:sub(1,2),16) do
+   r.parts[names[tonumber(hex:sub(i,i+1),16)] or '?']=hex:sub(i+2,i+9);i=i+10
+  end
+  local n
+  r.total,n=tonumber(hex:sub(i,i+3),16),tonumber(hex:sub(i+4,i+7),16);i=i+8
+  for _=1,n do
+   local key,sum=hex:sub(i,i+7),hex:sub(i+8,i+15)
+   assert(#sum==8,'short')
+   r.ships[key]=r.ships[key] and r.ships[key]..'+'..sum or sum
+   r.last=key;i=i+16
+  end
+  if n==r.total then r.last=nil end
+  return r
+ end
+ -- The keys that are not the same on every PC that spoke, in order.
+ local function compare(sides,slots)
+  local all,unlike,upto={},{},nil
+  for _,k in ipairs(slots) do
+   if sides[k].last and (not upto or sides[k].last<upto) then upto=sides[k].last end
+   for key in pairs(sides[k].ships) do all[key]=true end
+  end
+  for key in pairs(all) do
+   for _,k in ipairs(slots) do
+    if (not upto or key<upto) and sides[k].ships[key]~=sides[slots[1]].ships[key] then unlike[#unlike+1]=key;break end
+   end
+  end
+  table.sort(unlike)
+  return unlike
+ end
+ local function round2(unlike)
+  local want,rows={},{}
+  S.asks=S.held and {} or nil
+  for i=1,math.min(#unlike,K.SIDES_SHIPS) do want[unlike[i]]=true end
+  for _,back in ipairs({0,1,K.SIDES_LOOK}) do
+   for line in (text[back] or ''):gmatch('[^\n]+') do
+    local key=line:match('^MOTION_SHIP tick=%d+ key=(%x+)')
+    local id=key and low(key:find('[^0]') and key or line:match(' space=(%x+)') or '0')
+    if key and want[id] then
+     local space,kind,ctl,flags=line:match(' space=(%x+) type=(%x+) ctl=(%x+) flags=(%x+)')
+     local words=line:match(' w=(%x+)') or ''
+     if space and #words==144 and #rows<3*K.SIDES_SHIPS then
+      rows[#rows+1]=pad(key,16)..string.format('%02x',back)..pad(flags,4)..pad(kind,8)..pad(ctl,8)..pad(space,16)..words
+      if S.asks and want[id]==true then
+       want[id]=key
+       S.asks[#S.asks+1]={key=key,from=math.max(1,S.first-(tonumber(flags,16)%2==1 and K.SIDES_MARK_NEAR or K.SIDES_MARK_STEPS))}
+      end
+     end
+    end
+   end
+  end
+  return string.format('%04x%04x%s%02x',math.min(#unlike,65535),#rows,table.concat(rows),S.asks and 1 or 0)
+ end
+ -- The marks of the next unlike ship; behind the last one round 3 goes out.
+ local function ask()
+  local a=table.remove(S.asks,1)
+  if not a then
+   local data=string.format('%04x',#marked)..table.concat(marked)
+   if S.mine then S.mine3=data else put(3,data) end
+   S.asks,marked=nil,{};return
+  end
+  local ok,lines=pcall(p.marks,a.key,a.from,S.first+2)
+  local own={}
+  for mark in (ok and type(lines)=='string' and lines or ''):gmatch('[^\n]+') do
+   local tick,class,sums=mark:match('^UPDATE_MARK tick=(%d+) key=%x+ class=(%d+) sums=([%x.]+)')
+   if tick then
+    local n,h=0,{}
+    for sum in sums:gmatch('%x+') do n=n+1;h[n]=pad(sum,8) end
+    if n<=40 then own[#own+1]=low(a.key)..string.format('%08x%02x%02x',tonumber(tick),tonumber(class)%256,n)..table.concat(h) end
+   end
+  end
+  for i=math.max(1,#own-K.SIDES_MARKS+1),#own do marked[#marked+1]=own[i] end
+ end
+
+ -- Round 1 of everybody who spoke: the row of the split, and this PC's round 2.
+ local function judge(tick)
+  local slots,sides,off,gone,missing,unread={},{},{},{},{},{}
+  for k=1,S.clients do
+   local g=got[k]
+   if g and g.first~=S.first then g=nil;seen[k]=seen[k] or tick end
+   local one=g and g[1]
+   local hex=one and one.done and one.hex or k==p.slot and S.mine
+   if g and g.off then local t=g.off=='01' and off or gone;t[#t+1]=k end
+   if hex then
+    local ok,side=pcall(round1,hex)
+    if ok then slots[#slots+1]=k;sides[k]=side else unread[#unread+1]=k end
+   elseif not (g and g.off) and (g or seen[k]) then missing[#missing+1]=k end
+  end
+  local parts,ships={},{}
+  for _,name in ipairs(names) do
+   for _,k in ipairs(slots) do
+    if sides[k].parts[name]~=sides[slots[1]].parts[name] then parts[#parts+1]=name;break end
+   end
+  end
+  for i,k in ipairs(slots) do ships[i]=sides[k].total..(sides[k].last and '(cut)' or '') end
+  local unlike=#slots>1 and compare(sides,slots) or {}
+  S.slots,S.unlike=slots,#unlike
+  log('SPLIT_SIDES first='..S.first..' at='..tick..' slots='..list(slots)..' off='..list(off)..' gone='..list(gone)..' missing='..list(missing)..' unread='..list(unread)..
+   ' parts='..list(parts)..' ships='..list(ships,'|')..' unlike='..#unlike..' held='..(S.held or '-')..' left_out='..S.left)
+  for i=1,math.min(#unlike,4*K.SIDES_SHIPS) do
+   local sums={}
+   for j,k in ipairs(slots) do sums[j]='p'..k..'='..(sides[k].ships[unlike[i]] or 'none') end
+   log('SPLIT_SIDES_SHIP first='..S.first..' key='..unlike[i]..' '..table.concat(sums,' '))
+  end
+  if #unlike==0 then return false end
+  local own=round2(unlike)
+  if S.mine then S.mine=own elseif got[p.slot] and got[p.slot][1] then put(2,own) else S.asks=nil end
+  return true
+ end
+
+ local function words(row) local t={};for i=1,18 do t[i]=row.words:sub(8*i-7,8*i) end;return t end
+ local function number(h) return string.format('%.9g',K.float(h)) end
+ -- Round 2: every side's rows as they came, then what is unlike between them.
+ local function finish(tick)
+  local rows,marks,order,morder,silent,lines={},{},{},{},{},0
+  for _,k in ipairs(S.slots) do
+   local two=got[k] and got[k][2]
+   local hex=two and two.done and two.hex or k==p.slot and S.mine
+   local ok=hex and pcall(function()
+    local i=9
+    for _=1,tonumber(hex:sub(5,8),16) do
+     local row={key=hex:sub(i,i+15),back=tonumber(hex:sub(i+16,i+17),16),flags=hex:sub(i+18,i+21),kind=hex:sub(i+22,i+29),
+      ctl=hex:sub(i+30,i+37),space=hex:sub(i+38,i+53),words=hex:sub(i+54,i+197)}
+     assert(#row.words==144,'short');i=i+198
+     local id=string.format('%s/%03d',row.key,255-row.back)
+     if not rows[id] then rows[id]={};order[#order+1]=id end
+     rows[id][k]=row
+    end
+   end)
+   if not ok then silent[#silent+1]=k end
+   local three=got[k] and got[k][3]
+   hex=three and three.done and three.hex or k==p.slot and S.mine3
+   ok=not hex or pcall(function()
+    local i=5
+    for _=1,tonumber(hex:sub(1,4),16) do
+     local n=tonumber(hex:sub(i+18,i+19),16)
+     local id=hex:sub(i,i+7)..'/'..hex:sub(i+8,i+15)
+     local mark={class=tonumber(hex:sub(i+16,i+17),16),sums=hex:sub(i+20,i+19+8*n)}
+     assert(#mark.sums==8*n,'short');i=i+20+8*n
+     if not marks[id] then marks[id]={};morder[#morder+1]=id end
+     marks[id][k]=mark
+    end
+   end)
+   if not ok then silent[#silent+1]=k..'(marks)' end
+  end
+  table.sort(order);table.sort(morder)
+  for _,id in ipairs(order) do
+   local first
+   for _,k in ipairs(S.slots) do
+    local row=rows[id][k]
+    if row then
+     local w,step=words(row),S.first-row.back
+     log('SPLIT_SIDES_ROW first='..S.first..' step='..step..' key='..row.key..' slot='..k..' space='..row.space..' type='..row.kind..' ctl='..row.ctl..
+      ' flags='..row.flags..' place='..number(w[1])..','..number(w[2])..','..number(w[3])..' speed='..number(w[13])..','..number(w[14])..','..number(w[15])..' w='..row.words)
+     lines=lines+1
+     if not first then first={slot=k,row=row,words=w}
+     else
+      local n,where=0,nil
+      for i=1,18 do if w[i]~=first.words[i] then n=n+1;where=where or i end end
+      local other=(row.space~=first.row.space and ' space' or '')..(row.ctl~=first.row.ctl and ' ctl' or '')..(row.flags~=first.row.flags and ' flags' or '')
+      log('SPLIT_SIDES_WORD first='..S.first..' step='..step..' key='..row.key..' slots='..first.slot..'|'..k..' unlike='..n..
+       (where and ' word='..K.SIDES_WORDS[where]..' '..number(first.words[where])..'|'..number(w[where]) or '')..(other~='' and ' also='..other:sub(2):gsub(' ',',') or ''))
+     end
+    end
+   end
+  end
+  local told={}               -- a ship's first unlike update only; every mark as it came
+  for _,id in ipairs(morder) do
+   local key,step=id:sub(1,8),tonumber(id:sub(10),16)
+   local first
+   for _,k in ipairs(S.slots) do
+    local mark=marks[id][k]
+    if mark then
+     log('SPLIT_SIDES_MARK first='..S.first..' step='..step..' key='..key..' slot='..k..' class='..mark.class..' sums='..mark.sums:gsub('(%x%x%x%x%x%x%x%x)','%1.'):sub(1,-2))
+     lines=lines+1
+     if not first then first={slot=k,mark=mark}
+     elseif not told[key] and (mark.sums~=first.mark.sums or mark.class~=first.mark.class) then
+      local at={}
+      for i=1,math.max(#mark.sums,#first.mark.sums)/8 do if mark.sums:sub(8*i-7,8*i)~=first.mark.sums:sub(8*i-7,8*i) then at[#at+1]=i end end
+      told[key]=true
+      log('SPLIT_SIDES_MARK_UNLIKE first='..S.first..' step='..step..' key='..key..' slots='..first.slot..'|'..k..' places='..list(at)..
+       (mark.class~=first.mark.class and ' class='..first.mark.class..'|'..mark.class or ''))
+     end
+    end
+   end
+  end
+  log('SPLIT_SIDES_END first='..S.first..' at='..tick..' ships='..S.unlike..' rows='..lines..' silent='..list(silent)..' sent='..S.sent..' bytes='..S.bytes..' waited='..S.waited)
+ end
+
+ local function hear(tick,k,hex)
+  if S.done or #hex<2*K.SIDES_HEAD_BYTES then return end
+  local round,first,offset,whole=tonumber(hex:sub(7,8),16),tonumber(hex:sub(9,16),16),tonumber(hex:sub(17,20),16),tonumber(hex:sub(21,24),16)
+  if not whole then return end
+  local g=got[k]
+  if not g or g.first~=first then
+   if g and g.first<first then return end      -- the game's first split only
+   g={first=first};got[k]=g
+  end
+  S.moved=tick
+  local r=g[round]
+  if offset==0 then r={hex='',whole=whole};g[round]=r end
+  if not r or r.done or #r.hex/2~=offset or r.whole~=whole or #hex/2-K.SIDES_HEAD_BYTES>whole-offset then g.lost=true;return end
+  r.hex=r.hex..hex:sub(2*K.SIDES_HEAD_BYTES+1)
+  r.done=#r.hex/2==whole
+  if r.done and round==0 then g.off=r.hex end
+ end
+ -- Everyone who is there has said this round, or has been given the time for it.
+ local function all(tick,round)
+  for k=1,S.clients do
+   local g=got[k]
+   local there=k==p.slot or seen[k] and tick-seen[k]<=2*K.DRAWS_EVERY+2
+   if round==1 and (there or g) and not (g and (g.off or g[1] and g[1].done)) then return false end
+   if round==2 and g and g[1] and g[1].done and not (g[2] and g[2].done and (g[2].hex:sub(-2)=='00' or g[3] and g[3].done)) then return false end
+  end
+  return true
+ end
+ -- 10 s behind the last part anyone sent, a minute behind the split at the latest.
+ local function in_time(tick) return tick-S.moved<10*hz and tick-S.began<60*hz end
+ local function step(tick)
+  if not S.first or S.done then return end
+  if not S.judged then
+   if not all(tick,1) and in_time(tick) then return end
+   S.judged=tick
+   if not judge(tick) then S.done,text=true,{} end
+  elseif S.asks then ask()
+  elseif all(tick,2) or not in_time(tick) then
+   finish(tick)
+   S.done,text,got=true,{},{}
+  end
+ end
+
+ for name,f in pairs(chat) do S.adapter[name]=f end
+ function S.adapter.proposal(tick,budget)
+  local line=chat.proposal and chat.proposal(tick,budget)
+  if line and line~='' or not out[1] then return line end
+  local head,data=out[1].head,out[1].data
+  local share=math.max(60,math.min(K.SIDES_PART,math.floor(K.SIDES_STEP/(S.clients or 8))))   -- so that a step's inputs of all stay in one datagram
+  local room=math.min(math.floor(budget/2)-K.SIDES_FREE,share)-K.SIDES_HEAD_BYTES
+  local take=math.min(room,#data/2-at)
+  if room<K.SIDES_LEAST and take>room-1 then S.waited=S.waited+1;return line end
+  local part=head..string.format('%04x%04x',at,#data/2)..data:sub(2*at+1,2*(at+take))
+  last={tick=tick,at=at,round=out[1]}
+  at=at+take
+  if at>=#data/2 then table.remove(out,1);at=0 end
+  S.sent=S.sent+1
+  return part
+ end
+ function S.adapter.refused(tick,why)
+  if last and last.tick==tick then            -- this step's part did not go: once more
+   if out[1]~=last.round then table.insert(out,1,last.round) end
+   at,last=last.at,nil;S.sent=S.sent-1;return
+  end
+  if chat.refused then return chat.refused(tick,why) end
+ end
+ function S.adapter.apply(tick,inputs,clients,slot)
+  S.clients=#inputs
+  for k=1,#inputs do
+   local hex=inputs[k]
+   if hex~='' then seen[k]=tick end
+   if hex:sub(1,6)==K.SIDES_HEAD then inputs[k]='';pcall(hear,tick,k,hex) end
+  end
+  local ok,why=pcall(step,tick)
+  if not ok then S.done,text=true,{};log('SPLIT_SIDES_ERROR first='..tostring(S.first)..' '..tostring(why)) end
+  if chat.apply then return chat.apply(tick,inputs,clients,slot) end
+ end
+ return S
+end
+
 -- Hit claims carrier (native_gate_hit_claims = 'carry'): carries claims on the wire and folds the
 -- admitted ones into the receipt; it never applies a hit (the native claim staging and resolution
 -- of determinism/physics/hit_claims.h is not bound to Lua yet). Claims come from a scripted plan

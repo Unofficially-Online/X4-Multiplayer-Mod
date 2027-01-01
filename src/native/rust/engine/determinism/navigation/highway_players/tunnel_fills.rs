@@ -13,8 +13,19 @@
 //! `sown_cf_fills`: 1 ours, 2 refused. `sown_cf_unfilled`: ships a tunnel did not get, each PC's own number, for only some show
 //! it; above 0 it says that the case has come and this stands. `sown_eq_alone` is to stay 0 then.
 //! Not covered: the ships a tunnel has when its sector is handed over; they are told to the other PCs as any new ship is.
+//!
+//! WHEN A SECTOR OPENS ITS TUNNELS BEGIN ANEW (row 466). A scene has a list with a place for each ship made for it. READING
+//! (0x5ef820): while there is no place at all X4 fills the tunnel whole, at one go; else it fills up to three of the places whose
+//! ship is gone, by a random number, and a place stays when its ship goes. Only the PC that works a sector out fills the tunnels
+//! there, so behind an opening its scene had places and the scenes of the other PCs had none.
+//! MEASURED (noise402-0593, both logs): sector 3bf opened in 7,252 with a player in its highway. In 7,253 the PC that had owned it
+//! made 3 small ships there, all by the later call, and the other one 7, five of them by the call for a tunnel without places. That
+//! was 32 shared numbers and 89 draws of the common random word more on one PC, and the worlds parted in 7,254.
+//! So in that step every PC takes all places from each tunnel of the sector (`begins_anew`), behind the end of the ships that were
+//! made for them (`craft`), and X4 fills each whole in its next pass, everywhere the same.
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+use x4::data::{component, highway, highway_scene};
 use x4::facts::{self, SiteKind};
 use x4::hook::Code;
 use x4::patch::{Site, Stub};
@@ -26,6 +37,8 @@ use crate::perf::sector_owner::craft;
 
 /// X4 makes one ship for a scene: the scene, which job it is to come from, and whether the tunnel has just opened.
 type Fills = extern "C" fn(Address, Address, u8);
+/// X4 lets go of the thing whose counted reference stands at an address.
+type ReleaseFn = extern "C" fn(Address);
 
 /// Where it is.
 const FILLS: u32 = 0x005f_06b0;
@@ -93,12 +106,69 @@ pub(crate) fn restore() -> bool {
     give_back()
 }
 
+/// The tunnel of the live highway `road` has no places for ships any longer: how many there were, and in how many of them a ship
+/// was. None: X4 shows no tunnel there.
+pub(crate) fn begins_anew(road: Address) -> Option<[u64; 2]> {
+    let scene = road.offset(highway::SCENE).read::<Address>().filter(|own| !own.is_null())?;
+    let releases = |ship: Address| {
+        let own = Cell::new(ship);
+        let at = Address::new((&raw const own).expose_provenance());
+        component::function::RELEASE_REF.as_c_fn::<ReleaseFn>()(at);
+    };
+    Some(empties(scene.offset(highway_scene::proposed::SHIPS), releases))
+}
+
+/// The `list` of a scene has no places any longer, and its room stays; `releases` lets go of each ship in it, behind its place.
+fn empties(list: Address, releases: impl Fn(Address)) -> [u64; 2] {
+    let [first, end] = list.load_plain::<[usize; 2]>();
+    let many = end.saturating_sub(first) / size_of::<usize>();
+    let mut ships = 0;
+    for place in (0..many).map(|at| Address::new(first).offset(at * size_of::<usize>())) {
+        let ship = place.load_plain::<Address>();
+        if !ship.is_null() {
+            place.store_plain(0_usize);
+            releases(ship);
+            ships += 1;
+        }
+    }
+    list.offset(size_of::<usize>()).store_plain(first);
+    [many as u64, ships]
+}
+
 /// X4 makes a ship for the tunnel of `scene`: not while its sector stands.
 extern "C" fn fills(scene: Address, job: Address, is_opening: u8) {
-    if STATE.installed.is_set() && find_highway(scene).is_some_and(craft::is_unfilled) {
-        return;
+    if STATE.installed.is_set()
+        && let Some(road) = find_highway(scene)
+    {
+        if craft::is_unfilled(road) {
+            return;
+        }
+        craft::fills_tunnel(road, job.load_plain::<u64>(), is_opening != 0);
     }
     if let Some(x4s) = image::address(FILLS).as_c_fn::<Fills>() {
         x4s(scene, job, is_opening);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three places, the ship of the middle one is gone: X4 lets go of the two others, once each, and there is room as before.
+    #[test]
+    fn a_tunnel_that_begins_anew_has_no_places() {
+        let mut places = [72_usize, 0, 88];
+        let first = places.as_mut_ptr() as usize;
+        let mut list = [first, first + 24, first + 32];
+        let at = Address::new(list.as_mut_ptr() as usize);
+        let gone = Cell::new([0_usize; 2]);
+        let releases = |ship: Address| gone.set([gone.get()[1], ship.value()]);
+        assert_eq!(empties(at, releases), [3, 2]);
+        assert_eq!(gone.get(), [72, 88]);
+        assert_eq!(at.load_plain::<[usize; 3]>(), [first, first, first + 32]);
+        assert_eq!(Address::new(first).load_plain::<[usize; 3]>(), [0; 3]);
+        // As on a PC whose scene never had a place.
+        assert_eq!(empties(at, releases), [0, 0]);
+        assert_eq!(gone.get(), [72, 88]);
     }
 }

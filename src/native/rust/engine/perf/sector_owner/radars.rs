@@ -44,7 +44,7 @@ use x4::{Address, Cell, Row, gate, image, lockstep, os, registry};
 use super::ahead::now;
 use super::events::count;
 use super::travel::MET;
-use super::{craft, hushed, knew, leave, pieces, wings};
+use super::{craft, hushed, knew, leave, pieces, published, wings};
 use crate::session::join::join_world::avoidance_refresh;
 
 /// X4's lookup: all radars, the object's runtime ID; NULL: it has none. The radars' own copies (gravidar_shadow) have
@@ -240,6 +240,16 @@ pub(super) fn news(runtime: u64, found: impl FnMut(u64)) -> Option<bool> {
     Some(X4Lock::at(unit.offset(gravidar_unit::LOCK)).plain(|| came(unit, found)))
 }
 
+/// `work` gets X4's list of whom the radar of the object `runtime` saw with its last look and not with the one before, one of `all`.
+/// None: the object has none that looks.
+pub(super) fn with_news<R>(all: Address, runtime: u64, work: impl FnOnce(Address) -> R) -> Option<R> {
+    let unit = gravidar::function::FIND_UNIT.as_c_fn::<FindFn>()(all, runtime);
+    if unit.is_null() || !looks(unit) {
+        return None;
+    }
+    Some(X4Lock::at(unit.offset(gravidar_unit::LOCK)).plain(|| work(unit.offset(active::ADDED_CONTACTS))))
+}
+
 /// See `news`: of the radar `unit`.
 pub(super) fn came(unit: Address, found: impl FnMut(u64)) -> bool {
     let has_looked = unit.offset(active::LAST_SCAN_TIME).load_plain::<f64>() > NEVER;
@@ -304,7 +314,10 @@ pub(super) fn handed(place: usize, here: Address, objects: &[Cell<u64>]) {
 /// Every PC, in the step `ship` crosses the border of a sector with an owner: its radar, and those of all in its docks.
 pub(super) fn crosses(ship: Address) {
     match pieces::under(ship, &MET) {
-        Some(count) => anew(&MET[..count], None),
+        Some(count) => {
+            anew(&MET[..count], None);
+            published::crosses(ship, &MET[..count]);
+        }
         None => count(&UNREAD),
     }
 }

@@ -749,6 +749,11 @@ fn put_off(own: Later) {
     SUM.store(lockstep::seed(sum, gate::tick(), own.script, u64::from(own.keyword), 0, 0), Relaxed);
 }
 
+/// So many checks wait for the sector `key`.
+pub(super) fn waiting_for(key: u64) -> u64 {
+    LATER[..USED.load(Relaxed)].iter().filter(|own| own.get().sector == key).count() as u64
+}
+
 /// After a carry, when the sectors `same` names are the same everywhere: check the scripts put off to it, in order, on
 /// every PC. How many.
 pub(super) fn go(same: Same) -> u64 {

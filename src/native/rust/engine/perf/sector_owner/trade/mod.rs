@@ -1196,7 +1196,7 @@ pub(crate) fn prepared() -> bool {
 /// At the start of a step, on the frame thread: X4's entries lead to us when some sector has an owner. They stay so:
 /// without an owner every one of them goes on to X4.
 pub(crate) fn step_begin() {
-    if super::requested() && !(prepared() && sites::install()) {
+    if super::requested() && !(prepared() && sites::install() && super::touched::install()) {
         REFUSED.store(true, Relaxed);
     }
 }

@@ -64,15 +64,15 @@ use super::timed::{self, Point, Waits};
 use super::values::{self, Maker, Reader, Writer};
 use super::{
     PLAN, adrift, afoot, arrivals, attention, awaited, back, banks, bends, boarded, boarding_pods,
-    boarding_waits, boards, bodied, books, borders, built, chairs, clicks_wait, craft, crossed, dock_notes,
-    dock_watch, equal, events, every_step, exhaust, flies, fought, given_back, glides, granted, greetings,
-    hand_models, happened, highways, hit_here, homeward, hushed, in_fields, jams, joiners, jumps, just_open,
-    kept, kids, knew, known, launch_ends, leave, level, local, meanwhile, melts, mend, missed, missiles,
-    numbers, octrees, offered, open_zones, order_names, orders, owner_now, people_list, persons, plans_apart,
-    poses, props, radars, reach, remains, roads, rooms_go, rooms_ready, salvage, same_places, saves, scans,
-    settled, shots, signs, spaces, spots, standing, stock, stores, strewn, sums, takers, ties, to_and_fro,
-    told, touches, trade, traffic, turned, turns, unnamed, waits, whole_words, whose, wings, worn, yard_ends,
-    zones,
+    boarding_waits, boards, bodied, books, borders, broken_ore, built, chairs, clicks_wait, craft, crossed,
+    dock_notes, dock_watch, equal, events, every_step, exhaust, flies, fought, given_back, glides, granted,
+    greetings, hand_models, happened, highways, hit_here, homeward, how_hard, hushed, in_fields, influences,
+    jams, joiners, jumps, just_open, kept, kids, knew, known, launch_ends, leave, level, local, meanwhile,
+    melts, mend, missed, missiles, numbers, octrees, offered, open_zones, order_names, orders, owner_now,
+    passes, people_list, persons, plans_apart, played_waits, poses, props, published, radars, reach, remains,
+    roads, rooms_go, rooms_ready, salvage, same_places, saves, scans, settled, shots, signs, spaces, spots,
+    standing, stock, stores, strewn, sums, takers, ties, to_and_fro, told, touches, trade, traffic, turned,
+    turns, unnamed, waits, whole_words, whose, wings, worn, yard_ends, zones,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::players::factions::faction_present;
@@ -93,6 +93,8 @@ const LAST: u64 = 1;
 const SAID_AFTER: u64 = 2;
 /// The same of a record that is about transfers of the sector that are over, and hands nothing over.
 const SAID_OVER: u64 = 3;
+/// The same of one that says where a script put a player's ship in the sector, and hands nothing over (`jumps::told`).
+const PUTS: u64 = 7;
 /// The same of the record that opens a sector whose ships every PC has found equal (`equal`).
 const OPENS: u64 = 4;
 /// The same of one that has every PC look at such a sector anew.
@@ -1091,6 +1093,7 @@ pub(super) fn go(tick: u64, there: u32) {
     start_some();
     calls.next();
     knew::look();
+    published::look();
     let joining = JOINING.fetch_and(!there, Relaxed) & !there;
     calls.next();
     salvage::step(tick, joining != 0);
@@ -1168,6 +1171,7 @@ pub(super) fn go(tick: u64, there: u32) {
         }
     }
     boarded::look();
+    how_hard::look();
     calls.next();
     // Who arrives without a flight is seen at once.
     if who_waits(tick) || tick.is_multiple_of(LOOK_EVERY) {
@@ -1326,6 +1330,7 @@ fn free(place: usize) {
             craft::opens(place, &MET[..met]);
             strewn::ends_shot_at(&MET[..met]);
             in_fields::opens(&MET[..met]);
+            broken_ore::opens(key, &MET[..met]);
         }
         None => _ = LOST.fetch_add(1, Relaxed),
     }
@@ -1683,6 +1688,7 @@ fn hand_over(leave: &Leave, tick: u64, began: i64) {
         return;
     } else {
         leave.last_told.store(true, Relaxed);
+        broken_ore::says_all(key, leave.list());
         let number = flies::say(key, equal::in_ships(leave.list())) | missed::say(place, key, tick);
         pieces::post_part(records::HANDED, tick, [key, hurries().into(), number], |room| {
             let mut piece = pieces::Writing::bare(room);
@@ -1751,6 +1757,12 @@ pub(super) fn opens_itself(place: usize) {
 pub(super) fn look_at(place: usize, tick: u64, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> bool {
     let key = PLAN.named(place).map(|(key, _)| key);
     key.and_then(|key| pieces::post(records::HANDED, tick, [key, LOOKS], write)).is_some()
+}
+
+/// This PC, after step `tick`: every PC hears where a script put a ship in the sector `key`, as `write` says. False: it could not be
+/// told.
+pub(super) fn tell_put(key: u64, tick: u64, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> bool {
+    pieces::post(records::HANDED, tick, [key, PUTS], write).is_some()
 }
 
 /// Somebody else plays. The same on every PC.
@@ -2246,6 +2258,9 @@ fn handed(slot: u32, numbers: &Numbers) -> Option<()> {
         OVER.fetch_add(1, Relaxed);
         return Some(());
     }
+    if numbers[pieces::MORE] == PUTS {
+        return jumps::told(pieces::fetch(slot, numbers)?);
+    }
     let place = PLAN.place_of(key)?;
     if owner_now(key) != slot {
         STALE.fetch_add(1, Relaxed);
@@ -2267,7 +2282,8 @@ fn handed(slot: u32, numbers: &Numbers) -> Option<()> {
         let bytes = from.word()? as usize;
         from.bytes(bytes)?
     };
-    looks::while_same(Same::One(key), || events::tell(from.0));
+    let same = if opens { Same::One(key) } else { played_waits::behind(key, true) };
+    looks::while_same(same, || events::tell(from.0));
     if !opens && is_too_late(numbers[pieces::MORE], hurries()) {
         KEPT.fetch_add(1, Relaxed);
         meanwhile::is_over(place);
@@ -2292,14 +2308,15 @@ fn everybodys(
     yards: &[u8],
 ) -> Option<()> {
     let mut calls = every_step::HANDED.begin();
-    looks::go(Same::One(key));
+    // A save has one PC's world: every sector is proved before it.
+    let opens_now = mend::opens_all() && !is_closed();
+    let stands = number.filter(|&own| !opens_now && equal::is_to_stand(key, flies::says_so(own)));
+    // Where it opens in this step, proved or not, no other step lets go what waits.
+    looks::go(if stands.is_none() { Same::One(key) } else { played_waits::behind(key, true) });
     meanwhile::is_over(place);
     // Behind an opening without a proof all look at it while it goes on.
     let groups = number.map(|own| equal::groups(flies::counts(own)[0])).or_else(|| equal::groups_at(place));
     let groups = groups.filter(|_| !is_equal);
-    // A save has one PC's world: every sector is proved before it.
-    let opens_now = mend::opens_all() && !is_closed();
-    let stands = number.filter(|&own| !opens_now && equal::is_to_stand(key, flies::says_so(own)));
     calls.next();
     if !hurries() {
         if slot == view_points::local_slot_now() {
@@ -2335,6 +2352,7 @@ fn everybodys(
         craft::handed(place, &MET[..met]);
         bends::handed(&MET[..met]);
         hand_models::handed(&MET[..met]);
+        adrift::handed(&MET[..met]);
         PLAN.give(place, slot);
         if !flies::says_so(number) {
             missiles::stood(&MET[..met]);
@@ -2377,6 +2395,8 @@ fn everybodys(
         } else {
             hit_here::opens(key, &MET[..met], is_own);
         }
+        influences::opens(key, &MET[..met]);
+        how_hard::opens(&MET[..met]);
         equal::counts_late(place, &MET[..met]);
     }
     calls.go_to(every_step::OPENS + 2);
@@ -2387,6 +2407,7 @@ fn everybodys(
     calls.next();
     strewn::ends_shot_at(&MET[..met]);
     in_fields::opens(&MET[..met]);
+    broken_ore::opens(key, &MET[..met]);
     octrees::opens(key, is_equal && octrees::are_alike(&equal::trees(place)));
     calls.next();
     roads::opens(key);
@@ -2497,11 +2518,13 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
         // Nobody hears it: who is told of a sector that is everybody's was never told of this.
         local::written(true);
         let goes_on = granted::goes_on(key, step, flies::has_flown(place));
+        ties::test_stores(&MET[..count], 1);
         books::close_late(&MET[..count], key, &goes_on, step == granted::Step::Opens);
         // In one that opens and has flown they are as every PC made them when it was handed over.
         if step != granted::Step::Opens || !flies::has_flown(place) {
             ties::as_told(&MET[..count], key);
         }
+        ties::test_stores(&MET[..count], 2);
         granted::give(key, step, &goes_on);
         dock_notes::anew(key);
         local::written(false);
@@ -2519,7 +2542,7 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
         takers::anew(ship);
     });
     calls.next();
-    zones::handed(&MET[..count]);
+    zones::handed(&MET[..count], step == granted::Step::Opens);
     if step == granted::Step::Opens {
         zones::opens(&MET[..count]);
     }
@@ -2539,9 +2562,13 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
     calls.next();
     if step == granted::Step::Opens {
         knew::opens(place, &MET[..count]);
+        published::opens(leave::here(key)?, &MET[..count]);
     }
     calls.next();
     banks::handed(leave::here(key)?, &MET[..count]);
+    if step == granted::Step::Opens {
+        passes::opens(key);
+    }
     calls.next();
     missiles::handed(&MET[..count]);
     spaces::handed(&MET[..count]);
@@ -2653,6 +2680,25 @@ fn start_some() {
         BESIDE_USED.store(left, Relaxed);
     });
     STARTS_US.fetch_max(us_since(from), Relaxed);
+}
+
+/// Everybody who waits begins now, whoever has their sector: nobody plays on behind this (`last_save`). How many places there were.
+pub(super) fn all_begin() -> usize {
+    let [used, beside] = [STARTS_USED.load(Relaxed), BESIDE_USED.load(Relaxed)];
+    let mut begun = 0;
+    if used + beside > 0 {
+        between_steps(|| {
+            let works = Works::find();
+            for start in STARTS[..used].iter().chain(&BESIDE[..beside]).map(Cell::get) {
+                draw(5, start.object);
+                begin(&start, &works);
+            }
+            STARTS_USED.store(0, Relaxed);
+            BESIDE_USED.store(0, Relaxed);
+            begun = used + beside;
+        });
+    }
+    begun
 }
 
 /// Somebody who does `script` is to begin aboard a ship a player flies (`is_flown`) or does not: not the pilot of its crew.

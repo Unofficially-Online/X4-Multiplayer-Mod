@@ -477,9 +477,19 @@ class ForcedDesync(unittest.TestCase):
         self.assertEqual(session.test_desync_tail('1:90'), 'X4LAN_CONFIG.native_gate_test_desync = {slot = 1, tick = 90}\n')
         self.assertEqual(session.test_desync_tail('1:90:once'),
                          'X4LAN_CONFIG.native_gate_test_desync = {slot = 1, tick = 90, once = true}\n')
+        self.assertEqual(session.test_desync_tail('1:90:ship'),
+                         'X4LAN_CONFIG.native_gate_test_desync = {slot = 1, tick = 90, ship = true}\n')
         for bad in ('9:90', '2', '2:x', '2:90:all', '2:90:once:world', '2:90; os.exit()'):
             with self.assertRaises(SystemExit):
                 session.test_desync_tail(bad)
+
+    def test_one_player_who_sends_nothing(self):
+        from lockstep.launcher import report, session
+        from unittest import mock
+        for value, line in (('hear', report.sides_line({'auto': False})), ('', ''), ('1', '')):
+            with mock.patch.dict(os.environ, {'X4LS_TEST_SIDES': value}):
+                self.assertEqual(session.test_sides_tail(), line)
+                self.assertEqual('split_sides' in session.client_tail(arm_at=5), bool(line))
 
     def test_the_world_split_makes_an_object(self):
         # A player-flown ship's own motion is not in the census (run ar2, 3 Dec: MtGoto's warp alone left every capture

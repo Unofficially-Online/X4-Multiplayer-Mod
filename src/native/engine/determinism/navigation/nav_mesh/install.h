@@ -264,7 +264,7 @@ static void nmesh_reset_counters(void) {
     nmesh_opens = 0;
     nmesh_shut = nmesh_handed = nmesh_own_in_hand = nmesh_aside_full = 0;
     nmesh_shuts = nmesh_shut_steps = nmesh_shut_most = nmesh_shut_capped = 0;
-    nmesh_hurried_out = 0;
+    nmesh_hurried_out = nmesh_cuts = nmesh_cut_id = 0;
     nmesh_set_asides = nmesh_aside_skipped = nmesh_asides_back = nmesh_asides_dropped = 0;
     free(nmesh_b.tiles_held);
     memset(&nmesh_b, 0, sizeof(nmesh_b));

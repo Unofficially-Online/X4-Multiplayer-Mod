@@ -88,6 +88,19 @@ fn who_is_gone() {
     assert_eq!(gone, [false, false, false, true]);
 }
 
+/// A story's actor whom no cue holds any longer is nobody once dead and off the world, as everybody is. Held or not, who
+/// lives or still has a place is found. That a dead one is found while a cue holds them is not shown here: the rule then
+/// asks X4's image for the two classes of actors, and a unit test has none.
+#[test]
+fn an_actor_whom_no_cue_holds_is_gone() {
+    let gone = [(true, 0, 0), (false, 0, 1), (false, 7, 1), (true, 7, 1)].map(|(is_dead, parent, holds)| {
+        let object = Object::new(0x7a_5678, is_dead, parent);
+        object.at().offset(component::HOLD_COUNT).store_plain::<i32>(holds);
+        is_gone(object.at())
+    });
+    assert_eq!(gone, [true, false, false, false]);
+}
+
 /// Whoever dies is found in the step of the death and in the next one, by everybody, and then by nobody.
 #[test]
 fn who_just_died_is_not_gone() {

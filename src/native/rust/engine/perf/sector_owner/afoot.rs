@@ -88,7 +88,7 @@ use super::records::{self, AFOOT, NUMBERS, Numbers};
 use super::told::{self, Flight};
 use super::trade::sites::{self, Site};
 use super::was_afoot::{self, Noted};
-use super::{Decides, ahead, answers, attention, decides, leave, local, looks, persons, scans};
+use super::{Decides, ahead, answers, attention, decides, leave, local, looks, persons, pilot, scans};
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::players::camera::fpc_base;
 use crate::players::missions::mission_owners;
@@ -294,6 +294,14 @@ pub(super) fn is_walking(slot: u32) -> bool {
 pub(super) fn has_player(room: u64) -> bool {
     let is_there = |walk: Walk| walk.room_now(leave::runtime_of) == room;
     room != 0 && WHO.load(Relaxed) != 0 && WALKS.iter().filter_map(Cell::get).any(is_there)
+}
+
+/// The ship or station the player of `slot` counts as in for everybody while they are told on foot: the same on every PC, also
+/// while a lift or a transporter has them somewhere else on their own PC already. None: they are not, or their room is not here.
+pub(super) fn aboard(slot: u32) -> Option<Address> {
+    let walk = WALKS.get((slot as usize).checked_sub(1)?)?.get()?;
+    let room = registry::find(walk.room_now(leave::runtime_of)).map(Address::of)?;
+    attention::chain(room).find(|&own| pilot::has_posts(own))
 }
 
 /// The one of the slots in `who`, bit slot - 1, in which `in_slot` has `player`.

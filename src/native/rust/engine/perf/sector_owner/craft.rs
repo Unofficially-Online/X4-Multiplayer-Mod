@@ -30,6 +30,27 @@
 //! (READING) where two players met the stations had lost all their police that was out, for good. The same goes for a ship that
 //! was gone before, on a PC whose traffic slept there: its owner has told of that loss, and X4 would take it off once more.
 //! `sown_cf_let_go`: ships a traffic asked after until then, each PC's own number.
+//! THE SHIPS MADE FOR THE TUNNEL OF A HIGHWAY (`is_tunnels`) end as the sector opens, too, but not at the hand-over, and the tunnel
+//! begins anew (`tunnels_begin`; why is told in highway_players/tunnel_fills). WHAT A RIDER SEES: until the opening the small ships
+//! beside them fly on, as fewer and fewer, for none is made meanwhile; in the step of the opening those that are left go, and in
+//! the next one the tunnel is full again.
+//! ONLY THOSE THAT ARE STILL IN A HIGHWAY AND NO PLAYER'S (`goes_with_tunnel`). READING (share-audit): at the tunnel's end X4 lets
+//! such a ship out into a zone, where it flies on as any other, and what it came from stays with it for good, whoever owns it
+//! later. One outside is told to everybody like any ship, so it stays, and so does one a player has claimed.
+//! `sown_cf_tube_fills`: ships X4 made for tunnels with numbers all PCs share, and `sown_cf_tube_sum`, made of where, when, of which
+//! job and by which call. THE SAME ON EVERY PC, or the worlds part. `sown_cf_tubes`: tunnels X4 shows in sectors that opened, the same
+//! everywhere, too; where it is not one PC shows a tunnel later than the others. `sown_cf_tube_places`: the places they had, each
+//! PC's own; unlike on two PCs it says that this was needed. `sown_cf_tube_ships`: those of them with a ship, each PC's own, and
+//! `sown_cf_tube_ended`: tunnel ships that ended then; they are in `sown_cf_ended` or `_alone`, too. `sown_cf_tube_left`: those that
+//! stayed, for they were outside or a player's.
+//! Not covered: a ship a player has claimed and that is still in the tunnel is on X4's list no longer, so X4 does not take it out at
+//! the tunnel's end; it goes by its orders.
+//! A SHIP OF THE TRAFFIC THAT IS A PLAYER'S BY NOW IS NONE OF THESE ANY LONGER (row 468). What a ship comes from stays with it when
+//! somebody else gets it (READING, share-audit: 0x6d2c20 and 0x44d150 ask its source, and this one says that it stays), so until
+//! then a player's ship ended with the traffic at a hand-over and at an opening. Now it is told and compared like any ship, and X4
+//! does not take it off its place either (`is_claimed`). `sown_cf_claimed`: how often one stayed at a hand-over or an opening, the
+//! same on every PC. Not covered: one that only its owner's PC has, for X4 made it while the sector had an owner. It ends as before:
+//! the others never had it, and one PC's ship alone would part the worlds. `sown_cf_claimed_lost`, each PC's own, counts these.
 //! WHAT IS SEEN: a player who stands at a station when another one comes near sees its small ships go at once, and all of its
 //! traffic come back anew when the sector opens, as when somebody joins. Traffic that brings goods or builds goes on: only
 //! its ships are made anew.
@@ -42,17 +63,25 @@
 //! than on the others: determinism/navigation/nav_octree agrees on them only while all PCs ask for the same.
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
+use x4::c::Opaque;
 use x4::data::mass_traffic::global::SHIP_CACHE;
 use x4::data::remove_temp_component_event::proposed::site::{DISPATCH, DISPATCH_SLOT};
-use x4::data::{component, mass_traffic_network, mass_traffic_object, mass_traffic_spawn_source};
+use x4::data::{
+    component, highway_traffic_spawn_source, mass_traffic_network, mass_traffic_object,
+    mass_traffic_spawn_source,
+};
 use x4::hook::Code;
 use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, lockstep, patch, registry};
 
 use super::events::count;
 use super::plan::NAMED_MAX;
-use super::{Decides, PLAN, built, decides, equal, gives, leave, local, pilot, quotas, share, traffic};
+use super::{
+    Decides, PLAN, built, decides, equal, gives, laid_out, leave, local, pilot, quotas, share, traffic,
+};
 use crate::determinism::navigation::highway_players::tunnel_fills;
+use crate::perf::pipe_path;
+use crate::players::factions::faction_present;
 
 /// X4 delivers the event that takes a ship off its place: the event, the ship, who sent it, when.
 type DeliverFn = extern "C" fn(Address, Address, Address, f64);
@@ -77,6 +106,8 @@ const MOST: usize = 512;
 const SIGHT: f64 = 10_000.0;
 /// The domain of `SUM`, "X4CRAFTS".
 const DOMAIN: u64 = 0x5834_4352_4146_5453;
+/// The domain of `TUBE_SUM`, "X4TUNNEL".
+const TUNNEL: u64 = 0x5834_5455_4e4e_454c;
 
 /// X4's entry is ours: 'I stand'.
 static IS_OURS: AtomicBool = AtomicBool::new(false);
@@ -102,6 +133,20 @@ static RESTED: AtomicU64 = AtomicU64::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 /// The same for a highway's tunnel.
 static UNFILLED: AtomicU64 = AtomicU64::new(0);
+/// Tunnels X4 shows in sectors that opened, the places they had, and those of them with a ship.
+static TUBES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// Ships made for tunnels that ended then,
+static TUBE_ENDED: AtomicU64 = AtomicU64::new(0);
+/// and that stayed, outside of the highways or a player's.
+static TUBE_LEFT: AtomicU64 = AtomicU64::new(0);
+/// Ships X4 made for tunnels with numbers all PCs share,
+static TUBE_FILLS: AtomicU64 = AtomicU64::new(0);
+/// and one number made of them, in no order.
+static TUBE_SUM: AtomicU64 = AtomicU64::new(0);
+/// Ships of the traffic that stayed at a hand-over or an opening, for they are players' by now,
+static CLAIMED: AtomicU64 = AtomicU64::new(0);
+/// and players' that ended there, for only this PC had them.
+static CLAIMED_LOST: AtomicU64 = AtomicU64::new(0);
 /// Those that ended in a player's sight as their sector was handed over,
 static SEEN_GO: AtomicU64 = AtomicU64::new(0);
 /// and as it opened.
@@ -123,7 +168,8 @@ static FRESH: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
-    UNTIL.iter().chain([&LAST, &SUM]).for_each(|own| own.store(0, Relaxed));
+    let tubes = TUBES.iter().chain([&TUBE_ENDED, &TUBE_LEFT, &TUBE_FILLS, &TUBE_SUM]);
+    UNTIL.iter().chain([&LAST, &SUM]).chain(tubes).for_each(|own| own.store(0, Relaxed));
     RESTS.iter().for_each(|own| own.store(false, Relaxed));
 }
 
@@ -169,9 +215,12 @@ fn stays(ship: Address, sender: Address) -> bool {
         || gate::boot_phase() != 3
         || ship.is_null()
         || ship != sender
-        || !is_traffics(ship)
+        || !is_from_traffic(ship)
     {
         return false;
+    }
+    if is_claimed(ship) {
+        return true;
     }
     if ship.offset(component::LIFECYCLE).load_plain::<u8>() != 0 {
         count(&DEAD);
@@ -221,11 +270,58 @@ fn kept() -> Address {
     image::address(SHIP_CACHE.rva).offset(ROOT)
 }
 
-/// The live `object` is a ship of the mass traffic.
+/// The live `object` is a ship of the mass traffic, and no player has claimed it.
 fn is_traffics(object: Address) -> bool {
+    is_still_from(object, traffics_table(), is_claimed)
+}
+
+/// The live `object` comes from a source with the table `its`, and no player has claimed it (`is_claimed`).
+pub(super) fn is_still_from(object: Address, its: Address, is_claimed: impl Fn(Address) -> bool) -> bool {
+    comes_from(object, its) && !is_claimed(object)
+}
+
+/// A player has the live `ship` now, and every PC has it: its number is none of this PC's own list.
+fn is_claimed(ship: Address) -> bool {
+    is_a_players(ship) && !leave::only_here(ship.offset(component::RUNTIME_ID.offset).load_plain::<u64>())
+}
+
+/// `ship` is one of the players'.
+fn is_a_players(ship: Address) -> bool {
+    faction_present::is_a_players(Opaque::of_value(ship.value()))
+}
+
+/// X4 made the live `object` of its mass traffic, whoever has it now.
+fn is_from_traffic(object: Address) -> bool {
+    comes_from(object, traffics_table())
+}
+
+/// The table of what the ships of the mass traffic come from.
+fn traffics_table() -> Address {
+    image::address(mass_traffic_spawn_source::proposed::global::VTABLE.rva)
+}
+
+/// The live `object` comes from a source with the table `its`.
+fn comes_from(object: Address, its: Address) -> bool {
     let source = object.offset(SOURCE).load_plain::<Address>();
-    let its = image::address(mass_traffic_spawn_source::proposed::global::VTABLE.rva);
     !source.is_null() && source.load_plain::<Address>() == its
+}
+
+/// The live `object` was made for the tunnel of a highway: what it comes from is made anew by a function no other kind has.
+fn is_tunnels(object: Address) -> bool {
+    is_made_anew_by(object, image::address(highway_traffic_spawn_source::proposed::function::CLONE.rva))
+}
+
+/// What the live `object` comes from is made anew by X4's function at `clone`.
+pub(super) fn is_made_anew_by(object: Address, clone: Address) -> bool {
+    let slot = highway_traffic_spawn_source::proposed::slot::CLONE.offset();
+    let source = object.offset(SOURCE).load_plain::<Address>();
+    !source.is_null() && source.load_plain::<Address>().offset(slot).load_plain::<Address>() == clone
+}
+
+/// The live `ship`, which was made for a tunnel, ends as the sector opens: it is still in a highway and is no player's
+/// (`is_theirs`).
+pub(super) fn goes_with_tunnel(ship: Address, is_theirs: impl Fn(Address) -> bool) -> bool {
+    laid_out::is_in_highway(ship) && !is_theirs(ship)
 }
 
 /// The live `object` is a ship of the traffic. In the step its sector is handed over or opens it ends, and until then its owner
@@ -262,6 +358,36 @@ pub(crate) fn is_unfilled(highway: Address) -> bool {
     is_so
 }
 
+/// X4 makes a ship of the job with the name `job` (its hash) for the tunnel of the live `highway` now, by its call for a tunnel
+/// without places (`is_whole`) or by the later one.
+pub(crate) fn fills_tunnel(highway: Address, job: u64, is_whole: bool) {
+    if !super::requested() || local::is_own_now() {
+        return; // this PC alone has it
+    }
+    count(&TUBE_FILLS);
+    let runtime = highway.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
+    let key = leave::key_by_all(runtime).unwrap_or(0);
+    TUBE_SUM.fetch_add(lockstep::seed(TUNNEL, gate::tick(), key, job, is_whole.into(), 0), Relaxed);
+}
+
+/// Every tunnel in the sector at `place` begins anew: X4 fills it whole in its next pass, on every PC.
+fn tunnels_begin(place: usize) {
+    let Some(sector) = PLAN.named(place).and_then(|(key, _)| leave::here(key)) else { return };
+    pipe_path::before_lock(); // a pass at work may still read a ship X4 lets go of here
+    for road in built::children(sector).filter(|&own| laid_out::is_highway(own)) {
+        if let Some([places, ships]) = tunnel_fills::begins_anew(road) {
+            for (own, more) in TUBES.iter().zip([1, places, ships]) {
+                own.fetch_add(more, Relaxed);
+            }
+        }
+    }
+}
+
+/// Every PC does the same at the live `highway` now: its sector has no owner, and was not handed over without being open yet.
+pub(crate) fn is_everybodys(highway: Address) -> bool {
+    !super::requested() || !super::has_owner(highway) && !stands_at(highway)
+}
+
 /// The sector at `place` was handed over and is not open yet.
 pub(super) fn rests(place: usize) -> bool {
     RESTS[place].load(Relaxed)
@@ -278,7 +404,7 @@ pub(super) fn is_over(ship: Address) -> bool {
 pub(super) fn handed(place: usize, objects: &[Cell<u64>]) {
     RESTS[place].store(true, Relaxed);
     // Nobody has looked yet whether all have the same ones.
-    end_all(place, objects, &SEEN_GO, |_| {
+    end_all(place, objects, &SEEN_GO, ends_now, |_| {
         count(&RESTED);
         true
     });
@@ -287,7 +413,15 @@ pub(super) fn handed(place: usize, objects: &[Cell<u64>]) {
 /// Every PC, in the step the sector at `place` is everybody's again, with the `objects` in it.
 pub(super) fn opens(place: usize, objects: &[Cell<u64>]) {
     count(&OPENED);
-    end_all(place, objects, &SEEN_END, |key| {
+    let ends = |own: Address| {
+        if !is_tunnels(own) {
+            return ends_now(own);
+        }
+        let goes = goes_with_tunnel(own, is_a_players);
+        count(if goes { &TUBE_ENDED } else { &TUBE_LEFT });
+        goes
+    };
+    end_all(place, objects, &SEEN_END, ends, |key| {
         if key == 0 {
             count(&ALONE);
         } else {
@@ -296,6 +430,7 @@ pub(super) fn opens(place: usize, objects: &[Cell<u64>]) {
         }
         key == 0
     });
+    tunnels_begin(place);
     RESTS[place].store(false, Relaxed);
     let until = gate::tick() + QUIET;
     UNTIL[place].store(until, Relaxed);
@@ -303,14 +438,29 @@ pub(super) fn opens(place: usize, objects: &[Cell<u64>]) {
     quotas::opens(objects);
 }
 
-/// All ships of the traffic among the `objects` of a sector that is everybody's end now. `is_by_some` gets the key of each, 0:
-/// this PC alone has it, and says whether not every PC may do the same. `seen` counts those in a player's sight.
-fn end_all(place: usize, objects: &[Cell<u64>], seen: &AtomicU64, is_by_some: impl Fn(u64) -> bool) {
+/// The live `ship` ends with the traffic now; one that is a player's is counted.
+fn ends_now(ship: Address) -> bool {
+    let ends = is_traffics(ship);
+    if is_from_traffic(ship) && is_a_players(ship) {
+        count(if ends { &CLAIMED_LOST } else { &CLAIMED });
+    }
+    ends
+}
+
+/// All ships among the `objects` of a sector that is everybody's end now for which `ends` says so. `is_by_some` gets the key of
+/// each, 0: this PC alone has it, and says whether not every PC may do the same. `seen` counts those in a player's sight.
+fn end_all(
+    place: usize,
+    objects: &[Cell<u64>],
+    seen: &AtomicU64,
+    ends: impl Fn(Address) -> bool,
+    is_by_some: impl Fn(u64) -> bool,
+) {
     let mut all = [(0_u64, 0_u64); MOST];
     let mut used = 0;
     for runtime in objects.iter().map(Cell::get) {
         let ship = registry::find(runtime).map(Address::of).filter(|&own| pilot::is_ship(own));
-        if ship.is_some_and(is_traffics) {
+        if ship.is_some_and(&ends) {
             match all.get_mut(used) {
                 Some(free) => *free = (leave::key_of(runtime).unwrap_or(0), runtime),
                 None => count(&FULL),
@@ -413,6 +563,17 @@ pub(super) fn fields(row: &mut Row<'_>) {
         row.u64(name, value.load(Relaxed));
     }
     row.hex64("sown_cf_sum", SUM.load(Relaxed));
+}
+
+/// The part of the `PERF_NOW` row.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    let [tubes, places, ships] = TUBES.each_ref().map(|own| own.load(Relaxed));
+    row.u64("sown_cf_tubes", tubes).u64("sown_cf_tube_places", places).u64("sown_cf_tube_ships", ships);
+    row.u64("sown_cf_tube_ended", TUBE_ENDED.load(Relaxed)).u64("sown_cf_tube_left", TUBE_LEFT.load(Relaxed));
+    row.u64("sown_cf_tube_fills", TUBE_FILLS.load(Relaxed));
+    row.hex64("sown_cf_tube_sum", TUBE_SUM.load(Relaxed));
+    row.u64("sown_cf_claimed", CLAIMED.load(Relaxed));
+    row.u64("sown_cf_claimed_lost", CLAIMED_LOST.load(Relaxed));
 }
 
 /// Into the row of the players' hands, for its own is full.

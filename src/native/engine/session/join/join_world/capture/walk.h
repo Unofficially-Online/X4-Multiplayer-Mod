@@ -82,6 +82,7 @@ static int join_bupd_class_once(uintptr_t vtable) {
     }
     return bupd;
 }
+static int join_world_walk_only; /* capture/pool.h */
 /* The object walk and the sorts of what it found (the main thread, beside the workers' sections). */
 static int join_capture_objects(join_tables *t, double now) {
     join_agtt_capn = 0;
@@ -188,6 +189,9 @@ static int join_capture_objects(join_tables *t, double now) {
             }
             if (!controller) {
                 continue;
+            }
+            if (join_world_walk_only) { /* a turn, a put */
+                controller = join_mover(controller);
             }
             join_pose_rec p;
             memset(&p, 0, sizeof(p));

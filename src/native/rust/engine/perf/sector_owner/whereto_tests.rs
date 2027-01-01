@@ -1,8 +1,20 @@
 //! Tests of where a script puts a ship.
 use x4::Cell;
 
+use super::Decides;
 use super::leave::{self, Leaving};
-use super::whereto::{Goes, PATIENCE, REST, Told, by_name, in_time, waited};
+use super::whereto::{Goes, PATIENCE, REST, Told, by_name, by_number, gets_one, in_time, waited};
+
+/// A rock field's zone gets a name when a ship goes into it, whichever PC works its sector out. One X4 made for a ship gets its
+/// own, and in a sector that is everybody's no record would tell the name.
+#[test]
+fn a_zone_of_a_field_gets_a_name_for_a_ship() {
+    let all = [Decides::Elsewhere, Decides::Here, Decides::Everyone];
+    assert_eq!(all.map(|who| gets_one(who, true)), [true, true, false]);
+    assert_eq!(all.map(|who| gets_one(who, false)), [false; 3]);
+    // One made while the sector was everybody's has a shared number, but its name goes by a record as well.
+    assert!(by_number(false, false) && !by_number(false, true) && !by_number(true, false));
+}
 
 /// A zone without a name waits for it, one the others lack is told, and one all have is where the ship goes.
 #[test]

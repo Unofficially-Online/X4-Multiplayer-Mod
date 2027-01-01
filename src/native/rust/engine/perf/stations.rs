@@ -13,7 +13,7 @@ use crate::determinism::flight::place_boxes;
 use crate::determinism::navigation::highway_players::tunnel_rider;
 use crate::determinism::navigation::{course_stays, left_leader, observe_speed};
 use crate::determinism::physics::{ray_ties, zone_pending};
-use crate::determinism::random::{noise_word, wake_spot};
+use crate::determinism::random::{noise_word, tunnel_word, wake_spot};
 use crate::determinism::scripts::{offer_order, person_size};
 use crate::presentation::ui::scan_long::finds;
 
@@ -35,6 +35,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_PIPE_SOUND", c"2"),
     (c"X4MP_WAKE_SPOT", c"2"),
     (c"X4MP_NOISE_WORD", c"1"),
+    (c"X4MP_TUNNEL_WORD", c"1"),
     (c"X4MP_LOOK_NUMBERS", c"1"),
     (c"X4MP_JOIN_NUMBERS", c"1"),
     (c"X4MP_JOIN_VISION", c"1"),
@@ -238,6 +239,8 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"wake_spot")
     } else if noise_word::refused() {
         Some(c"noise_word")
+    } else if tunnel_word::refused() {
+        Some(c"tunnel_word")
     } else if offer_order::refused() {
         Some(c"offer_order")
     } else if sign_order::refused() {

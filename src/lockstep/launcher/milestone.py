@@ -2755,12 +2755,14 @@ def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
     return definition
 
 
-def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gamedata=None, look=None):
+def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gamedata=None, look=None, away=()):
     """The continue's repoint of what scripts keep of the players (tools/dev/native_gate_player_refs.py): every reference
     of the save that is not its holder's own current player object, one row each in OUT/player-refs.txt; returns
     {'keep': X4's own player object (16 hex digits) as the scan found it or None, 'edits': one_player's edits, 'block':
     the session's refs block or None, 'missions': whose each mission of the save was, 'mission_keys': each one's [main type,
-    name] (the probe pairs the load's list with them)}. A save the repoint cannot edit continues without it (said in the log)."""
+    name] (the probe pairs the load's list with them)}. A save the repoint cannot edit continues without it (said in the log).
+    The edits also have a story's talk spoken again that never was (tools/dev/native_gate_story_heal.py; away: the places
+    that are open at the start, whose stories wait for them)."""
     refs = tools_refs()
     _, milestones, _, session_start = tools()
     rows = sidecar.get('slots') or {}
@@ -2777,12 +2779,23 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     if active:
         log(f"active mission: X4's own active mission (mission {s.active[1] + 1} of the save) is player {who}'s; player 1 continues "
             'without one (player ' + str(who) + "'s own comes back from the save's slot rows)")
+    try:
+        import native_gate_story_heal as story_heal
+        talks, said = story_heal.heal(s, save, refs, scripts, {int(k) for k in away})
+    except Exception as error:   # every Continue and every Resync comes by here: a story that stays as it is ends none of them
+        at = error.__traceback__
+        while at.tb_next:
+            at = at.tb_next
+        # (not the error's own words: a file's path is in them, with the name of who plays here, and this log is sent to us)
+        talks, said = {}, [f'STORY_HEAL result=error ({type(error).__name__} in {at.tb_frame.f_code.co_name}, line {at.tb_lineno}): the stories stay as they are']
+    for line in said:
+        log(line)
     wanted = int(keep, 16) if keep else None
     if wanted not in s.players:
         wanted = s.players[0] if len(s.players) == 1 else None
     if wanted is None:
         log("player references: X4's own player object is not named by the sidecar; not repointed")
-        return {'keep': None, 'edits': refs.memory_place(s, active), 'block': None, 'missions': refs.saved_owners(s, missions),
+        return {'keep': None, 'edits': refs.memory_place(s, {**active, **talks}), 'block': None, 'missions': refs.saved_owners(s, missions),
                 'mission_keys': refs.mission_keys(s), 'look': getattr(s, 'look', None), 'marks': refs.memory_marks(s)}
     removed = {o for o in s.players if o != wanted}
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
@@ -2803,7 +2816,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
                                              f"{p.counts['none'] + p.counts['unsupported']} (player-refs.txt)" if p else ''))
     if p and p.taken:
         log(f'player references: {p.taken} more wait in the save for a player who was away in that game')
-    edits = dict(p.edits) if p else {}
+    edits = {**talks, **(p.edits if p else {})}   # (a talk's line is a cue's, the others' are values, lists and missions)
     for line, edit in active.items():
         if line in edits:   # the line holds a reference to repoint too: the probe's continue repairs it at its claim tick
             log("active mission: its line holds a player reference as well; repaired in the game, not in the copy")
@@ -3008,7 +3021,7 @@ def prepare(o, log=print):
         except OSError as error:
             log(f'one player: the copy beside the scan did not start ({error}): it runs after the scan')
     try:
-        refs = player_refs(save, sidecar, first, keep, out, log, o.overlay, game_data, look=look_req)
+        refs = player_refs(save, sidecar, first, keep, out, log, o.overlay, game_data, look=look_req, away=o.open)
     except BaseException:
         if beside is not None:
             beside.end()

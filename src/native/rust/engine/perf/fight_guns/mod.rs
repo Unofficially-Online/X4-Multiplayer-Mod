@@ -19,6 +19,7 @@ mod evasion;
 pub(crate) mod guns;
 mod hooks;
 mod listeners;
+mod noticed;
 mod pool;
 mod rest;
 mod x4_needs;

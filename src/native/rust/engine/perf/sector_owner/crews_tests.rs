@@ -1,11 +1,11 @@
-//! Which character an answer of X4's is, and what of a script's description is not told. X4's own part runs in the game only.
+//! Which character an answer of X4's is, which descriptions are told, and what of them is not. X4's own part runs in the game only.
 extern crate std;
 
 use std::vec;
 
 use x4::Address;
 
-use super::crews::{character_name, says_more};
+use super::crews::{character_name, is_told_kind, says_more};
 
 /// Words of a node of X4's tree of characters: the one above, those before and behind, the colour, the key; further on how
 /// a person of this character is made.
@@ -35,6 +35,13 @@ fn a_character_is_known_by_how_it_makes_people() {
     assert_eq!(character_name(tree, Address::new(0x4000)), Some(0x22));
     assert_eq!(character_name(tree, Address::new(0x6000)), Some(0x33));
     assert_eq!(character_name(tree, Address::new(0x7000)), None);
+}
+
+/// THE FAULT (row 508): a yard's script says only whom to look for, and X4 marks that with 5; 0 was taken for it, so no ship of an
+/// owned sector got its pilot. Somebody who is there, a macro and a group stay refused, and so does a line X4 has not read.
+#[test]
+fn whom_to_look_for_is_told() {
+    assert_eq!([0, 1, 2, 3, 4, 5, 6].map(is_told_kind), [false, false, false, false, true, true, false]);
 }
 
 #[test]

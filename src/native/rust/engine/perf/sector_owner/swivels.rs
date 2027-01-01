@@ -43,6 +43,8 @@ fn on(of: Address, deep: usize, each: &mut impl FnMut(Address)) {
 /// The two words of a thing: see the head. `joints` as `poses::joints` says it of a gun, `is_out` its flag, and what
 /// `loops::shown` says.
 pub(super) fn words(joints: Option<u64>, is_out: bool, shown: Option<[u64; 3]>) -> [u16; 2] {
+    // Whether X4 has said yet that a gun is at rest is each PC's own.
+    let joints = joints.map(|own| if own == homeward::AT_REST { homeward::IN_PLACE } else { own });
     let gun = joints.map_or(0, |joints| match joints {
         homeward::NO_JOINTS => 8 | 2,
         homeward::IN_PLACE => 8,

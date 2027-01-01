@@ -323,6 +323,27 @@ static void test_own_snap_aims(void) {
     assert(!own_snap_gun_settles(gun));
     memcpy(&still, test_aim_body.joints[0] + JOIN_IKV_AT, 4);
     assert(still == 0.75f);
+    /* How it stands, in one number: on its way; all at 0, which X4 has not called at rest yet; at rest. */
+    assert(own_snap_gun_joints(gun) > 2u);
+    test_aim_joints(gun, 0.0f, 3.0, 0);
+    assert(own_snap_gun_joints(gun) == 2u);
+    test_aim_joints(gun, 0.0f, 3.0, 1);
+    assert(own_snap_gun_joints(gun) == 1u);
+    /* A ship's own joints, which X4 turns as it flies (row 475). They are read
+     * and let be, or stand as if they had never turned; the byte that says that a gun rests stays as it is. */
+    test_aim_joints(gun, 0.017f, 99.5, 0);
+    const uint64_t turned_by = own_snap_ship_mounts(gun, 0);
+    assert(turned_by > 1u && own_snap_ship_mounts(gun, 0) == turned_by && own_snap_ship_mounts(gun, 1) == turned_by);
+    for (unsigned j = 0; j < 2; j++) {
+        uint64_t turned[3];
+        memcpy(turned, test_aim_body.joints[j] + JOIN_IKV_AT, sizeof(turned));
+        assert(!(uint32_t)turned[0] && !turned[1] && !turned[2]);
+    }
+    assert(own_snap_ship_mounts(gun, 0) == 1u && own_snap_ship_mounts(gun, 1) == 1u && !test_aim_body.skeleton[8]);
+    memcpy(test_aim_body.joints[1] + JOIN_IKV_AT + 16, &speed, 4); /* at 0, and with a speed: straight, and that goes, too */
+    assert(own_snap_ship_mounts(gun, 1) == 1u);
+    memcpy(&left, test_aim_body.joints[1] + JOIN_IKV_AT + 16, 8);
+    assert(!left && own_snap_ship_mounts(test_osw[2].o, 1) == 0u); /* what has none is let be */
     test_aim_joints(gun, 0.0f, 3.0, 1);
     /* a player's trigger is left alone, both ways */
     test_aim_controller(owners, 2, NULL, 5.0);

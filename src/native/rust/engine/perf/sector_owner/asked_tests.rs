@@ -9,7 +9,7 @@ use super::asked::{
 };
 use super::firsts::NAME;
 use super::values;
-use super::wing_notes::{DISTANCE, GROUPS, is_group, stays};
+use super::wing_notes::{DISTANCE, GROUPS, TURN, is_group, stays};
 
 /// `text` as a script's name.
 fn name(text: &str) -> [u8; NAME] {
@@ -120,15 +120,15 @@ fn a_target_is_known_by_its_name() {
         own[0] = u64::from(kind);
         own[value::SCRIPT_VALUE_PAYLOAD / size_of::<u64>()] = text.as_ptr() as u64;
         let own = Address::new(own.as_ptr() as usize);
-        let single = [ATTACKED, CALLED, VOLLEYS, DISTANCE];
+        let single = [ATTACKED, CALLED, VOLLEYS, DISTANCE, TURN];
         let is_one = single.iter().any(|name| is_note(own, name)) || is_group(own);
         assert_eq!(is_kept_there(own), is_one);
         // THE FAULT: a script we ended took its ship out of the leader's group, and the leader was not made anew behind it.
-        let is_wings = is_one && ![ATTACKED, CALLED, VOLLEYS].contains(&name);
+        let is_wings = is_one && ![ATTACKED, CALLED, VOLLEYS, TURN].contains(&name);
         assert_eq!([stays(true, own), stays(false, own)], [is_wings, false]);
         is_kept_there(own)
     };
-    let all = [ATTACKED, CALLED, VOLLEYS, DISTANCE, GROUPS[0], GROUPS[1]];
+    let all = [ATTACKED, CALLED, VOLLEYS, DISTANCE, TURN, GROUPS[0], GROUPS[1]];
     assert!(all.into_iter().all(|own| asked(value::proposed::TYPE_TEXT, own)));
     assert!(!all.into_iter().any(|own| asked(value::proposed::TYPE_PROPERTY, own)));
     for other in

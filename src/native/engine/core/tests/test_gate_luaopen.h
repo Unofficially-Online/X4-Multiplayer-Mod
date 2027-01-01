@@ -185,6 +185,8 @@ static void test_gate_dll_main(void) {
         SetEnvironmentVariableA("X4MP_WAKE_SPOT", NULL);
         assert(GetEnvironmentVariableA("X4MP_NOISE_WORD", value, sizeof(value)) && !strcmp(value, "1"));
         SetEnvironmentVariableA("X4MP_NOISE_WORD", NULL);
+        assert(GetEnvironmentVariableA("X4MP_TUNNEL_WORD", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_TUNNEL_WORD", NULL);
     }
     {
         char value[8];

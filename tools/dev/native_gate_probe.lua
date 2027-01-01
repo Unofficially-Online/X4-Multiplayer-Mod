@@ -1018,6 +1018,8 @@ if cfg.native_gate_join then
    local row=words and gate.own_snap(22,0,'words:'..words)
    assert(row,'sector words: the package has another form ('..tostring(text):sub(1,60)..')')
    DebugError('[X4LAN] NATIVE_GATE SECTOR_WORDS letters='..#words..' '..row)
+   -- before this client's first step: a click in it is done or refused as on the others
+   if cfg.native_gate_sector_points then assert(gate.own_snap(22,0,'points'),'coordination points refused') end
   end)
  end
  join_client=core.client{slot=own,joiner=join_joiner~=nil,joiner_base=function() return gate.join_base and gate.join_base() end,
@@ -2387,6 +2389,30 @@ function ticklog.motion_rows(from,to,first)
  ticklog.motion_cursor=to
  return out
 end
+-- At the first desync: what each full update of a ship's flight began with, met and left, as sums, of the step before the first
+-- differing one to the one behind it (perf/pipe_path/update_marks.rs, X4MP_UPDATE_MARKS): the ship and its part that were unlike
+-- first. Where sectors have owners, of the ships every PC works out alone.
+-- That step first, then the one before it, then the one behind it: a busy place fills the lines with one of them.
+-- A far ship is compared in one step of 64 only, so the step it went apart in is none of these. Behind them the far ships' marks
+-- alone of all steps since the look before, five or six of each (row 479 of the sharing work).
+ticklog.MARKS_MAX=3000       -- lines
+ticklog.MARKS_FAR_MAX=6000   -- lines more, of the far ones
+function ticklog.update_marks(first)
+ if not gate.path_parallel_status then return end
+ local out={'DESYNC_MARKS first='..first}
+ local function ask(ships,from,to,most)
+  local behind=0
+  while behind and #out<=most do
+   local ok,text=pcall(gate.path_parallel_status,'marks',ships,math.max(from,0),math.max(to,0),behind)
+   if not ok or type(text)~='string' or text:sub(1,12)~='UPDATE_MARK ' then break end
+   for line in text:gmatch('[^\n]+') do out[#out+1]=line end
+   behind=tonumber(out[#out]:match(' at=(%d+)$'))   -- the next question goes on there: the ring is walked once a step
+  end
+ end
+ for _,step in ipairs({first,first-1,first+1}) do ask('0',step,step,ticklog.MARKS_MAX) end
+ if first>2 then ask('far',first-64,first-2,#out+ticklog.MARKS_FAR_MAX) end
+ if #out>1 then ticklog.emit(out) end
+end
 -- What every moving body is made of (gate.body_parts_rows, determinism/physics/body_parts.h): after the first desync at the next
 -- .bodies_times steps divisible by .bodies_every. Two PCs hear of a desync some steps apart, and turrets turn: only rows of one
 -- step can be compared, so the step is chosen by its number and never by when this PC heard.
@@ -2699,6 +2725,10 @@ function ticklog.desync_record(first)
    ' unlike='..ticklog.draws.unlike..(ticklog.draws.first_row and ' | '..ticklog.draws.first_row or '')
  end
  ticklog.emit(rows)
+ if ticklog.sides then
+  local ok,why=pcall(ticklog.sides.begin,first,ticklog.last or first)
+  if not ok then ticklog.write('SPLIT_SIDES_ERROR first='..first..' '..tostring(why)) end
+ end
  if ticklog.motion_on then
   local now=math.max(ticklog.last or 0,ticklog.motion_tick or 0,first)   -- the newest step the gate's ring holds
   local before,held=first+ticklog.MOTION_LOOKS[1],math.max(1,now-250)
@@ -2706,6 +2736,7 @@ function ticklog.desync_record(first)
   elseif before>=1 then ticklog.emit({'DESYNC_LOOK_GONE first='..first..' look='..before..' ring_from='..held}) end   -- heard too late: not 'no such ship on this PC'
   ticklog.emit(ticklog.motion_rows(math.max(first-2,held),now,first))
  end
+ ticklog.update_marks(first)
  -- A split at an early step (a continue's loads apart, 11 Dec): the census of tick 1 whole on this PC (x4lan-census-f.txt), so two
  -- PCs' files name the object one load made and the other did not (session/world_hash.h world_record_first_whole).
  if first<=ticklog.DESYNC.first_whole and cfg.native_gate_world_record and gate.world_record_first_whole then
@@ -2825,6 +2856,26 @@ if cfg.native_gate_script_draws and cfg.native_gate_script_rng and wire3 and gat
  input_section('chat','chat',ticklog.draws.adapter)
  ticklog.write('SCRIPT_DRAWS_ARMED every='..X4LAN_INPUT_MUX_CORE.DRAWS_EVERY)
 end
+-- Both sides of a split in one log (native_gate_split_sides, ON BY DEFAULT; native_gate_inputs_core.lua K.sides): behind the
+-- game's first unlike step the players' PCs tell each other the sums of that step's ships and the raw words of the unlike
+-- ones (SPLIT_SIDES rows), so that one player's report names the ship. 'hear' (the launcher's, for a player who has turned
+-- the automatic reports off): this PC writes what it hears and sends nothing of its own.
+if cfg.native_gate_split_sides and cfg.native_gate_desync_record and wire3 and ticklog.motion_on and gate.motion_digest_rows then
+ local chat=X4LAN_NATIVE_INPUTS and X4LAN_NATIVE_INPUTS.sections and X4LAN_NATIVE_INPUTS.sections.chat
+ ticklog.sides=X4LAN_INPUT_MUX_CORE.sides({chat=chat and chat.adapter,slot=tonumber(cfg.slot:sub(2)),hz=tonumber(cfg.native_gate_tick_hz) or 60,
+  log=ticklog.write,names=ticklog.PART_NAMES,may=function() return cfg.native_gate_split_sides~='hear' end,
+  ships=function(step) return ticklog.motion_armed and gate.motion_digest_rows(step,step,step,step,step,step) or nil end,
+  hold=gate.path_parallel_status and function() return (gate.path_parallel_status('marks_hold')) end,   -- a gate without marks answers its status row
+  marks=function(key,from,to) return (gate.path_parallel_status('marks',key,from,to)) end,
+  left_out=gate.motion_digest_status and function() return gate.motion_digest_status():match(' out=(%d+)') end,
+  parts=function(step)
+   local e,sums=(ticklog.parts_ring or {})[step%ticklog.DESYNC.parts],{}
+   if e and e.tick==step then for name,sum in ticklog.desync_row(e):gmatch(' (%l+)=(%x+)') do sums[name]=sum end end
+   return sums
+  end})
+ input_section('chat','chat',ticklog.sides.adapter)
+ ticklog.write('SPLIT_SIDES_ARMED sends='..(cfg.native_gate_split_sides=='hear' and 0 or 1))
+end
 local function log(text)
  local current=ticklog.tick
  if current then current[#current+1]=text else ticklog.write(text) end
@@ -2867,7 +2918,7 @@ function ticklog.perf_rest_row(perf)
 end
 -- The owners' newest counters are in rows of their own: X4's log cuts a line at 8,191 letters. 'say' gets each row's name
 -- and the row.
-ticklog.OWNER_ROWS={{'modules','pq=','PERF_MODULES'},{'more','pm=','PERF_MORE'},{'newer','pw=','PERF_NEWER'},{'last','pl=','PERF_LAST'},{'near','pn=','PERF_NEAR'},{'hands','ph=','PERF_HANDS'},{'unlike','pu=','PERF_UNLIKE'},{'latest','pt=','PERF_LATEST'},{'newest','px=','PERF_NEWEST'},{'young','py=','PERF_YOUNG'},{'fresh','pz=','PERF_FRESH'},{'since','pv=','PERF_SINCE'},{'now','pk=','PERF_NOW'}}
+ticklog.OWNER_ROWS={{'modules','pq=','PERF_MODULES'},{'more','pm=','PERF_MORE'},{'newer','pw=','PERF_NEWER'},{'last','pl=','PERF_LAST'},{'near','pn=','PERF_NEAR'},{'hands','ph=','PERF_HANDS'},{'unlike','pu=','PERF_UNLIKE'},{'latest','pt=','PERF_LATEST'},{'newest','px=','PERF_NEWEST'},{'young','py=','PERF_YOUNG'},{'fresh','pz=','PERF_FRESH'},{'since','pv=','PERF_SINCE'},{'now','pk=','PERF_NOW'},{'next','pj=','PERF_NEXT'}}
 function ticklog.perf_owner_rows(perf,say)
  if not (perf and perf:find(' sown_',1,true)) then return end
  for _,kind in ipairs(ticklog.OWNER_ROWS) do
@@ -9008,6 +9059,7 @@ do
     ok,why=pcall(SaveGame,K.LOCAL_FILE,'X4 Online: '..(what or 'the connection was lost'))
     UI_LUA_RELAYING=false
    end
+   if ticklog.sectors_begun then ticklog.sectors_begun(name,tick) end
    ticklog.write('LOCAL_SAVE written name='..name..' tick='..tick..' file='..K.LOCAL_FILE..'.xml.gz slot='..M.own..' save='..K.LOCAL_FILE..
     ' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why))..' at='..tick..' guarded='..tostring(ready or 0))
    return ok and name or nil
@@ -9126,7 +9178,10 @@ do
     if h.file=='hostleft' then M.make_way(tick) end
     for _,q in ipairs(queue) do
      if T<q.T+K.GAP then T=q.T+K.GAP end
-     busy=busy or q.kind=='player'
+     -- A Resync counts another Resync's save alone: its launcher waits for a save named desync, and any other's is none.
+     -- (31 Dec, a test game in a pause: a player's save waited 570 steps for the sectors, the Resync pressed meanwhile was dropped,
+     -- and the launcher let it go after 30 seconds.)
+     busy=busy or q.kind=='player' and (h.file~='desync' or q.file=='desync')
     end
     for _,q in ipairs(M.asides) do if T<q.T+K.GAP then T=q.T+K.GAP end end
     if made[#made] and T<made[#made]+K.GAP then T=made[#made]+K.GAP end
@@ -9149,7 +9204,8 @@ do
      ticklog.loud('MILESTONE_LATE','name='..name..' due='..c..' tick='..T..' at='..tick,'a save was heard too late to make it on every client (see the log)')
     else
      queue[#queue+1]={kind=h.kind,age=h.age,w=h.w,name=h.kind=='milestone' and name or nil,label=h.label,file=h.file,
-      slot=h.kind=='player' and h.slot or h.w.slot,T=T,tries=0,walks=0,walk_max=h.kind=='player' and 0 or K.WALK_TRIES,seq=#made+#M.asides+#queue+1}
+      slot=h.kind=='player' and h.slot or h.w.slot,T=T,tries=0,walks=0,walk_max=h.kind=='player' and 0 or K.WALK_TRIES,seq=#made+#M.asides+#queue+1,
+      last=h.file=='desync' and not h.split or nil}   -- (nobody plays on behind it)
      M.order()
     end
    end
@@ -9278,12 +9334,24 @@ do
    if q.file=='hostleft' or (ticklog.host_left_since and tonumber(t)>=ticklog.host_left_since) then
     ticklog.host_left_saved={name=M.name_of(q),tick=tonumber(t)}
    end
+   if ticklog.sectors_begun and (q.file=='hostleft' or q.last) then ticklog.sectors_begun(M.name_of(q),tick) end
    if q.file=='desync' then ticklog.desync_saved={name=M.name_of(q),tick=tonumber(t)} end   -- the out-of-sync notice's save
    if q.file=='long' then ticklog.long_saved={name=M.name_of(q),tick=tonumber(t)} end       -- the runtime IDs' limit: the ended page's save
 
   else
    ticklog.write('MILESTONE_SAVE saved name='..q.name..' tick='..t..' file='..ticklog.save_file(t)..' bytes='..bytes..' sha256='..sha..' ms='..ms..' at='..tick)
    ticklog.notice('milestone '..q.name..' saved')
+  end
+ end
+ -- `q` waits, for the reason `why`: a resync's save in the queue behind it waits with it, and says so once for each reason. The
+ -- launcher holds a press for a row with the name desync alone, SAVE_WORD_S seconds from its step on, and lets it go without one.
+ -- (These rows and this mark are this client's only.)
+ function M.behind_waits(q,why,tick)
+  for _,r in ipairs(M.queue) do
+   if r~=q and r.kind=='player' and r.file=='desync' and r.behind~=why then
+    r.behind=why
+    ticklog.write('PLAYER_SAVE postponed name='..M.name_of(r)..' tick='..r.T..' why='..why..' behind='..M.name_of(q)..' at='..tick)
+   end
   end
  end
  function M.milestone_frame(tick)
@@ -9345,6 +9413,7 @@ do
       ticklog.notice('The save waits until player 1 has a new ship, a few seconds.')
      end
     end
+    M.behind_waits(q,'player1_dead',tick)
     return
    end
    if ticklog.p1_in_suit() then
@@ -9387,6 +9456,7 @@ do
      ticklog.write('WARN '..(q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' postponed name='..name..
       ' why=player1_in_suit retry='..q.T..' waits='..q.suits..' at='..tick)
     end
+    M.behind_waits(q,'player1_in_suit',tick)
     return
    end
    -- Not the save of those whose host left: the host's sectors come back to nobody any more, and this PC plays on with its own world.
@@ -9399,6 +9469,7 @@ do
      ticklog.write((q.holds>1 and 'WARN ' or '')..(q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' postponed name='..name..
       ' tick='..T..' why=sectors retry='..q.T..' waits='..q.holds..' at='..tick)
     end
+    M.behind_waits(q,'sectors',tick)
     return
    end
    if q.file=='desync' and q.holds and ticklog.sectors_proved and ticklog.sectors_proved() then q.T=math.min(q.T,tick+K.PROVED);M.order() end
@@ -9417,7 +9488,11 @@ do
    end
    local name=M.name_of(q)
    -- A save waits for no sectors when the host left: what this PC put off for the scripts of others' sectors comes back in any case (hold.rs).
-   if X4LAN_CONFIG.native_gate_sector_owner and gate.own_snap then gate.own_snap(23,tick,'wakes') end
+   if X4LAN_CONFIG.native_gate_sector_owner and gate.own_snap then
+   gate.own_snap(23,tick,'wakes')
+   -- Nobody plays on behind this one: whoever of the sectors' people has no script yet begins right before it (last_save.rs).
+   if q.file=='hostleft' or q.last then gate.own_snap(22,tick,'save:last') end
+  end
    M.slot_rows(name,q.T,tick);M.snapshot(name,q.T,tick);M.diplomacy_keep(name,q.T,tick);q.ready=true
   end
   if tick>q.T-2 then   -- this client's gate took no arming: known to the others once the step is over, as every other outcome
@@ -16282,6 +16357,12 @@ do
  function ticklog.sectors_shared() return cfg.native_gate_sector_owner~=nil and gate.own_snap~=nil and cfg.native_gate_sector_saves~=false end
  -- Every client in one step: a save of the host still waits, so the owners come back later (ticklog.saves_hold).
  function ticklog.sectors_hold(from) S.hold=math.max(S.hold or 0,from) end
+ -- How many people had no script yet and began right before the session's last save (engine/perf/sector_owner/last_save.rs).
+ function ticklog.sectors_begun(name,tick)
+  if not ticklog.sectors_shared() then return end
+  local ok,text=pcall(gate.own_snap,23,tick,'begun')
+  ticklog.write('SECTOR_SAVES last name='..tostring(name)..' '..(ok and tostring(text) or 'people=-')..' at='..tick)
+ end
  -- Every sector is handed over, as far as a save now may wait for it; or all is told, and not long ago.
  function ticklog.sectors_ready(hurry)
   if S.asks[1]~=nil or S.since~=nil and S.whole==nil then return false end
@@ -16413,6 +16494,11 @@ function ticklog.sector_owner(tick)
   local lane=type(o)=='table' and o.lane==true and o.spread==true
   local some=n>0 or far
   assert(not some or lane or (type(o)=='table' and type(o.dir)=='string'),'sectors have an owner but native_gate_sector_owner.dir is not set')
+  -- The ships of a player's coordination point go on by a record (engine/perf/sector_owner/released.rs; off by default).
+  if some and cfg.native_gate_sector_points then
+   assert(gate.own_snap(22,tick,'points'),'this gate cannot release coordination points by a record')
+   ticklog.write('SECTOR_POINTS on=1 tick='..tick)
+  end
   ticklog.sector_owners=some and {every=tonumber(o.every) or 600,check=o.check==true,spread=o.spread==true,lane=lane,clients=clients,
    path=(o.dir or '')..'/sector-'..(type(cfg.token)=='string' and cfg.token:gsub('[^%w]',''):sub(1,12) or 'run')..'-'}
   if some then
@@ -16637,15 +16723,16 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  -- default): from step T on (only T with once=true), client K's digest carries one more field, naming a desync at T on
  -- every client (the automatic desync report's live proof, docs/NETPLAY.md "Problem reports"). world=true also signals
  -- MtGoto (native_gate_ui_replay.xml) on client K only at T, with a negative distance: the player ship is put 300 m from
- -- slot K's ship and an ownerless scout is made between them, there and nowhere else. The scout is the census split (a
+ -- slot K's ship and an ownerless scout is made between them, there and nowhere else. ship=true: that alone, without the
+ -- field, so that the check parts by the ships as in a game (native_gate_split_sides). The scout is the census split (a
  -- player-flown ship's own motion is not in the census, run ar2 3 Dec: the warp alone left every capture equal).
  local forced=cfg.native_gate_test_desync
  if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
   and (not forced.once or tick==tonumber(forced.tick)) then
-  n=n+1;chunks[n]='TEST_DESYNC_1';len=len+14
+  if not forced.ship then n=n+1;chunks[n]='TEST_DESYNC_1';len=len+14 end
   if tick==tonumber(forced.tick) then
    local moved='-'
-   if forced.world==true then
+   if forced.world==true or forced.ship==true then
     moved=tostring(select(2,pcall(function()
      local ship=assert(gate.pilot_ship and gate.pilot_ship(tonumber(cfg.slot:sub(2))),'slot ship unresolved')
      SignalObject(ConvertStringTo64Bit(tostring(ffi.C.GetPlayerGalaxyID())),'x4lan_goto',ConvertStringToLuaID(tostring(ship)),-300)
@@ -16786,7 +16873,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   local sn=4
   local forced=cfg.native_gate_test_desync
   if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
-   and (not forced.once or tick==tonumber(forced.tick)) then sn=5;shared[5]='TEST_DESYNC_1' end
+   and (not forced.once or tick==tonumber(forced.tick)) and not forced.ship then sn=5;shared[5]='TEST_DESYNC_1' end
   if ticklog.lost_word then sn=sn+1;shared[sn]=ticklog.lost_word end
   hash=digest_fn(table.concat(shared,'|',1,sn))
  else

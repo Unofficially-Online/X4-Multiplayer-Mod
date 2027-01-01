@@ -132,6 +132,7 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
             nmesh_max_stall_us = stall;
         }
     }
+    nmesh_cut_aside(cache);
     if (InterlockedCompareExchange64(&nmesh_failures, 0, 0)) {
         return 0; /* join_full, shutdown, reset */
     }

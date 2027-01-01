@@ -21,6 +21,9 @@
 //! WHOEVER DIES BY A RECORD (`sector_owner::remains`) is held on every PC from the record's step on, one step before X4
 //! kills it, and let go on all of them in one step: so long the scripts find it on every PC, and it is gone after that.
 //!
+//! A STORY'S ACTOR dies with the ship that a script ends, and the story has them speak on, 7 s or an hour later: its cue
+//! holds its actors. So an actor whom a cue holds is found on every PC until the cue lets go (`is_held_actor`).
+//!
 //! X4's register, and everybody else who asks it, stay X4's. The first form of this (0296s3 to 0296s5) took the number
 //! itself out of the register for all, and ended X4: some of X4's events do not ask whether they found whom they name.
 //!
@@ -44,8 +47,7 @@ mod words;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
-use x4::data::component;
-use x4::data::universe_id;
+use x4::data::{component, computer, npc, universe_id};
 use x4::{Address, Row, gate, image, registry};
 
 use crate::perf::switches;
@@ -70,6 +72,8 @@ static ARMED: AtomicU32 = AtomicU32::new(0);
 static NOW: AtomicU64 = AtomicU64::new(0);
 /// Who died.
 static DEAD: Shells = Shells::new();
+/// How often somebody asked for a dead actor whom a cue holds, and found them: each PC's own.
+static ACTORS: AtomicU64 = AtomicU64::new(0);
 
 /// The switch's value for its text; unset (no build of ours: the native Linux X4) is X4's way.
 fn read(text: &[u8]) -> u32 {
@@ -102,12 +106,26 @@ fn found_for() -> u64 {
     mode().max(ON).into()
 }
 
-/// `object`, which X4 found, is nobody: dead, off the world, and that for `found_for` steps. The same answer on every
-/// PC in every moment of a step, whoever holds the object.
+/// `object` is an actor whom a cue holds: X4 counts them up when a cue takes them (0x112ecd0) and down when it lets go
+/// (0x112ef50), in the same step on every PC. The count alone does not say it: X4 counts a cached traffic ship and a
+/// field's rock up as well, and those may differ between PCs. An actor is one of the two kinds of X4's `NonPlayer`.
+fn is_held_actor(object: Address) -> bool {
+    object.offset(component::HOLD_COUNT).load_plain::<i32>() != 0
+        && [npc::global::VTABLE.rva, computer::global::VTABLE.rva]
+            .into_iter()
+            .any(|class| object.load_plain::<Address>() == image::address(class))
+}
+
+/// `object`, which X4 found, is nobody: dead, off the world, and that for `found_for` steps, and no cue's actor. The
+/// same answer on every PC in every moment of a step, whoever holds the object.
 fn is_gone(object: Address) -> bool {
     let is_off = object.offset(component::LIFECYCLE).load_plain::<u8>() == DEAD_MARK
         && object.offset(component::PARENT.offset).load_plain::<usize>() == 0;
     if !is_off {
+        return false;
+    }
+    if is_held_actor(object) {
+        ACTORS.fetch_add(1, Relaxed);
         return false;
     }
     let (id, now) = (shells::id_of(object), NOW.load(Relaxed));
@@ -128,6 +146,7 @@ fn map() -> Address {
 /// All of X4's calls that this needs become ours; false: one did not.
 fn take() -> bool {
     DEAD.forget();
+    ACTORS.store(0, Relaxed);
     doors::forget();
     told::forget();
     cost::forget();
@@ -209,6 +228,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     if mode() != 0 {
         doors::fields(row);
         told::fields(row);
+        row.u64("dead_actors", ACTORS.load(Relaxed));
     }
     trial::fields(row);
     DEAD.fields(row);

@@ -344,7 +344,7 @@ pub(crate) fn write_perf_fresh(row: &mut Row<'_>) {
 }
 
 /// The `PERF_SINCE` status row (`gate.path_parallel_status('since')`): the owners' newer counters, whatever they are about.
-/// Behind them the guns' (`fg_`, `fb_`), for which `PERF_REST` has no room. New ones go into `PERF_NOW`. Empty in every other
+/// Behind them the guns' (`fg_`, `fb_`), for which `PERF_REST` has no room. New ones go into `PERF_NEXT`. Empty in every other
 /// game.
 pub(crate) fn write_perf_since(row: &mut Row<'_>) {
     if !super::sector_owner::requested() {
@@ -360,8 +360,21 @@ pub(crate) fn write_perf_since(row: &mut Row<'_>) {
     row.uint("pv_left_out", left_out);
 }
 
-/// The `PERF_NOW` status row (`gate.path_parallel_status('now')`): the owners' newest counters, whatever they are about. New
+/// The `PERF_NEXT` status row (`gate.path_parallel_status('next')`): the owners' newest counters, whatever they are about. New
 /// ones come here. Empty in every other game.
+pub(crate) fn write_perf_next(row: &mut Row<'_>) {
+    if !super::sector_owner::requested() {
+        return;
+    }
+    row.text("pj", "on");
+    let mut parts = Parts { row, left_out: 0 };
+    parts.add(super::sector_owner::next_fields);
+    let Parts { row, left_out } = parts;
+    row.uint("pj_left_out", left_out);
+}
+
+/// The `PERF_NOW` status row (`gate.path_parallel_status('now')`): the owners' counters before those. Nearly full: new ones go
+/// into `PERF_NEXT`. Empty in every other game.
 pub(crate) fn write_perf_now(row: &mut Row<'_>) {
     if !super::sector_owner::requested() {
         return;
@@ -369,6 +382,7 @@ pub(crate) fn write_perf_now(row: &mut Row<'_>) {
     row.text("pk", "on");
     let mut parts = Parts { row, left_out: 0 };
     parts.add(super::sector_owner::now_fields);
+    parts.add(super::pipe_path::update_marks::fields);
     let Parts { row, left_out } = parts;
     row.uint("pk_left_out", left_out);
 }

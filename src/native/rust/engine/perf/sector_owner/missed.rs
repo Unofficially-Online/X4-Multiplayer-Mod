@@ -72,8 +72,8 @@ use super::onward::{self, Flyer, Pilot};
 use super::pieces::us_since;
 use super::plan::NAMED_MAX;
 use super::{
-    PLAN, able, anew, bodies_along, equal, flies, homeward, kept, leave, legs, local, owner_now, paused,
-    wings,
+    PLAN, able, anew, bodies_along, equal, flies, homeward, kept, leave, legs, local, missiles, owner_now,
+    paused, wings,
 };
 use crate::determinism::attention::view_points;
 use crate::determinism::navigation::path_parallel::alone::{self, Pass};
@@ -559,15 +559,22 @@ pub(super) fn steps_of([from, to]: [u64; 2], came: Option<u64>) -> u64 {
     to.saturating_sub(came.unwrap_or(0).max(from))
 }
 
+/// What `agent` steers is a missile.
+fn is_missile(agent: Address) -> bool {
+    missiles::is_one(agent.offset(navigation_agent::COMPONENT).load_plain::<Address>())
+}
+
 /// The first `count` ships of `ALL` are level after step `tick`: note where they are, on the owner's PC too. From the next step
 /// on every PC does the same with them.
 fn is_level(count: usize, tick: u64, is_owner: bool) {
     LEVEL.fetch_add(1, Relaxed);
     legs::end(tick, is_owner, far_legs(count));
-    let agents = ALL[..count].iter().filter_map(|own| own.get().pilot.map(|pilot| pilot.agent));
-    AGAIN.fetch_add(anew::again(agents), Relaxed);
+    // One PC alone has missiles: they work it out as all do, and are in no number.
+    let agents = || ALL[..count].iter().filter_map(|own| own.get().pilot.map(|pilot| pilot.agent));
+    AGAIN.fetch_add(anew::again(agents().filter(|&own| !is_missile(own))), Relaxed);
+    anew::again(agents().filter(|&own| is_missile(own)));
     for One { key, pilot, is_far } in ALL[..count].iter().map(Cell::get) {
-        if let Some(pilot) = pilot {
+        if let Some(pilot) = pilot.filter(|pilot| !is_missile(pilot.agent)) {
             let (mark, sum) = (kept::sum_of(key, pilot.bank()), &SUM[usize::from(is_far)]);
             LEVEL_SHIPS[usize::from(is_far)].fetch_add(1, Relaxed);
             sum.store(onward::sum(sum.load(Relaxed), tick, mark), Relaxed);

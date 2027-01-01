@@ -112,10 +112,27 @@
 //! a turn took away were ships and zones. X4 ends such a loose piece by itself 300 s after somebody had to do with it last.
 //! MEASURED (find42f-long, 0542f): eight pieces ended so on player 2's PC, each in the step of such a drone, 3,196 to 9,831, and
 //! stood in player 1's save; the first was gone there in 11,531, 300 s and 8,335 steps later. So a rock its owner has no longer
-//! ends here with the turn, too (`carried_off`), as X4 takes away what nobody is to hear of: nothing falls out of it. One that X4
-//! still has as a region's stays: it goes back into its field by itself, on each PC at another time. `sown_rg_off` counts those
-//! that ended so, `sown_rg_off_stays` those of a region; each PC's own. Not covered: until that turn a script every PC runs finds
-//! the piece on the other PCs, and not at the owner.
+//! ends here with the turn, too (`carried_off`), as X4 takes away what nobody is to hear of: nothing falls out of it.
+//! `sown_rg_off` counts those that ended so, each PC's own. Not covered: until that turn a script every PC runs finds the piece on
+//! the other PCs, and not at the owner.
+//! ONE THAT X4 STILL HAS AS A REGION'S GOES BACK INTO ITS FIELD, in the step in which its owner says that it is gone. Up to kit
+//! 0595r it was left to X4, which puts back what nobody holds and nobody sees: but only while somebody looks on, and in a sector
+//! that stands nobody does. MEASURED (row 476, count94-busy-w, kit 0594, both logs): player 1's PC worked 9e573 out from 26,170 on
+//! and had put the crystal rock ffffffb5801daebc back by 27,761. Its turn of 51,273 said so, player 2's PC left the rock where
+//! it was, eight rounds of looks found it on that PC alone, with the crystal on it, and the sector opened loud in 51,592, with 108
+//! things of regions on one PC and 109 on the other (`sown_il_many`). Four steps later player 2's X4 put it back, too. So
+//! now every PC has X4 do it at the owner's word (`puts_back`), whoever holds the rock here: its owner has none. The record of how it
+//! lies goes back into its cell where that is there (`has_cell`); where nobody looks on there is none, and X4 makes the cell
+//! anew, as when a region is seen by nobody any longer (0xedc490). `sown_rg_off_back`, each PC's own: rocks put back so, above 0
+//! this was needed and stands; `sown_rg_off_cells`, those of them with a cell. `sown_rg_off_stays`, goal 0: those X4 did not take.
+//! That it is so on all PCs is in `sown_il_sum`.
+//! ONLY WHAT STANDS IN ITS FIELD'S LIST GOES BACK (`in_fields::home`). A piece of a broken rock knows its region, too, but X4 never
+//! puts one into the field's store: it stands in the region's own list, and there X4 ends in the next step what nobody holds and
+//! nobody sees (0x767410, READING). In the store by then, it would be taken out of there dead for the next one of its kind
+//! (share-audit's find). So a piece ends here, as it did at its owner's, and so does what X4 knows no field of.
+//! `X4MP_ROCKS_BACK=0` leaves them to X4 as before, for the red game. By itself the case is rare: of the newest 90 logs of one test
+//! machine two had it, both of games of 90 minutes (MEASURED). `X4MP_TEST_ROCKS_GO=n`, tests only, has it come: n rocks this PC has
+//! told out of its own sectors go back into their field here, and nothing says so but its next turn (`goes_by_test`).
 //! TOLD IN THE STEP THAT FOUND IT is told, too. A look at a sector that is handed over finds a thing on its owner's PC alone, and
 //! most of these are told at once. `wants` says no then, for nothing waits any longer, and the look took that for 'nothing
 //! helps': the sector had no turn more, and could open before the others had made the thing. MEASURED (row 147, s4-0557b-13-walk,
@@ -132,24 +149,28 @@
 //! none is told. `sown_rg_bare` counts these looks, each PC's own.
 use core::ffi::CStr;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::call::{IsClassByte, vtable_entry};
 use x4::data::component::slot::IS_REAL_CLASS;
-use x4::data::{component, object, region, region_spawn_source, ship};
+use x4::data::{component, field as x4_field, object, region, region_spawn_source, ship};
 use x4::{Address, Cell, Row, gate, image, lockstep, mem, registry};
 
 use super::ahead::now;
 use super::events::count;
+use super::in_fields::{self, Home};
 use super::lacks::Did;
 use super::records::{self, Numbers};
 use super::{
-    Decides, bays, broken_off, crystals, decides, known, launched, leave, local, numbers, offered, open_zones,
-    reserved, rock_ore, salvage, share, strewn, takers, trade, turns, whereto, zones,
+    Decides, bays, broken_off, cells_anew, crystals, decides, known, launched, leave, local, numbers,
+    offered, open_zones, reach, reserved, rock_ore, salvage, share, strewn, takers, trade, turns, whereto,
+    zones,
 };
 use crate::determinism::attention::view_points;
 use crate::determinism::creation::world_created;
 
+/// X4 puts a live thing back into its field: the field, the thing, 1: the record of how it lies goes back into its cell.
+type BackFn = extern "C" fn(Address, Address, u8);
 /// X4 makes a thing out of a field: the field, where the answer goes, what is known of it (`Block`), the zone, whom it may
 /// lie in the way of, 0: nobody. The second one; NULL in it: there is no room for it.
 type MakeFn = extern "C" fn(Address, Address, Address, Address, u64) -> Address;
@@ -161,6 +182,8 @@ pub(super) const WARES: usize = 0x410;
 const COLOUR: usize = 0x440;
 /// In a field: its region.
 const OF_REGION: usize = 0x10;
+/// In what says out of which region a thing is: the field.
+pub(super) const FIELD_OF: usize = region_spawn_source::REGION + size_of::<Address>();
 /// X4's number of the class of rocks,
 const ROCK: i32 = 4;
 /// of that of wrecks
@@ -476,8 +499,24 @@ static LEFT_THERE: AtomicU64 = AtomicU64::new(0);
 static BARE: AtomicU64 = AtomicU64::new(0);
 /// Rocks that ended here because their owner has them no longer,
 static OFF: AtomicU64 = AtomicU64::new(0);
-/// and those of a region, which stay.
+/// those of a region that went back into their field,
+static OFF_BACK: AtomicU64 = AtomicU64::new(0);
+/// those of them whose cell was there,
+static OFF_CELLS: AtomicU64 = AtomicU64::new(0);
+/// and those that stay.
 static OFF_STAYS: AtomicU64 = AtomicU64::new(0);
+/// 0: a region's rock its owner has no longer is left to X4.
+const ROCKS_BACK: &CStr = c"X4MP_ROCKS_BACK";
+/// See `ROCKS_BACK`.
+static ARE_LEFT: AtomicBool = AtomicBool::new(false);
+/// TESTS ONLY, unset nothing: so many rocks this PC watches go back into their field, as if nobody held or saw them.
+const TEST_GO: &CStr = c"X4MP_TEST_ROCKS_GO";
+/// They go in every so manieth step,
+const TEST_EVERY: u64 = 600;
+/// how many are left of them,
+static TO_GO: AtomicU64 = AtomicU64::new(0);
+/// and how many went.
+static WENT: AtomicU64 = AtomicU64::new(0);
 
 /// What a thing lacks to be told.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -522,6 +561,9 @@ pub(super) fn forget() {
     THERE_COUNT.store(0, Relaxed);
     REFUSED_COUNT.store(0, Relaxed);
     TO_KEEP_OUT.store(turns::number(KEEPS_OUT).unwrap_or(0), Relaxed);
+    ARE_LEFT.store(turns::number(ROCKS_BACK) == Some(0), Relaxed);
+    TO_GO.store(turns::number(TEST_GO).unwrap_or(0), Relaxed);
+    [&OFF_BACK, &OFF_CELLS, &WENT].iter().for_each(|own| own.store(0, Relaxed));
     KEPT_OUT.store(0, Relaxed);
     [&GONE_TOLD, &UNWATCHED, &THERE_FULL, &OFF_THERE, &REFUSALS].iter().for_each(|own| own.store(0, Relaxed));
     let newest = [&LEFT, &LEFT_FULL, &LEFT_THERE, &OFF, &OFF_STAYS, &ZONES_FIRST, &AT_ONCE, &ON_ROCKS];
@@ -556,7 +598,7 @@ pub(super) fn has_source(thing: Address) -> bool {
 }
 
 /// The fields of the live `region`, in X4's order.
-fn fields_of(region: Address) -> impl Iterator<Item = Address> {
+pub(super) fn fields_of(region: Address) -> impl Iterator<Item = Address> {
     let [first, end] = region.offset(region::FIELDS).read::<[usize; 2]>().unwrap_or([0; 2]);
     (first..end)
         .step_by(size_of::<usize>())
@@ -864,6 +906,22 @@ fn has_its_name(runtime: u64, key: u64) -> bool {
     world_created::runtime_of(key) == runtime && strewn::is_there(key)
 }
 
+/// See `TEST_GO`: the rock `runtime`, which this PC watches, goes back into its field in step `tick`, and nobody watches it any more.
+fn goes_by_test(runtime: u64, tick: u64) -> bool {
+    if TO_GO.load(Relaxed) == 0 || !tick.is_multiple_of(TEST_EVERY) {
+        return false;
+    }
+    let rock = registry::find(runtime)
+        .map(Address::of)
+        .filter(|&own| is_rock(own) && in_fields::home(own) == Some(Home::Field));
+    let goes = rock.is_some_and(puts_back);
+    if goes {
+        TO_GO.fetch_sub(1, Relaxed);
+        count(&WENT);
+    }
+    goes
+}
+
 /// The others hear in step `tick` of the rocks this PC watched and that are no more.
 fn tell_ended(tick: u64) {
     let is_told = |numbers| records::free() > SPARE && records::tell(records::REGION, &numbers);
@@ -872,7 +930,7 @@ fn tell_ended(tick: u64) {
         let own = own.get();
         let [runtime, key, sector] = own;
         let stays = match watched(has_its_name(runtime, key), decides(sector)) {
-            Watch::GoesOn => true,
+            Watch::GoesOn => !goes_by_test(runtime, tick),
             Watch::Tells => {
                 let is_told = ended(key).numbers(tick).is_some_and(is_told);
                 if is_told {
@@ -1121,9 +1179,10 @@ fn has_zone(thing: Address) -> bool {
     !zone.is_null() && matches!(whereto::where_to(runtime_of(zone)), whereto::Goes::Into(_))
 }
 
-/// This PC, the owner, is about to tell the end of the live `rock`, of which scripts hear: the rock goes first, so that every PC
-/// has it then, and the same in it. False: it can not be told. None: nobody could make it again by what is told, for it came
-/// with a save, or X4 made it out of no region, or it can not be told and every PC had made it.
+/// This PC, the owner, is about to tell the end of the live `rock`, of which scripts hear, or what a hit breaks off its crystal
+/// (`chipped`): the rock goes first, so that every PC has it then, and the same in it. False: it can not be told. None: nobody
+/// could make it again by what is told, for it came with a save, or X4 made it out of no region, or it can not be told and every
+/// PC had made it.
 pub(super) fn ends(rock: Address) -> Option<bool> {
     source_of(rock)?;
     let is_known = leave::key_of(runtime_of(rock)).is_some();
@@ -1364,19 +1423,34 @@ fn make(own: &Thing, tick: u64) -> Option<Address> {
 pub(super) enum Off {
     /// Nothing: this PC works its place out, or every PC does.
     NotTold,
-    /// X4 puts it back into its field.
-    Stays,
+    /// It goes back into its field here, too.
+    GoesBack,
     /// It ends here, too.
     Ends,
 }
 
-/// See `Off`: `who` works its place out, and `is_regions`: it is still out of a region.
-pub(super) const fn becomes(who: Decides, is_regions: bool) -> Off {
-    match (who, is_regions) {
-        (Decides::Elsewhere, true) => Off::Stays,
-        (Decides::Elsewhere, false) => Off::Ends,
+/// See `Off`: `who` works its place out, and X4 has it in the list of `home`; None: it is out of no region any more.
+pub(super) const fn becomes(who: Decides, home: Option<Home>) -> Off {
+    match (who, home) {
+        (Decides::Elsewhere, Some(Home::Field)) => Off::GoesBack,
+        (Decides::Elsewhere, _) => Off::Ends,
         _ => Off::NotTold,
     }
+}
+
+/// X4 puts the live `rock` back into its field, with what hangs on it, as where somebody looks on. False: it lies there still.
+fn puts_back(rock: Address) -> bool {
+    let field = |source: Address| source.offset(FIELD_OF).load_plain::<Address>();
+    let field = source_of(rock).map(field).filter(|field| !field.is_null());
+    let sector = leave::here(local::sector_key(rock.value()));
+    let Some((field, sector)) = field.zip(sector) else {
+        return false;
+    };
+    let is_there = cells_anew::has_cell(field, rock, reach::cluster_of(sector));
+    let back = x4_field::proposed::function::REMOVE_OBJECT_EDC9A0.as_c_fn::<BackFn>();
+    local::by_some(|| back(field, rock, is_there.into()));
+    OFF_CELLS.fetch_add(is_there.into(), Relaxed);
+    !strewn::lies(rock)
 }
 
 /// The owner of a sector has what is called `runtime` here no longer. True: it is a rock, and it ends here in this step.
@@ -1387,11 +1461,17 @@ fn carried_off(runtime: u64) -> bool {
     let Some(rock) = registry::find(runtime).map(Address::of).filter(|&own| is_rock(own)) else {
         return false;
     };
-    match becomes(decides(local::sector_key(rock.value())), has_source(rock)) {
+    let (who, home) = (decides(local::sector_key(rock.value())), in_fields::home(rock));
+    if who == Decides::Elsewhere && home.is_some() && ARE_LEFT.load(Relaxed) {
+        count(&OFF_STAYS);
+        return false;
+    }
+    match becomes(who, home) {
         Off::NotTold => return false,
-        Off::Stays => {
-            count(&OFF_STAYS);
-            return false;
+        Off::GoesBack => {
+            let goes = puts_back(rock);
+            count(if goes { &OFF_BACK } else { &OFF_STAYS });
+            return goes;
         }
         Off::Ends => {}
     }
@@ -1403,9 +1483,20 @@ fn carried_off(runtime: u64) -> bool {
     true
 }
 
+/// The same for `runtime` in a turn's list of what is gone, of which all were here when it was looked up: what is not by now, or
+/// hangs on a rock that lies nowhere, hung on a rock of that list, and went with it.
+fn goes(runtime: u64) -> bool {
+    let went_along = || {
+        let over = |own: Address| own.offset(component::PARENT.offset).load_plain::<Address>();
+        let own = registry::find(runtime).map(Address::of);
+        own.is_none_or(|own| hangs_on_a_rock(own) && !strewn::lies(over(own)))
+    };
+    carried_off(runtime) || super::requested() && went_along()
+}
+
 /// What C asks of a turn it takes in (session/own_snap/own_snap.h).
 mod to_c {
-    x4::c_api_function! { [] x4sown rock_gone(runtime: u64) -> i32 = i32::from(super::carried_off(runtime)) }
+    x4::c_api_function! { [] x4sown rock_gone(runtime: u64) -> i32 = i32::from(super::goes(runtime)) }
 }
 
 /// The part of the `PERF_UNLIKE` row.
@@ -1452,6 +1543,8 @@ pub(super) fn newest_fields(row: &mut Row<'_>) {
     row.u64("sown_rg_bare", BARE.load(Relaxed));
     row.u64("sown_rg_off", OFF.load(Relaxed));
     row.u64("sown_rg_off_stays", OFF_STAYS.load(Relaxed));
+    row.u64("sown_rg_off_back", OFF_BACK.load(Relaxed)).u64("sown_rg_off_cells", OFF_CELLS.load(Relaxed));
+    row.u64("sown_rg_test_went", WENT.load(Relaxed));
     row.u64("sown_rg_zones_first", ZONES_FIRST.load(Relaxed));
     row.u64("sown_rg_gone_told", GONE_TOLD.load(Relaxed)).u64("sown_rg_unwatched", UNWATCHED.load(Relaxed));
 }

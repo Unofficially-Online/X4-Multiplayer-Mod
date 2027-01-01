@@ -220,6 +220,7 @@ static int nmesh_status(char *out, size_t cap) {
     status_append_u64(&row, nmesh_asides_dropped);
     status_u64(&row, "aside_full", nmesh_aside_full);
     status_u64(&row, "plans_handed", nmesh_handed);
+    status_u64(&row, "plans_left", nmesh_cuts);
     status_key(&row, "turns");
     status_append_u64(&row, nmesh_shuts);
     status_append_text(&row, ":");

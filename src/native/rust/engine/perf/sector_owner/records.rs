@@ -231,6 +231,12 @@ pub(super) const MARK: u8 = 146;
 /// The rooms on a nav context of a ship or station go, for nobody is near any more (`rooms_go`).
 pub(super) const ROOMS: u8 = 147;
 
+/// A hit breaks something off the crystal on a rock (`chipped`).
+pub(super) const CHIPPED: u8 = 148;
+
+/// Enough of a player's ships have come to a coordination point, and they go on (`released`).
+pub(super) const RELEASE: u8 = 149;
+
 /// What became of the crystals on some rocks, or how long a sector's rare ones are not to follow each other (`crystals`).
 pub(super) const CRYSTAL: u8 = 141;
 
@@ -271,7 +277,7 @@ pub(super) struct Door {
 }
 
 /// Every door. Kinds 1 to 31: trades; 32 to 63: news to scripts outside; 64 and up: the sectors themselves.
-pub(super) static DOORS: [Door; 76] = [
+pub(super) static DOORS: [Door; 78] = [
     Door {
         first: trade::KINDS[0],
         last: trade::KINDS[1],
@@ -390,6 +396,20 @@ pub(super) static DOORS: [Door; 76] = [
     Door { first: MARK, last: MARK, own_numbers: false, of_whom: OfWhom::Gives, go: super::claim_marks::go },
     Door { first: ROOMS, last: ROOMS, own_numbers: false, of_whom: OfWhom::Gives, go: super::rooms_go::go },
     Door { first: CRYSTAL, last: CRYSTAL, own_numbers: false, of_whom: OfWhom::Gives, go: crystals::go },
+    Door {
+        first: CHIPPED,
+        last: CHIPPED,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::chipped::go,
+    },
+    Door {
+        first: RELEASE,
+        last: RELEASE,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::released::go,
+    },
 ];
 
 /// One record.

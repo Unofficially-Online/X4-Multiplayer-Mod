@@ -168,6 +168,14 @@ class SectorOwner(unittest.TestCase):
         self.assertEqual(lua.globals().rows[2], 'SECTOR_OWNER_ARMED sectors=0 far=1 every=600 tick=0 spread=1 lane=1')
         self.assertEqual(list(lua.globals().turns.values()), ['0 600 2', '1 600 2', '2 600 2'])
 
+    def test_a_players_coordination_points_go_by_records_when_the_session_says_so(self):
+        """Row 489: the switch is off unless the session has it, and goes to the gate once, when the sectors have owners."""
+        for more, ops, rows in (('', [], []), ('cfg.native_gate_sector_points=true;', ['22 - points'], ['SECTOR_POINTS on=1 tick=0'])):
+            lua = self.pc(1, {}, "{every=600,spread=true,lane=true}")
+            lua.execute(more + "far, ruled = true, 149; for tick=0,2 do ticklog.sector_owner(tick) end")
+            self.assertEqual([op for op in self.ops(lua) if op.startswith('22 ')], ops)
+            self.assertEqual([row for row in lua.globals().rows.values() if row.startswith('SECTOR_POINTS')], rows)
+
     def test_somebody_who_joins_late_asks_for_no_sector_before_the_turns(self):
         # line-late2-0514: each question before the first turn counted as a sector lost, and the join was refused in its first step
         lua = self.pc(2, {}, "{every=600,spread=true,lane=true}")

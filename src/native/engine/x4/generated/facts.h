@@ -164,6 +164,7 @@ typedef struct { uintptr_t raw; } x4_get_zone_exit_pos_action; /*  */
 typedef struct { uintptr_t raw; } x4_find_region_object_action; /*  */
 typedef struct { uintptr_t raw; } x4_cancel_space_reservation_action; /*  */
 typedef struct { uintptr_t raw; } x4_mass_traffic_spawn_source; /*  */
+typedef struct { uintptr_t raw; } x4_highway_traffic_spawn_source; /*  */
 typedef struct { uintptr_t raw; } x4_remove_temp_component_event; /*  */
 typedef struct { uintptr_t raw; } x4_add_build_to_expand_station_action; /*  */
 typedef struct { uintptr_t raw; } x4_construction_sequence; /*  */
@@ -182,6 +183,7 @@ typedef struct { uintptr_t raw; } x4_show_notification_action; /*  */
 typedef struct { uintptr_t raw; } x4_macro_properties; /*  */
 typedef struct { uintptr_t raw; } x4_assignment_table; /*  */
 typedef struct { uintptr_t raw; } x4_heat_source; /*  */
+typedef struct { uintptr_t raw; } x4_nestable_movement_controller; /*  */
 typedef struct { uintptr_t raw; } x4_blackboard; /*  */
 typedef struct { uintptr_t raw; } x4_production_spawn_source; /*  */
 typedef struct { uintptr_t raw; } x4_gate; /*  */
@@ -8113,6 +8115,13 @@ static const x4_function x4_fn_cancel_space_reservation_action_execute = {0xbe2f
 /* unverified: vtable of U::MassTrafficSpawnSource: what a ship made of mass traffic comes from (MakeRealShip sets it, ship +0x3e0) */
 #define X4_RVA_MASS_TRAFFIC_SPAWN_SOURCE_VTABLE 0x2b971a0u
 
+/* ---- highway_traffic_spawn_source ---- */
+
+#define X4_SLOT_HIGHWAY_TRAFFIC_SPAWN_SOURCE_CLONE 6u /* unverified: makes a new source like this one */
+/* unverified: slot 6 of U::HighwayTrafficSpawnSource, what a ship made for the tunnel of a highway comes from (0x5f06b0 sets it, ship +0x3e0); no other class has this function, so it tells these sources from all others */
+#define X4_RVA_HIGHWAY_TRAFFIC_SPAWN_SOURCE_CLONE 0x5bfa10u
+static const x4_function x4_fn_highway_traffic_spawn_source_clone = {0x5bfa10u, 0x0u, "", "highway_traffic_spawn_source.clone"};
+
 /* ---- remove_temp_component_event ---- */
 
 
@@ -8314,6 +8323,13 @@ static const x4_function x4_fn_show_notification_action_execute = {0xbb9ab0u, 0x
 #define X4_OFF_HEAT_SOURCE_SINCE 0x28u /* unverified: the game time `value` is of */
 /* unverified: the game time from which on the gun may shoot again; -1: it may */
 #define X4_OFF_HEAT_SOURCE_TOO_HOT_UNTIL 0x48u
+
+/* ---- nestable_movement_controller ---- */
+
+/* unverified: slot 6 of U::NestableMovementControllerBase, U::ScaleController's too: hands the question where a thing is on to the mover inside; without one it answers by its own place at +0x20 */
+#define X4_RVA_NESTABLE_MOVEMENT_CONTROLLER_POSE_AT_TIME 0x675590u
+/* unverified: the mover inside, which every other slot of that class asks as well; NULL: none */
+#define X4_OFF_NESTABLE_MOVEMENT_CONTROLLER_INSIDE 0x80u
 
 /* ---- blackboard ---- */
 
@@ -19802,6 +19818,8 @@ static const x4_function x4_fn_highway_scene_remove_traffic = {0x5f04a0u, 0x0u, 
 static const x4_function x4_fn_highway_scene_boosters = {0x5f1110u, 0x0u, "", "highway_scene.boosters"};
 #define X4_RVA_HIGHWAY_SCENE_CREATE 0x5ff650u /* unverified: creates the HighwayScene (comment) */
 static const x4_function x4_fn_highway_scene_create = {0x5ff650u, 0x0u, "", "highway_scene.create"};
+/* unverified: {begin, end, end of the room}: a counted reference to each ship X4 has made for this tunnel, 0 where that ship is gone (0x5ef820) */
+#define X4_OFF_HIGHWAY_SCENE_SHIPS 0x290u
 #define X4_RVA_HIGHWAY_SCENE_VTABLE 0x2b0b398u /* checked: U::HighwayScene's virtual table (comment) */
 
 /* ---- highway_scene_controller ---- */
@@ -26648,6 +26666,29 @@ static inline int x4_mass_traffic_spawn_source_is_handle(x4_mass_traffic_spawn_s
     return handle.raw != 0;
 }
 
+/* ---- highway_traffic_spawn_source: sites, tables and accessors ---- */
+
+static inline x4_highway_traffic_spawn_source x4_highway_traffic_spawn_source_none(void) {
+    x4_highway_traffic_spawn_source none = {0};
+    return none;
+}
+/* x4/ only: the handle of an address read from X4. */
+static inline x4_highway_traffic_spawn_source x4_highway_traffic_spawn_source_from_raw(uintptr_t raw) {
+    x4_highway_traffic_spawn_source handle = {raw};
+    return handle;
+}
+/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
+static inline x4_highway_traffic_spawn_source x4_highway_traffic_spawn_source_from_pointer(const void *pointer) {
+    x4_highway_traffic_spawn_source handle = {(uintptr_t)pointer};
+    return handle;
+}
+static inline void *x4_highway_traffic_spawn_source_pointer(x4_highway_traffic_spawn_source highway_traffic_spawn_source) {
+    return (void *)highway_traffic_spawn_source.raw;
+}
+static inline int x4_highway_traffic_spawn_source_is_handle(x4_highway_traffic_spawn_source handle) {
+    return handle.raw != 0;
+}
+
 /* ---- remove_temp_component_event: sites, tables and accessors ---- */
 
 /* unverified: a function without unwind data (event, ship, sender, time), 19 bytes: X4 takes a ship of the mass traffic off its place and keeps it for use again */
@@ -27214,6 +27255,31 @@ static inline x4_f64 x4_heat_source_since(x4_heat_source heat_source) {
 static inline x4_f64 x4_heat_source_too_hot_until(x4_heat_source heat_source) {
     return x4_read_f64(heat_source.raw + X4_OFF_HEAT_SOURCE_TOO_HOT_UNTIL);
 }
+
+/* ---- nestable_movement_controller: sites, tables and accessors ---- */
+
+static inline x4_nestable_movement_controller x4_nestable_movement_controller_none(void) {
+    x4_nestable_movement_controller none = {0};
+    return none;
+}
+/* x4/ only: the handle of an address read from X4. */
+static inline x4_nestable_movement_controller x4_nestable_movement_controller_from_raw(uintptr_t raw) {
+    x4_nestable_movement_controller handle = {raw};
+    return handle;
+}
+/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
+static inline x4_nestable_movement_controller x4_nestable_movement_controller_from_pointer(const void *pointer) {
+    x4_nestable_movement_controller handle = {(uintptr_t)pointer};
+    return handle;
+}
+static inline void *x4_nestable_movement_controller_pointer(x4_nestable_movement_controller nestable_movement_controller) {
+    return (void *)nestable_movement_controller.raw;
+}
+static inline int x4_nestable_movement_controller_is_handle(x4_nestable_movement_controller handle) {
+    return handle.raw != 0;
+}
+#define x4_nestable_movement_controller_read_inside(handle, out, size) ((void)sizeof(x4_nestable_movement_controller_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_NESTABLE_MOVEMENT_CONTROLLER_INSIDE), (out), (size)))
+#define x4_nestable_movement_controller_read_inside_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_NESTABLE_MOVEMENT_CONTROLLER_INSIDE, (out), (size))
 
 /* ---- blackboard: sites, tables and accessors ---- */
 
@@ -56298,6 +56364,8 @@ static inline void *x4_highway_scene_pointer(x4_highway_scene highway_scene) {
 static inline int x4_highway_scene_is_handle(x4_highway_scene handle) {
     return handle.raw != 0;
 }
+#define x4_highway_scene_read_ships(handle, out, size) ((void)sizeof(x4_highway_scene_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_HIGHWAY_SCENE_SHIPS), (out), (size)))
+#define x4_highway_scene_read_ships_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_HIGHWAY_SCENE_SHIPS, (out), (size))
 
 /* ---- highway_scene_controller: sites, tables and accessors ---- */
 

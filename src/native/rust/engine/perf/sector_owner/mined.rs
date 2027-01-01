@@ -7,8 +7,9 @@
 //! another place.
 //!
 //! So the owner tells where the rock lies, and how it is turned, just before its end (`records::MINED`, numbers as `flown`
-//! packs them), and a script of any PC that asks for the rock's place, or how far it is from something, gets that, on the
-//! owner's PC too. The rock itself stays where it is: it is gone in the same step.
+//! packs them; the second one says by how much its ore is multiplied, `broken_ore`), and a script of any PC that asks for the
+//! rock's place, or how far it is from something, gets that, on the owner's PC too. The rock itself stays where it is: it is gone
+//! in the same step.
 //! Which ends these are is X4's word (0x516ae0): it has things fall out of what ends, and raises the event there, but not for the
 //! reasons in `SILENT`. The first form of this had it the wrong way round and told the rocks that ended for the reason 1, which
 //! nobody hears of. MEASURED on kit 0510: near10-long told 24 rocks, none in a step in which a script heard of one, and in step
@@ -36,7 +37,7 @@ use super::attention::runtime_of;
 use super::events::count;
 use super::records::{self, Numbers};
 use super::told::Flight;
-use super::{answers, crystals, flown, laid_out, leave, looks, region_things, share, told};
+use super::{answers, broken_ore, crystals, flown, laid_out, leave, looks, region_things, share, told};
 
 /// X4's number of the class of rocks.
 const ROCK: i32 = 4;
@@ -104,7 +105,8 @@ pub(super) fn ends(victim: Address, key: u64, reason: u32, sector: u64) -> Optio
     }
     let all_have = region_things::ends(victim);
     let flight = leave::here(sector).and_then(|space| flown::flight_in_space(victim, space));
-    let numbers = flight.and_then(|at| flown::numbers_of([key, sector, sector], &at, gate::tick()));
+    let numbers = flight
+        .and_then(|at| flown::numbers_of([key, broken_ore::word_for(victim), sector], &at, gate::tick()));
     if !numbers.is_some_and(|numbers| records::tell(records::MINED, &numbers)) {
         count(&UNTOLD);
     }
@@ -114,7 +116,8 @@ pub(super) fn ends(victim: Address, key: u64, reason: u32, sector: u64) -> Optio
 
 /// Every PC in the same step, the owner too: the rock with that key ends soon, and lies there for all scripts.
 pub(super) fn go(_: u32, _: u8, numbers: &Numbers) {
-    let &[key, _, sector, ..] = numbers;
+    let &[key, ore, sector, ..] = numbers;
+    broken_ore::notes(key, ore);
     let rock = Rock { key, sector, at: flown::flight_in(numbers) };
     ROCKS[COUNT.fetch_add(1, Relaxed) % LAST].set(rock);
     count(&TOLD);

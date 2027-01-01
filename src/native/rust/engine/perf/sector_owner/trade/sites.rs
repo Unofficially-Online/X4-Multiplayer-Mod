@@ -32,9 +32,10 @@ use crate::perf::sector_owner::{
     given_back, gives, hulls, hurt, idles, indoors, jams, job_notes, job_places, job_ships, just_put,
     key_aboard, known, laid_out, landed, launched, loot, melts, missing, moves, near_words, newer, orders,
     ores, people, persons, pictures, player_news, player_spaces, pressed, props, purse, put_down, questions,
-    queued, radars, relations, rooms, rooms_go, safe, scans, script_chairs, searched, seats, shared_tables,
-    sights, skills, spots, standing, stock, supplied, taken_in, takers, talk_lines, talks, tallies, tows,
-    vacant, wanted, ways, welds, wing_notes, wings, workers, worn, wounds, yards,
+    queued, radars, relations, released, rooms, rooms_go, safe, scans, script_chairs, searched, seats,
+    shared_tables, sights, skills, slot_places, spots, standing, stock, supplied, taken_in, takers,
+    talk_lines, talks, tallies, tows, vacant, wanted, ways, welds, wing_notes, wings, workers, worn, wounds,
+    yards,
 };
 
 /// The entries.
@@ -214,11 +215,19 @@ pub(in crate::perf::sector_owner) enum Site {
     TakenData,
     /// or blueprints (all four: `crates_whole`).
     TakenBlueprints,
+    /// Somebody has come to a coordination point: is it full,
+    PointFull,
+    /// a point is to release its ships by itself, or not,
+    PointSwitch,
+    /// an order is tied to one,
+    PointJoins,
+    /// or taken off (all four: `released`).
+    PointLeaves,
 }
 
 impl Site {
     /// Number of entries.
-    const COUNT: usize = 87;
+    const COUNT: usize = 91;
 
     /// Our function there; behind the entries those of `CALLS` and `TABLE_CALLS`.
     fn hook(index: usize) -> Code {
@@ -310,6 +319,10 @@ impl Site {
             Code::of::<loot::TakeFn>(crates_whole::on_take::<1>),
             Code::of::<loot::TakeFn>(crates_whole::on_take::<2>),
             Code::of::<loot::TakeFn>(crates_whole::on_take::<3>),
+            Code::of::<released::FullFn>(released::on_full),
+            Code::of::<released::SwitchFn>(released::on_switch),
+            Code::of::<released::JoinFn>(released::on_join),
+            Code::of::<released::LeaveFn>(released::on_leave),
             Code::of::<DockedFn>(super::on_docked::<0>),
             Code::of::<DockedFn>(super::on_docked::<1>),
             Code::of::<DockedFn>(super::on_docked::<2>),
@@ -420,6 +433,7 @@ impl Site {
             Code::of::<ways::BoundFn>(ways::on_bound::<{ ways::OF_OTHER }>),
             Code::of::<near_words::PlanFn>(near_words::on_plan),
             Code::of::<persons::FarFn>(persons::on_far),
+            Code::of::<slot_places::PlaceFn>(slot_places::on_place),
             Code::of::<persons::TalkFn>(persons::on_talk),
             Code::of::<persons::CarryFn>(persons::on_carry),
             Code::of::<purse::OpenFn>(purse::on_open),
@@ -1143,6 +1157,30 @@ const SPECS: [Spec; Site::COUNT] = [
         len: 5,
         digest: c"7e64069d2537c0a9f40d3626ada927556c7a77174b878b2be4f79c65eacf8881",
     },
+    Spec {
+        rva: 0x108_50a0,
+        offset: 0,
+        len: 5,
+        digest: c"b817a795804cf22c0e8d819ecbf42448b69fbf42d774b744cddf5b9873f7bc88",
+    },
+    Spec {
+        rva: 0x108_4f20,
+        offset: 0,
+        len: 5,
+        digest: c"080dbbdfaab51ad52435070aae6fcefd59101cd9345dc51adccc809531ee2bed",
+    },
+    Spec {
+        rva: 0x108_5350,
+        offset: 0,
+        len: 5,
+        digest: c"d23c2e216550883693f4a0825ab82089a8594a53d7c1f15f53422c09de48415b",
+    },
+    Spec {
+        rva: 0x108_5540,
+        offset: 0,
+        len: 5,
+        digest: c"25c910e813e83fa9cfe334203f4e5af7411bf1ab4ece7184b6d02542f6612d5c",
+    },
 ];
 
 /// X4's question whether two objects are docked.
@@ -1216,7 +1254,7 @@ const DOCKED: u32 = 0x3d_8cd0;
 /// the two where X4 takes the rooms out of a ship or station nobody is near any longer (`rooms_go`). Then where a miner's
 /// script gets the nearest rock with ore (`ores`). And the one where the undock key takes a player on foot aboard
 /// (`key_aboard`). And the two where a script has X4 turn a chair (`script_chairs`).
-pub(super) const CALLS: [(u32, u32); 263] = [
+pub(super) const CALLS: [(u32, u32); 264] = [
     (0x40_c11b, DOCKED),
     (0x40_c1fb, DOCKED),
     (0x40_c256, DOCKED),
@@ -1327,6 +1365,7 @@ pub(super) const CALLS: [(u32, u32); 263] = [
     (0xcf_aafe, ways::OF_OTHER),
     (0xb8_5163, near_words::PLAN),
     (0xcf_253f, persons::FAR),
+    (0xcf_26dd, slot_places::PLACE),
     (0xcf_a20f, persons::TALK),
     (0xbe_b825, persons::CARRY),
     (0x41_1275, purse::OPEN),

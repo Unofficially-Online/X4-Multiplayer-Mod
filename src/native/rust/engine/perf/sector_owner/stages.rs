@@ -27,6 +27,11 @@
 //! IN THE LOG OF A TEST (check=true) each step in which it names some has a line of `asks`, `Y5`, with each such bay's key and
 //! what `word` says: 8000 X4 had nothing in that part's list, as when it has just made it; 4000 it waits; 2000 it is one of
 //! those left out; the rest is the state. A line on one PC alone without 2000 is a cause nobody knows yet.
+//! A UNIT THAT IS SWITCHED ON is such a cause, known since: an event names two states for that, on its way and there, and names
+//! neither where the unit is on already. MEASURED (crates2-0592, 4,892, and seated-0593, 7,571, both logs): the bays 9aee7 and
+//! 1e545 had 137 states on PC 2 and 129 on PC 1, the eight more were these two for four units, and all that was named for both
+//! bays from then on came in the same steps on both PCs. A unit may have come on on one PC alone while the sector had an owner,
+//! so these two are in none of the three numbers either: `sown_ag_lit`, in `PERF_NOW`, how many here, each PC's own.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::named_animation_state::proposed as of_state;
@@ -58,10 +63,14 @@ static SUM: AtomicU64 = AtomicU64::new(0);
 static RUNS: AtomicU64 = AtomicU64::new(0);
 /// States named here for bays that somebody goes by whom one PC speaks for.
 static ASIDE: AtomicU64 = AtomicU64::new(0);
+/// States named here that switch a unit of a bay on.
+static LIT: AtomicU64 = AtomicU64::new(0);
+/// X4's numbers of the names of these: it comes on, and it is on.
+const COMES_ON: [u64; 2] = [0xec6e_0d24_39a4_2fef, 0xd84f_062d_0377_207b];
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&AFRESH, &BEHIND, &BAYS, &SUM, &RUNS, &ASIDE].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&AFRESH, &BEHIND, &BAYS, &SUM, &RUNS, &ASIDE, &LIT].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
 /// What a sequence has in its list.
@@ -137,6 +146,8 @@ fn named(unit: Address, picked: Address, [is_second, picks_again]: [bool; 2], no
         let waits = from > now;
         if is_aside {
             count(&ASIDE);
+        } else if switches_on(state) {
+            count(&LIT);
         } else {
             count(&BAYS);
             RUNS.fetch_add(waits.into(), Relaxed);
@@ -147,6 +158,11 @@ fn named(unit: Address, picked: Address, [is_second, picks_again]: [bool; 2], no
             asks::of_things(LETTER, NAMED, |write| write(key, word.into()));
         }
     }
+}
+
+/// The state with the name `state` is one of the two that switch a unit on. See the head.
+pub(super) fn switches_on(state: u64) -> bool {
+    COMES_ON.contains(&state)
 }
 
 /// The letter of a test's lines about states named for bays,
@@ -190,6 +206,11 @@ pub(super) fn latest_fields(row: &mut Row<'_>) {
 /// The part of the `PERF_FRESH` row.
 pub(super) fn fresh_fields(row: &mut Row<'_>) {
     row.u64("sown_ag_aside", ASIDE.load(Relaxed));
+}
+
+/// The part of the `PERF_NOW` row.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_ag_lit", LIT.load(Relaxed));
 }
 
 /// What C calls (presentation/render/anim_clock/c_kept_advance.h).

@@ -54,6 +54,7 @@ mod radar_beside;
 pub(crate) mod reads_probe;
 pub(crate) mod stand;
 mod state_writes;
+pub(crate) mod update_marks;
 mod weapon_writes;
 pub(crate) mod writers;
 
@@ -218,6 +219,7 @@ pub(crate) fn arm(boundary: bool) {
     for counter in [&STEPS, &BESIDE, &BESIDE_NS, &WAITED, &LATE_NS, &APPLY_NS, &PLAIN, &STOPS] {
         counter.store(0, Relaxed);
     }
+    update_marks::arm();
     publication::reset(!zero(c"X4MP_LAYOUT_AGAIN"), hundreds(c"X4MP_TEST_LAYOUT_RACE"));
     writes_probe::arm();
     let mut value = [0; 4];
@@ -544,6 +546,7 @@ pub(crate) fn refused() -> bool {
 /// path_parallel's restore: off, the post helper's jump X4's again. False: it is still ours.
 pub(crate) fn restore() -> bool {
     stop();
+    update_marks::restore();
     MODE.store(OFF, Release);
     KEEP.store(false, Release);
     jitter::arm(false);
@@ -586,6 +589,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
 /// The PATH_PARALLEL row's part: the same, then every part's own counters.
 pub(crate) fn status(row: &mut Row<'_>) {
     fields(row);
+    update_marks::status(row);
     if MODE.load(Acquire) == OFF {
         return;
     }

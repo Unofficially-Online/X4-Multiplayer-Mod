@@ -310,6 +310,26 @@ static void test_nma_delete(void *node, size_t size) {
     InterlockedIncrement(&test_nma_deletes);
     free(node);
 }
+/* The one plan here that has tiles, a long one: behind its first tile it waits until the join has left it off, 30 s at most. */
+static volatile LONG test_nma_long_id;
+static int test_nma_is_left(void) {
+    EnterCriticalSection(&nmesh_lock);
+    const int is_left = nmesh_b.is_left;
+    LeaveCriticalSection(&nmesh_lock);
+    return is_left;
+}
+static void test_nma_plan(uint64_t id) {
+    if (id != (uint64_t)InterlockedCompareExchange(&test_nma_long_id, 0, 0)) {
+        return;
+    }
+    for (int x = 0; x < 390; x++) {
+        int size = 0;
+        free(nmesh_tile_generate(x, 0, NULL, &size, NULL, NULL, NULL, NULL, NULL));
+        for (int i = 0; !x && i < 30000 && !test_nma_is_left(); i++) {
+            Sleep(1);
+        }
+    }
+}
 static uint64_t test_nma_generate(void *cache, uint64_t id) {
     test_nmesh_busy_wait(cache, id);
     uint64_t handle = id, list[3] = {0}, obstacles[3] = {0};
@@ -317,6 +337,7 @@ static uint64_t test_nma_generate(void *cache, uint64_t id) {
     nmesh_gather(&handle, list, bounds, obstacles, config);
     Sleep((DWORD)InterlockedCompareExchange(&test_nma_work_ms, 0, 0));
     test_nma_held();
+    test_nma_plan(id);
     unsigned char *record = calloc(1, 0x60);
     assert(record);
     memcpy(record + NMESH_RECORD_TIME, test_nmesh_tls_block + NMESH_TLS_TIME, 8);
@@ -1819,7 +1840,7 @@ static void test_nav_mesh_apart(uint64_t at) {
     snprintf(pay, sizeof(pay), "%s,%s,%s", own, own, own);
     assert(nmesh_agree_text(shut + k + 2, 3, pay, 0, rc, sizeof(rc)) && nmesh_b.release == shut + k + 2);
     /* The cache's thread lets it out before the join has looked: it was built in time, so it is no late one. */
-    const nmesh_asked nothing = {0, 0, 0, 0, 0};
+    const nmesh_asked nothing = {0, 0, 0, 0, 0, 0};
     EnterCriticalSection(&nmesh_lock);
     nmesh_tstate = NS_RELEASING;
     assert(!nmesh_owned_locked(shut + k + 2, &nothing));
@@ -1882,6 +1903,75 @@ static void test_nav_mesh_apart(uint64_t at) {
     test_nmesh_opened = 0;
     nmesh_hurried_left(NULL, 0);
     assert(!nmesh_nhurried);
+}
+static uint64_t test_nma_ask(void *cache, uint64_t id, unsigned char really, unsigned set) {
+    (void)cache;
+    (void)id;
+    (void)really;
+    (void)set;
+    assert(!"it goes back by its turn");
+    return 0;
+}
+/* This client's own is in hand, a long one, when a sector is handed over and the plans of that one are asked for: it is left off,
+ * and theirs is taken in the step it is asked for. THE FAULT, steer402-0587, step 6,480: a station's plan of 390 tiles was in
+ * hand, and the join stood 16.3 seconds until it was built. */
+static void test_nav_mesh_left_off(uint64_t at) {
+    char status[2048], rc[32];
+    const LONG made = test_nma_npub, tiles = test_nma_made;
+    const uint64_t cuts = nmesh_cuts, first = nmesh_owned_first, receipt = nmesh_receipt;
+    nmesh_ask_call = test_nma_ask;
+    test_nma_geoms[0xb05] = test_nma_geoms[0xb85] = 4;
+    InterlockedExchange(&test_nma_long_id, 0xb05);
+    test_nmesh_request(0xb05, 0);
+    test_nma_join(at);
+    assert(nmesh_b.id == 0xb05 && nmesh_b.owned && !nmesh_b.shared && nmesh_b.release > at + 1);
+    test_nma_join(at + 1);
+    TEST_NMESH_UNTIL(test_nma_made == tiles + 1);
+    assert(test_nma_npub == made && nmesh_cuts == cuts && !nmesh_asides);
+    /* Not while another one that was left off is not set aside yet: that one would be lost. */
+    const nmesh_asked behind = {0, 0, 0, 0, 1, 1};
+    EnterCriticalSection(&nmesh_lock);
+    const uint64_t release = nmesh_b.release, steps = nmesh_b.k;
+    nmesh_cut_id = 0xb06;
+    assert(!nmesh_owned_locked(at + 1, &behind) && nmesh_b.release == at + 1 && !nmesh_b.is_left);
+    nmesh_cut_id = 0;
+    nmesh_b.release = release;
+    nmesh_b.k = steps;
+    nmesh_owned_first = first;
+    LeaveCriticalSection(&nmesh_lock);
+    test_nmesh_request(0xb85, 0);
+    test_nma_join(at + 2);
+    InterlockedExchange(&test_nma_long_id, 0);
+    /* One tile was made. X4 got the plan for nobody, and the other sector's was taken in this step. */
+    assert(test_nma_made == tiles + 1);
+    assert(test_nma_npub == made + 1);
+    assert(!test_nma_pub[made % 64].id);
+    assert(nmesh_b.id == 0xb85 && nmesh_b.take == at + 2 && nmesh_b.shared == 1 && !nmesh_b.is_left);
+    assert(nmesh_cuts == cuts + 1 && nmesh_owned_first == first + 1 && nmesh_receipt == receipt);
+    /* It waits for its next turn, behind all others of this client's own. */
+    assert(nmesh_asides == 1 && nmesh_aside[0].id == 0xb05 && nmesh_aside[0].set == NMESH_LAST_SET);
+    assert(nmesh_aside[0].kind == NMESH_OWN && !nmesh_aside[0].node && !nmesh_cut_id);
+    assert(nmesh_status(status, sizeof(status)) && strstr(status, " plans_left=1 "));
+    TEST_NMESH_UNTIL(nmesh_tstate == NS_RELEASE_WAIT);
+    assert(nmesh_agree_text(at + 3, 3, ",,", 7, rc, sizeof(rc)));
+    assert(nmesh_window_at(at + 3));
+    test_nma_join(at + 3);
+    nmesh_win_on = 0;
+    assert(test_nma_npub == made + 2 && test_nma_pub[(made + 1) % 64].id == 0xb85);
+    /* One that is built by then goes out as ever: in the join it was taken in, when it is built so fast, or in the next. */
+    test_nmesh_request(0xb05, 0);
+    test_nma_join(at + 10);
+    TEST_NMESH_UNTIL(test_nma_npub == made + 3 || nmesh_tstate == NS_RELEASE_WAIT);
+    test_nmesh_request(0xb85, 0);
+    test_nma_join(at + 11);
+    assert(test_nma_npub == made + 3 && test_nma_pub[(made + 2) % 64].id == 0xb05);
+    assert(nmesh_b.id == 0xb85 && nmesh_b.take == at + 11 && nmesh_cuts == cuts + 1);
+    TEST_NMESH_UNTIL(nmesh_tstate == NS_RELEASE_WAIT);
+    assert(nmesh_window_at(at + 12));
+    test_nma_join(at + 12);
+    nmesh_win_on = 0;
+    nmesh_asides = 0;
+    nmesh_ask_call = NULL;
 }
 static void test_nav_mesh_async(void) {
     uint64_t saved_issued = stats.issued;
@@ -2547,6 +2637,7 @@ static void test_nav_mesh_async(void) {
         assert(!nmesh_nhurried);
 #endif
         test_nav_mesh_apart(last + 3 * k + 10);
+        test_nav_mesh_left_off(last + 20 * k + 200);
         nmesh_is_owned = nmesh_is_shared = NULL;
         nmesh_common_waits = NULL;
         nmesh_installed = 0;

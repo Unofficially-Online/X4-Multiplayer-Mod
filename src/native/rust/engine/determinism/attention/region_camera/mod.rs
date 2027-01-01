@@ -50,10 +50,11 @@ mod x4_needs;
 mod zone_tests_filter;
 
 pub(crate) use ancestors_find::ancestor;
+pub(crate) use fill::field_objects_apply::level as level_of;
 pub(crate) use fill::view_points_get::view_point;
 pub(crate) use region_ancestors_resolve::{add_reference, cached_ancestor};
 pub(crate) use stores::field_stores_find::{entries, global_store, holder, levels, store_of};
-pub(crate) use stores::record_returns_resolve::back_in;
+pub(crate) use stores::record_returns_resolve::{back_in, holds};
 pub(crate) use stores::record_times_apply::{all_records, filled};
 pub(crate) use transform_compute::relative;
 pub(crate) use types::STANDINS;

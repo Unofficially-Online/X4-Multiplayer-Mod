@@ -561,9 +561,14 @@ fn is_inside(key: u64) -> bool {
 /// The ships with a player in them, or in something that lies in them, each the one that is in no other: by slot, the same on
 /// every PC in the same step.
 pub(super) fn with_players() -> impl Iterator<Item = Address> {
+    (1..=PLAYERS_MAX as u32).filter_map(with_player)
+}
+
+/// That one of them the player in slot `slot` is in.
+pub(super) fn with_player(slot: u32) -> Option<Address> {
     let up = |own: &Address| hangs::ship_over(hangs::parent_of(*own));
-    let theirs = (1..=PLAYERS_MAX as u32).filter_map(view_points::player_ship).map(Address::of);
-    theirs.filter_map(move |own| core::iter::successors(hangs::ship_over(own), up).last())
+    let own = view_points::player_ship(slot).map(Address::of)?;
+    core::iter::successors(hangs::ship_over(own), up).last()
 }
 
 /// The ship with this key is one of `with_players`.

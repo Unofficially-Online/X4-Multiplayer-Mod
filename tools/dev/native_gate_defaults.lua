@@ -631,6 +631,8 @@ D.ON={
  {'native_gate_chat',true,'@wire3','text chat between the players: the / key or the backslash key opens a box (or keys picked with /chatkey), every client shows each line at the same tick, low on the left of the HUD, and a line for every death of a player (killed by whom); presentation only, never in the declared state (native_gate_chat.lua)'},
  -- Observe only: the first unlike step is a row in the log (in the chat's section); 'rings' (a test game) also writes the rings of that moment.
  {'native_gate_script_draws',true,'@wire3 native_gate_script_rng','the scripts of every PC compared by their random draws every 20 steps; written into the log only'},
+ -- Presentation only: it travels in the chat's section and only behind a split. 'hear': sends nothing of this PC's own.
+ {'native_gate_split_sides',true,'@wire3 native_gate_desync_record native_gate_motion_digest','behind the first unlike step the PCs tell each other the sums of the ships in that step and the values of the unlike ones, so that the report of one player names the ship (SPLIT_SIDES rows, log only)'},
  {'native_gate_sync_view',true,'@wire3','the sync view: the session page shows the relay verdict (in sync, out of sync since step N), the digests, the speed, the network and the players, and Ctrl+Shift+S a small box at the top right of the HUD with the same; presentation only (native_gate_syncview.lua)'},
  {'native_gate_save_level',1,'','periodic, milestone and player saves compressed by X4 at deflate level 1 for that save (X4 compresses on one thread the step waits for: 45% of a 13.4 s hold on a 136 MB save); the file stays a standard .xml.gz. The hot-join save keeps X4s own level'},
  {'native_gate_save_adapt',true,'','the periodic saves keep their holds under 2% of the play time: after each save the next is the first multiple of the interval from T + hold/0.02 on, at most 6 intervals (each client sends its X4 save time in the save input section; PERIODIC_SAVE_NEXT rows); the players own X4 autosave settings are untouched'},
@@ -1084,6 +1086,7 @@ D.EXCLUDED={
  {'native_gate_save_every','every client saves the world every N ticks and plays on (Windows gate; set by build_play_overlay.py --save-every)'},
  {'native_gate_sector_saves','false: with owned sectors no save waits until they are handed over (test games; the save then has old orders in them); "home": an autosave has them handed over first, as a resync has (default: they stay, and their owners tell what the save lacks); "round": they stay for a resync, too'},
  {'native_gate_sector_open_saves','test games: every client saves 3 steps behind the opening of a sector, for the 1st step that opens one, the N+1st and so on, 12 at most; the saves (RUN/saves/openings) are for comparing alone, nobody can go on from them'},
+ {'native_gate_sector_points','OFF until the owner says yes: players can use coordination points while sectors have owners, and the ships of one go on by a record, on every PC in the same step, about a second after the last has come (engine/perf/sector_owner/released.rs); without it their clicks are refused. The same for every PC'},
  {'native_gate_sector_saves_quick','test games: so many steps after its press the first resync of a session is called off when no sector was handed over by then, else saved as it is (default 1200)'},
  {'native_gate_save_p1_foot','false: no save while player 1 is on foot (the rule before 7 Dec); default: such a save starts its session with player 1 walking'},
  {'native_gate_save_keep','periodic save: how many saves a client keeps in its profile (probe: 3)'},
@@ -1201,7 +1204,7 @@ D.PARKED_OFF={'native_gate_render_clock','native_gate_render_clock_test','native
 -- Client-local / presentation / diagnostic / OS-perf keys in D.ON: never affect simulation state or world hash on any OS,
 -- so they are omitted from R.stack (DEFAULTS_STACK) and never cause tick-0 mismatches between Native Linux and Windows/Proton.
 D.CLIENT_LOCAL={
- 'native_gate_crash_note','native_gate_step_watch','native_gate_world_record','native_gate_damage_ring','native_gate_desync_rings','native_gate_script_draws','native_gate_desync_record',
+ 'native_gate_crash_note','native_gate_step_watch','native_gate_world_record','native_gate_damage_ring','native_gate_desync_rings','native_gate_script_draws','native_gate_desync_record','native_gate_split_sides',
  'native_gate_cpu_home','native_gate_full_speed','native_gate_path_det_fast','native_gate_path_parallel','native_gate_path_lean','native_gate_path_stamp',
  'native_gate_path_pass','native_gate_gravidar_scanned','native_gate_field_scan','native_gate_quiet_cells','native_gate_scope_flags','native_gate_physics_calls',
  'native_gate_traffic_signal','native_gate_radar_walk','native_gate_radar_warm','native_gate_texture_find','native_gate_cache_prefetch','native_gate_holo_steponly',

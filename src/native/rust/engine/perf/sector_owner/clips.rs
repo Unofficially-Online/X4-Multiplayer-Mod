@@ -49,6 +49,8 @@ type ClipFn = extern "C" fn(Address, *const Kind, Address, u8, u8, Address, u8) 
 const MAKES: u32 = npc::proposed::function::START_ANIMATION.rva;
 /// the times,
 const STAMPS: u32 = npc::proposed::function::STAMP_ANIMATION_TIMES.rva;
+/// the end of the body with all it does, as X4 has it when nobody is near any more,
+const TAKES: u32 = 0x37_9af0;
 /// what X4 knows of such people,
 const KNOWS: u32 = 0x7a_8920;
 /// the words of the place,
@@ -57,6 +59,8 @@ const WORDS: u32 = 0x55_b7e0;
 const BEGINS: u32 = 0x37_de70;
 /// and what moves a person along a way, if they are on one: X4 only looks.
 const ON_A_WAY: u32 = 0x5a_3d50;
+/// The end begins as the body does, so 32 bytes of it are asked for, none of which names a place.
+const TAKES_WITH: &CStr = c"510dff35ac6bd1adc304c8f162e1757c32a445d3168ca8252d7013580c3d67a1";
 /// They with the SHA-256 of their first 16 bytes, the same on 9.00 and 634655.
 const CALLED: [(u32, &CStr); 6] = [
     (MAKES, c"442a19659fe9096de3a84e01a789d0005ab6710232eaa0a6a807ab732a813780"),
@@ -129,11 +133,19 @@ pub(super) fn forget() {
         .for_each(|own| own.store(0, Relaxed));
 }
 
+/// The live `person` has no body any longer. X4 makes a new one when somebody comes near.
+pub(super) fn ends(person: Address) {
+    function::<OfPersonFn>(TAKES)(person.offset(npc::BODY));
+}
+
 /// X4's functions are the known ones.
 pub(super) fn prepared() -> bool {
-    CALLED.iter().all(|&(rva, digest)| {
-        image::mapped(rva) && mem::hash_ok_at(image::address(rva).as_c().cast_const(), 16, digest)
-    })
+    let is_end =
+        image::mapped(TAKES) && mem::hash_ok_at(image::address(TAKES).as_c().cast_const(), 32, TAKES_WITH);
+    is_end
+        && CALLED.iter().all(|&(rva, digest)| {
+            image::mapped(rva) && mem::hash_ok_at(image::address(rva).as_c().cast_const(), 16, digest)
+        })
 }
 
 /// X4's function at the 9.00 address `rva`.

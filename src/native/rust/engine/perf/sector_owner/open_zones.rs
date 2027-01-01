@@ -35,13 +35,17 @@ use x4::{Address, Cell, Row, gate, guard, lockstep, registry};
 use super::attention::runtime_of;
 use super::events::count;
 use super::records::{self, Numbers};
-use super::{Decides, PLAN, bays, decides, flies, hangs, known, leave, local, share, travel, turns, zones};
+use super::{
+    Decides, PLAN, bays, decides, flies, hangs, known, leave, local, share, travel, turns, whereto, zones,
+};
 use crate::determinism::attention::view_points;
 
 /// Zones told and not handed over yet, of all players, at most.
 const MOST: usize = 512;
 /// Records that must have room left for others.
 const SPARE: usize = 256;
+/// Where a record has the zone's runtime ID, when that is one all PCs share; 0: it is the teller's own.
+const NUMBER: usize = 4;
 /// The random word's domain of `SUM`, "X4LOPENZ".
 const DOMAIN: u64 = 0x5834_4c4f_5045_4e5a;
 
@@ -162,9 +166,18 @@ pub(super) fn wants(runtime: u64) -> bool {
 /// no turn is to come that would tell the zone; only while its last turns are told it waits. One its owner told as gone counts
 /// again from then on, unless X4 takes it away here at this moment.
 pub(super) fn wants_for_a_ship(runtime: u64) -> bool {
-    tells(runtime, zones::is_taken, |sector| {
-        decides(sector) != Decides::Everyone && !PLAN.place_of(sector).is_some_and(travel::leaves)
-    })
+    tells(runtime, zones::is_taken, may_for_a_ship)
+}
+
+/// See `wants_for_a_ship`: whether a zone of `sector` may be told now.
+fn may_for_a_ship(sector: u64) -> bool {
+    decides(sector) != Decides::Everyone && !PLAN.place_of(sector).is_some_and(travel::leaves)
+}
+
+/// A zone of `sector` that a ship is put into can be told in this step, so it may get its name now (`whereto::names`): one with a name
+/// that no record tells would stay on this PC alone.
+pub(super) fn can_tell(sector: u64) -> bool {
+    may_for_a_ship(sector) && records::free() > SPARE && !LINE.is_full(|_| false)
 }
 
 /// See `wants`; `is_lost` says that it is no zone any longer, `may` whether one of this sector may be told now.
@@ -184,7 +197,9 @@ fn tells(runtime: u64, is_lost: impl Fn(Address) -> bool, may: impl Fn(u64) -> b
         count(&FULL);
         return false;
     }
-    let is_told = records::tell(records::ZONE, &numbers_of(key, sector, at));
+    let mut numbers = numbers_of(key, sector, at);
+    numbers[NUMBER] = if leave::only_here(runtime) { 0 } else { runtime };
+    let is_told = records::tell(records::ZONE, &numbers);
     if is_told {
         count(&TOLD);
     } else {
@@ -220,6 +235,7 @@ pub(super) fn go(slot: u32, _: u8, numbers: &Numbers) {
             None if decides(sector) == Decides::Here => count(&BACK),
             _ => {}
         }
+        whereto::is_named(numbers[NUMBER], key, sector, place_in(numbers));
         // Also when it is here: a ship that crossed may have brought it, and only this notes that its owner has it.
         make(key, sector, place_in(numbers));
     }

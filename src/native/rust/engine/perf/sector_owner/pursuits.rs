@@ -24,13 +24,19 @@
 //! each PC, and so may the last lines of `K`.
 //! `sown_lg_lines`, how many `F`, and `sown_lg_sum`, one number of them all: the same on every PC, or a ship flew otherwise.
 //! `sown_lg_over`: such that had no room, here or in the log. `sown_lg_us`: the longest look.
+//!
+//! AND FOR SHIPS A TEST NAMES, wherever they fly to: `X4MP_LOOK_SHIPS=8738c,bdcc9`, their keys, `SHIPS` at most, the same on every
+//! PC. Without a ship on their way the key and the numbers of the one flown after are 0. MEASURED (row 479): a freighter on its
+//! way to dock (try6-long-0594, 8738c, 24,341) and a player's ship (try7-yard-0594, bdcc9, from 21,000 on), both far away and in
+//! a sector every PC works out, ended their leg elsewhere on each PC, 3.6 km and 93 m apart, and no line said where to.
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::{
     agent as autopilot, component, flight_point, linear_flight_control_model as linear, navigation_agent,
     pathing_manager, pathing_state,
 };
-use x4::{Address, Cell, Row, image, lockstep, os};
+use x4::{Address, Cell, Row, image, lockstep, net, os};
 
 use super::events::count;
 use super::onward::Pilot;
@@ -68,6 +74,33 @@ const GAINS: usize = 0x340;
 const LIMIT: usize = 0x364;
 /// from where on it brakes, its marks behind that, and how fast a formation may.
 const BRAKES: usize = 0x4c8;
+
+/// TESTS ONLY: the keys of ships that have their lines wherever they fly to.
+const SWITCH: &CStr = c"X4MP_LOOK_SHIPS";
+/// So many of them at most.
+const SHIPS: usize = 4;
+/// See `SWITCH`; 0: none.
+static KEYS: [AtomicU64; SHIPS] = [const { AtomicU64::new(0) }; SHIPS];
+
+/// The first keys in `text`, with commas between them; 0: none, or no key.
+pub(super) fn keys_in(text: &[u8]) -> [u64; SHIPS] {
+    let key =
+        |part: &[u8]| core::str::from_utf8(part).ok().and_then(|part| u64::from_str_radix(part, 16).ok());
+    let mut keys = [0; SHIPS];
+    for (own, part) in keys.iter_mut().zip(text.split(|&letter| letter == b',')) {
+        *own = key(part).unwrap_or(0);
+    }
+    keys
+}
+
+/// The ship of `agent` is one of those a test names.
+fn is_named(agent: Address) -> bool {
+    if KEYS[0].load(Relaxed) == 0 {
+        return false;
+    }
+    let own = key(agent.offset(navigation_agent::COMPONENT).load_plain::<Address>());
+    own != 0 && KEYS.iter().any(|key| key.load(Relaxed) == own)
+}
 
 /// What each ship's last line was of, by its key.
 pub(super) struct Lines<const N: usize>([Cell<(u64, u64)>; N]);
@@ -142,6 +175,11 @@ static LOOK_US: AtomicU64 = AtomicU64::new(0);
 pub(super) fn forget() {
     LINES.forget();
     STOOD.forget();
+    let mut text = [0u8; 80];
+    let length = net::environment_variable(SWITCH, &mut text) as usize;
+    for (own, key) in KEYS.iter().zip(keys_in(text.get(..length).unwrap_or_default())) {
+        own.store(key, Relaxed);
+    }
     [&ALL, &SUM, &OVER, &LOOK_US].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
@@ -174,7 +212,7 @@ pub(super) fn go(tick: u64) {
         if is_far
             && now - model.offset(linear::proposed::LAST_STEP).load_plain::<f64>() < NEW
             && wings::side_of(agent) == 0
-            && let Some(goal) = chased::goal_of(agent)
+            && let Some(goal) = chased::goal_of(agent).or_else(|| is_named(agent).then_some(Address::NULL))
         {
             told += u64::from(told < MOST && tell(tick, agent, model, goal));
         }
@@ -182,7 +220,8 @@ pub(super) fn go(tick: u64) {
     LOOK_US.fetch_max(us_since(from), Relaxed);
 }
 
-/// The lines of the ship of `agent`, which flies after `goal`, if a leg began or it stopped or went on; whether they were told.
+/// The lines of the ship of `agent`, which flies after `goal`, NULL: after none, if a leg began or it stopped or went on; whether
+/// they were told.
 fn tell(tick: u64, agent: Address, model: Address, goal: Address) -> bool {
     let ship = agent.offset(navigation_agent::COMPONENT).load_plain::<Address>();
     let Some((pilot, _)) = Some(ship).filter(|ship| !ship.is_null()).and_then(Pilot::any) else {
@@ -256,7 +295,7 @@ fn ends(agent: Address, goal: Address) -> [u64; asks::NAMED] {
     let is_none = chased::targets(agent.offset(navigation_agent::PATH_FIRST)).next().is_none();
     let of = |at: usize| if is_none { 0 } else { point.offset(at).load_plain::<u64>() };
     let place = flight_point::proposed::DATA as usize;
-    let bank = Pilot::any(goal).map(|(pilot, _)| pilot.bank());
+    let bank = Some(goal).filter(|goal| !goal.is_null()).and_then(Pilot::any).map(|(pilot, _)| pilot.bank());
     let there = |at: usize| bank.map_or(0, |bank| bank.offset(at).load_plain::<u64>());
     [
         leave::key_of(of(ON)).unwrap_or(0),
@@ -266,7 +305,7 @@ fn ends(agent: Address, goal: Address) -> [u64; asks::NAMED] {
         two(of(place + 8), of(LAST - 4) >> 32),
         there(0),
         two(there(8), there(AHEAD)),
-        key(over(goal)),
+        if goal.is_null() { 0 } else { key(over(goal)) },
     ]
 }
 

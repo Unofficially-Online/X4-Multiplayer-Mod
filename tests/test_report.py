@@ -671,6 +671,10 @@ class Queue(unittest.TestCase):
         # the same lines with an exception exit (or none known) are a crash
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client1': 3221225477}}, run), 'crash')
         self.assertEqual(report.game_end_kind({'outcome': 'played'}, run), 'crash')
+        # a server's STOP or FRESH START: saved for a restart, then its X4 is closed and nobody goes on from here: no crash
+        stop = {'outcome': 'played', 'ended': 'restart after a desync', 'session_ended': {}, 'exited': {}}
+        self.assertEqual(report.game_end_kind(stop, run), 'ended')
+        self.assertEqual(report.game_end_kind(stop | {'exited': {'client1': 3221225477}}, run), 'crash')
         note.write_text('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_OUTSIDE tick=8982 code=c0000005 at=lua51_64.dll+4c3b0\r\n', encoding='utf-8')
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client1': 3221225477}}, run), 'crash')
         note.unlink()

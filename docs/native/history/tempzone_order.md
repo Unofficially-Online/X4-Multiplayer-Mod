@@ -177,3 +177,7 @@ any PC (rec_owned= counts them, also one that a region request took out first). 
 owner would name it steps before the others, by another name. And the owner makes zones for its ships in the same sector
 and step, which count in the same row of names: another PC's field zone could get the name of the owner's zone. Every PC
 marks such a zone while it waits, so one that joins its sector after the hand-over is left out on all of them as well.
+
+## 2026-12-31: one gets a name when a ship is put into it
+Where a script puts a ship into such a zone, the PC of the ship gives the zone the name of its place and tells it by a
+record (perf/sector_owner/whereto.rs, row 474): without one the ship never came.

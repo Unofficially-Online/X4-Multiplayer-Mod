@@ -125,12 +125,14 @@ def place_question(at, settings, ask, say):
     say('The places of the game that goes on (a place is its first friend\'s, also while that friend is away):')
     for slot, name in there.items():
         say(f'  {slot}  {name or "free"}')
+    say('Letting a place go gives it away: its ship, and in a game with a company each the whole company with its money,')
+    say('ships and stations, belong to the next new friend from then on. Whoever had it starts anew when they come back.')
 
     def number(text):
         if text.strip().lower() in ('none', 'no'):
             return 0
         return int(text) if text.strip().isdigit() and there.get(int(text)) else None
-    slot = answer(ask, 'Let a place go, with its ship and all it has, for the next new friend ("none", or its number)', 'none', number)
+    slot = answer(ask, 'Let a place go to the next new friend ("none", or its number)', 'none', number)
     return {**kept, slot: serverplaces.key_of(there[slot])} if slot else kept
 
 

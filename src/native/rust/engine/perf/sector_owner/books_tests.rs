@@ -10,8 +10,8 @@ use x4::Address;
 use x4::data::{event_queue, event_queue_node, event_source};
 
 use super::books::{
-    KIND, LISTS, MAY_STORE, OTHER, RESTS, STATE, TOUCH, TOUCHES, empty, events_of, first, rest, settle,
-    touch_all, waiting,
+    KIND, LISTS, MAY_STORE, OTHER, RESTS, STATE, TOUCH, TOUCHES, empty, events_of, first, is_let_go, rest,
+    settle, touch_all, waiting,
 };
 
 /// A list as X4 keeps it: a ring of places, the first one is no ship's; each has the next, the one before and a ship.
@@ -105,6 +105,17 @@ fn a_store_rests_too() {
         settle(own, is_store, Some(|| goes_down = true));
         let state = (own.offset(STATE).load_plain::<u32>(), own.offset(MAY_STORE).load_plain::<u8>());
         assert_eq!((state, goes_down), ((RESTS, u8::from(is_store)), !is_store));
+    }
+}
+
+/// THE FAULT: a store stayed the own of a ship that lies in it. A dock is let go only where nobody lies in it.
+#[test]
+fn a_store_belongs_to_nobody() {
+    assert!(is_let_go(true, true, true), "the ship that lies there would not get out");
+    assert!(is_let_go(true, false, true) && is_let_go(false, false, true));
+    assert!(!is_let_go(false, true, true), "a ship keeps the dock it lies in");
+    for (is_store, lies) in [(false, false), (false, true), (true, false), (true, true)] {
+        assert!(!is_let_go(is_store, lies, false));
     }
 }
 

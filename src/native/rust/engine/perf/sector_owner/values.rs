@@ -1,6 +1,6 @@
 //! A script value of X4 in a form every PC can read, and made anew from it. A number goes as it is, an object by its
-//! portable key, a ware, a faction, a macro, an assignment or a purpose by the hash of its name, a text by its letters, a tag
-//! by those of its name (`tags`), a list by its values.
+//! portable key, a ware, a faction, a macro, an assignment, a purpose, a post or a role of the crew by the hash of its name, a
+//! text by its letters, a tag by those of its name (`tags`), a list by its values.
 //! A cue of a mission goes by its number: missions run on every PC, so all know it by the same one, and it has no key. (MEASURED, s73-busy: 6,186 of 7,217 people had lost the cue that leads them, `$StateMachine`, in the save
 //! of a Resync.) What is none of these (a table, a group, a script, the number of an order or a trade) goes as
 //! "nothing", the same on every PC.
@@ -20,8 +20,13 @@
 //! WHAT A SHIP IS FOR WAS "NOTHING", TOO: a patrol that hunts for some kinds of ships alone has a list of these. MEASURED in the two
 //! saves of near19-save: 4 of 6 such words on one PC and 2 of 6 on the other, none of 12 when the game began. READING: X4 leaves
 //! out every ship that is for something not in the list, so such a patrol finds nobody any more.
-//! `sown_vn_made`: macros, assignments and purposes found here by their name, above 0 says that this stands; `sown_vn_lost`: names this
-//! PC does not know, which must be none.
+//! WHO GETS WHICH POST WAS "NOTHING", TOO, for every PC's scripts, and no player could make anybody a captain in an owned sector
+//! (`hired`). A post and a role of the crew are addresses in X4's tables, laid out like that of the assignments (READING, X4's
+//! load 0xcce9a0), and go by their name wherever a value is sent. Somebody aboard who has no body is the seed of face and name,
+//! eight bytes that X4 looks for in the list of the ship's people (READING, 0xcd3f10 and 0x45c400): the same number on every PC.
+//! It goes in an event alone (`for_event`). Elsewhere it stays "nothing", so what the PCs compare has it as before.
+//! `sown_vn_made`: macros, assignments, purposes, posts and roles found here by their name, above 0 says that this stands;
+//! `sown_vn_lost`: names this PC does not know, which must be none.
 //! ONE CUE IN EIGHT WAS "NOTHING" FOR THE OTHERS. A cue's number is a runtime ID, as a ship's; whether it is this PC's own was
 //! asked as if it were an order's, which has another layout: every eighth ID looks like an order of one PC's own. MEASURED in
 //! the two saves of near19-save, 20,181 steps: 218 of 7,123 people on one PC and 426 on the other had no `$StateMachine`, and
@@ -76,6 +81,12 @@ pub(super) const DEAL: u32 = 0xb;
 pub(super) const OPERATION: u32 = 0xd;
 /// The type of an order by its number.
 const ORDER: u32 = 0x10;
+/// The type of somebody aboard who has no body: the seed of face and name, as in the list of the ship's people.
+pub(super) const PERSON: u32 = 0x14;
+/// The type of a role of the crew, such as service, by its place in X4's table of them,
+pub(super) const ROLE: u32 = 0x4c;
+/// and of a post, such as the pilot's.
+pub(super) const POST: u32 = 0x4d;
 /// The type of a tag, by this PC's number of its name (`tags`).
 pub(super) const TAG: u32 = 0x53;
 
@@ -83,7 +94,7 @@ pub(super) const TAG: u32 = 0x53;
 static PLACES: AtomicU64 = AtomicU64::new(0);
 /// and those it refused, which must be none: who hears of the table does not find them.
 static SHUT: AtomicU64 = AtomicU64::new(0);
-/// Macros, assignments and purposes found here by the name that was told,
+/// What goes by its name (`Form::Named`) and was found here by the one that was told,
 static NAMED: AtomicU64 = AtomicU64::new(0);
 /// and those there are none of here, which must be none.
 static NAMELESS: AtomicU64 = AtomicU64::new(0);
@@ -94,7 +105,7 @@ static ORDERS: AtomicU64 = AtomicU64::new(0);
 
 /// How a type of value is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Form {
+pub(super) enum Form {
     /// Nothing.
     Nothing,
     /// The eight bytes as they are, or the four that count (`is_half`).
@@ -105,7 +116,7 @@ enum Form {
     Cue,
     /// The hash of the name of a ware or a faction.
     Entry,
-    /// The hash of the name of a macro, an assignment or a purpose.
+    /// The hash of the name of a macro, an assignment, a purpose, a post or a role.
     Named,
     /// The letters.
     Text,
@@ -115,20 +126,22 @@ enum Form {
     List,
     /// The four numbers of a place.
     Position,
-    /// Not at all.
+    /// Not at all, but for a table with a name, and in an event for some more (`Writer::nested`).
     Refused,
 }
 
 /// How type `kind` is sent.
-fn form(kind: u32) -> Form {
+pub(super) fn form(kind: u32) -> Form {
     match kind {
         NOTHING => Form::Nothing,
         value::TYPE_COMPONENT | RESOURCE_AREA => Form::Object,
         value::SCRIPT_VALUE_TYPE_CUE => Form::Cue,
         value::SCRIPT_VALUE_TYPE_WARE | value::proposed::TYPE_FACTION => Form::Entry,
-        value::SCRIPT_VALUE_TYPE_MACRO | value::proposed::TYPE_ASSIGNMENT | value::proposed::TYPE_PURPOSE => {
-            Form::Named
-        }
+        value::SCRIPT_VALUE_TYPE_MACRO
+        | value::proposed::TYPE_ASSIGNMENT
+        | value::proposed::TYPE_PURPOSE
+        | ROLE
+        | POST => Form::Named,
         value::proposed::TYPE_TEXT | value::proposed::TYPE_TEXT_OTHER => Form::Text,
         value::proposed::TYPE_LIST => Form::List,
         value::proposed::SCRIPT_VALUE_TAG_POSITION => Form::Position,
@@ -178,7 +191,7 @@ fn number_of(kind: u32, name: u64) -> u64 {
     if kind == DEAL { trade::heard_of(name).unwrap_or(0) } else { name }
 }
 
-/// The hash of the name of the macro, the assignment or the purpose at `own`, a value of the type `kind`; None: it has none.
+/// The hash of the name of what stands at `own`, a value of the type `kind` that goes by it (`Form::Named`); None: it has none.
 pub(super) fn given_name(kind: u32, own: Address) -> Option<u64> {
     let name = match kind {
         value::SCRIPT_VALUE_TYPE_MACRO => return stores::name_of(own),
@@ -187,7 +200,7 @@ pub(super) fn given_name(kind: u32, own: Address) -> Option<u64> {
             let node = Address::new(own.value() - purpose_table::proposed::NODE_VALUE as usize);
             node.offset(faction_tree_node::proposed::KEY).load_plain::<u64>()
         }
-        _ => leaders::name_of(own),
+        _ => leaders::name_of(own), // a post and a role stand in the nodes of their tables as an assignment does
     };
     Some(name).filter(|&name| name != 0)
 }
@@ -220,7 +233,7 @@ pub(super) struct Writer<'a> {
     key: fn(u64) -> Option<u64>,
     /// A value of this type could not be sent.
     refused: fn(u32),
-    /// It is for an event: tables without a name go with what is in them, and things by their number.
+    /// It is for an event: tables without a name go with what is in them, things by their number, people aboard by their seed.
     is_event: bool,
     /// It is for a number the PCs compare: how far something has come is left out.
     is_compared: bool,
@@ -346,6 +359,9 @@ impl<'a> Writer<'a> {
             Form::Position => self.position(object),
             Form::Refused if kind == value::proposed::TYPE_TABLE => {
                 self.short(kind, table_name(object)) || self.is_event && self.table(object, depth)
+            }
+            Form::Refused if kind == PERSON => {
+                self.is_event && self.short(kind, Some(held).filter(|&seed| seed != 0))
             }
             Form::Refused => {
                 let in_list = kind == ORDER && depth != 0 && !self.is_compared;
@@ -638,7 +654,7 @@ pub(super) struct Maker {
     pub(super) runtime: fn(u64) -> u64,
     /// The anchors of the ware table's and the faction table's tree.
     pub(super) tables: fn() -> [Address; 2],
-    /// The macro or the assignment, by the type of its value, whose name has this hash; 0: none.
+    /// What goes by its name (`Form::Named`), by the type of its value and the hash of that name; 0: there is none.
     pub(super) named: fn(u32, u64) -> u64,
     /// The number of the tag with this name; None: there is no table of them.
     pub(super) tag: fn(&[u8]) -> Option<u32>,
@@ -775,6 +791,7 @@ impl Maker {
                 CONTENT => return None,
                 name => lent::hold(name),
             },
+            Form::Refused if kind == PERSON => from.long()?,
             Form::Refused if is_numbered(kind) => {
                 ORDERS.fetch_add((kind == ORDER && depth != 0).into(), Relaxed);
                 number_of(kind, from.long()?)

@@ -25,6 +25,7 @@ static __attribute__((unused)) int32_t x4vis_join_text(char *out, uint32_t room)
 extern void x4netm_look(void); /* rust determinism/attention/network_mend: a traffic network's address, one too low */
 extern void x4nones_told(uint64_t numbers, uint32_t call); /* rust determinism/attention/none_saved: whose */
 extern void x4lost_lift(void); /* rust players/slots/ship_lost: our floor under the players' hulls stays out of a save */
+extern void x4sown_last_save_comes(void); /* rust perf/sector_owner/last_save: who has no script yet begins */
 /* rust session/save_question: a question on this PC's monitor alone has no say in a save */
 extern int x4saveq_hold(void);
 extern void x4saveq_back(int shown);
@@ -149,6 +150,7 @@ static void join_save_look(void) {
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
     x4lost_lift();
     x4netm_look();
+    x4sown_last_save_comes();
 #endif
 }
 /* The same for a save X4 makes by itself once the session ended (SaveGame: X4 writes it some frames later). The

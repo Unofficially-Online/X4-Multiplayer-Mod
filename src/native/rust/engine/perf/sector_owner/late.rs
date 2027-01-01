@@ -26,7 +26,7 @@ use x4::patch::{Set, Site, Stub};
 use x4::{Address, Cell, Row, gate, guard, image, tls};
 
 use super::events::{count, of_script};
-use super::{Decides, builders, hangs, leave, lent, local, stock, trade};
+use super::{Decides, builders, hangs, heard_order, leave, lent, local, stock, trade};
 use crate::determinism::scripts::md::script_rng::{self, Running};
 use crate::perf::v3_events::touches;
 
@@ -146,6 +146,7 @@ extern "C" fn post(source: Address, event: Address, due: f64, at_once: u8) {
 pub(crate) fn begins(event: usize, due: f64) -> (u64, usize) {
     stock::begins(event, local::source());
     hangs::begins(event, local::source());
+    heard_order::begins(event, local::source());
     trade::holds::begins(event, local::source());
     let sector = NOTES.take(event, due);
     if sector != 0 {

@@ -41,9 +41,9 @@ use super::{
     Decides, PLAN, absent, after, awaited, bare, bases, bodies_along, builders, carry, checks, comes_off,
     decides, dock_watch, equal, events, every_step, first_answers, first_steps, flies, formed, grazes,
     guided, happened, hold, in_wait, launched, leave, less, may_decide, mend, misfits, missed, newborn,
-    no_way, octrees, open_zones, opened, owner_now, parts, proofs, pursuits, put_stays, quotas,
-    region_things, roads, saves, steered, stepped, talk_lines, told, trade, travel, undocked, undone, waits,
-    whole_words, wings, word_census, zones,
+    no_way, octrees, open_zones, opened, owner_now, parts, passes, passes_end, played_waits, points, proofs,
+    pursuits, put_stays, quotas, region_things, roads, saves, steered, stepped, talk_lines, told, trade,
+    travel, undocked, undone, waits, whole_words, wings, word_census, zones,
 };
 use crate::determinism::attention::view_points;
 
@@ -890,6 +890,9 @@ fn go(tick: u64, text: &[u8]) {
     comes_off::go();
     guided::go(tick);
     grazes::go(tick);
+    passes::go(tick);
+    passes_end::go(tick);
+    points::go(tick);
     bare::go(tick);
     formed::go(tick);
     word_census::go(tick);
@@ -1623,7 +1626,7 @@ fn turn(slot: u32, numbers: &Numbers) {
     let own = slot == view_points::local_slot_now();
     let is_owners = owner_now(key) == slot;
     // A sector a player has come into since does not stand still: scripts look into it at its next carry.
-    let same = if is_owners && has_turn(key) { Same::One(key) } else { Same::None };
+    let same = played_waits::behind(key, is_owners && has_turn(key));
     let parts = bases::fetch(slot, numbers).and_then(|piece| {
         let mut from = Reader(piece);
         let (held, checked) = (from.bytes(held::TOLD)?, from.bytes(checks::TOLD)?);

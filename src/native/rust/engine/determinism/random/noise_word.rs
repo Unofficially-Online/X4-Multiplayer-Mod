@@ -1,5 +1,5 @@
-//! X4MP_NOISE_WORD (default `1`, `stations`): what X4 throws for the noises and the glow of a thing costs the
-//! simulation no number.
+//! X4MP_NOISE_WORD (default `1`, `stations`): what X4 throws for the noises, the glow and the moving parts of a thing
+//! costs the simulation no number.
 //!
 //! When X4 lays a thing out it begins that thing's noises, a station's hum or a bay's machines: for each it throws when
 //! it is heard next (0x759f80), one or two numbers of the word all share. It lays a thing out when somebody comes near,
@@ -18,12 +18,21 @@
 //! noise once more when it was heard (0x753c40), through the same door; that is an event, which has its own word anyway
 //! (`event_rng`).
 //!
+//! THE MOVING PARTS. MEASURED (noise402-0594, with the three above, both logs, the word of every step): 7 of 12,097 steps
+//! were unlike still, six by one throw and one by five. In each of them one PC alone lays things out, and the odd throw
+//! lies before or behind that thing's effects, not in them. READING: the last that X4 does for a thing it lays out is to
+//! begin its moving parts (0x754d30). A part's plan may have several states to begin with, each with a weight; which one
+//! it is X4 throws where it makes the plan (0x11692af), one number a part. The later picks have their own word since long
+//! (`anim_clock`), this one had none. INFERENCE: that is the throw. So the whole beginning of a thing's parts has a word
+//! of its own here, too. Which state a part begins with is the same on every PC that lays the thing out in this step.
+//!
 //! Not `1`: X4's own, on every PC. The same value on every client. A client that can not put it in ends the session
 //! (`stations::refused`).
 //!
 //! In the PERF_NOW row, each PC's own: `sown_nz_on` 1 it stands, 2 it could not be put in; `sown_nz_noises`,
 //! `sown_nz_glows`; `sown_nz_owned`, those of things in a sector with an owner; `sown_nz_kept`, those that would have
-//! left the common word elsewhere. Above 0 says that this stands.
+//! left the common word elsewhere. Above 0 says that this stands. `sown_nz_parts`, things whose parts began, and
+//! `sown_nz_parts_kept`, those of them that threw: above 0 says that the second half stands.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -45,17 +54,23 @@ const UNREAD: u32 = u32::MAX;
 type Noise = extern "C" fn(Address, Address, u32, usize, u8) -> u64;
 /// A thing's glow goes on or off: the thing, whether slowly.
 type Glow = extern "C" fn(Address, u8);
+/// The moving parts of a thing begin: the thing.
+type Parts = extern "C" fn(Address);
 
 /// `mov rax, rsp; mov [rax + 8], rbx`: how the first begins.
 const NOISE_HEAD: &[u8] = &[0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08];
 /// `mov [rsp + 0x20], rbx`: how the two others do.
 const GLOW_HEAD: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x20];
+/// `mov [rsp + 0x10], rbx`: how the last does.
+const PARTS_HEAD: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x10];
 /// Where the first is: the page with our ways lies near it. `Doors` looks at each head before it takes it.
 static PLACE: Site = Site::new(0x0075_9f80, NOISE_HEAD, None, 0, SiteKind::Entry, 0);
 /// The glow goes off,
 const GLOW_OFF: u32 = 0x0075_2430;
 /// or on.
 const GLOW_ON: u32 = 0x0075_25a0;
+/// A thing's parts begin.
+const PARTS: u32 = 0x0075_4d30;
 
 /// The domain of these words.
 const DOMAIN: u64 = 0x5834_4c4e_4f49_5345;
@@ -69,12 +84,14 @@ enum What {
     Off,
     /// One that goes on.
     On,
+    /// The parts that move.
+    Parts,
 }
 
 /// The switch, read once.
 static SWITCHED: AtomicU32 = AtomicU32::new(UNREAD);
-/// The three.
-static DOORS: Doors<3> = Doors::untaken();
+/// The four.
+static DOORS: Doors<4> = Doors::untaken();
 /// See the head of the file.
 static NOISES: AtomicU64 = AtomicU64::new(0);
 /// See the head of the file.
@@ -83,6 +100,10 @@ static GLOWS: AtomicU64 = AtomicU64::new(0);
 static OWNED: AtomicU64 = AtomicU64::new(0);
 /// See the head of the file.
 static KEPT: AtomicU64 = AtomicU64::new(0);
+/// See the head of the file.
+static BEGUN: AtomicU64 = AtomicU64::new(0);
+/// See the head of the file.
+static BEGUN_KEPT: AtomicU64 = AtomicU64::new(0);
 
 /// The switch's value for its text; unset (no build of ours: the native Linux X4) is X4's own.
 fn read(text: &[u8]) -> u32 {
@@ -106,7 +127,7 @@ const fn word(step: u64, key: u64, what: What, name: u64) -> u64 {
 
 /// `throws` with `own` as the word that `read` and `put` have; what stood there before stands there again, also when X4
 /// unwinds. `kept` hears whether it would have been another one: whether something was thrown.
-fn around<R: Default>(
+pub(super) fn around<R: Default>(
     own: u64,
     read: impl Fn() -> Option<u64>,
     put: impl Fn(u64),
@@ -126,10 +147,16 @@ fn apart<R: Default>(thing: Address, what: What, name: u64, throws: impl FnOnce(
     if !in_step() {
         return throws();
     }
-    let count = if matches!(what, What::Noise) { &NOISES } else { &GLOWS };
+    let (count, threw) = match what {
+        What::Noise => (&NOISES, &KEPT),
+        What::Off | What::On => (&GLOWS, &KEPT),
+        What::Parts => (&BEGUN, &BEGUN_KEPT),
+    };
     count.fetch_add(1, Relaxed);
-    OWNED.fetch_add(sector_owner::has_owner(thing).into(), Relaxed);
-    let kept = |is_thrown: bool| _ = KEPT.fetch_add(is_thrown.into(), Relaxed);
+    if !matches!(what, What::Parts) {
+        OWNED.fetch_add(sector_owner::has_owner(thing).into(), Relaxed);
+    }
+    let kept = |is_thrown: bool| _ = threw.fetch_add(is_thrown.into(), Relaxed);
     let own = word(gate::tick(), key_of(thing.value()), what, name);
     around(own, tls::random_word, |word| _ = tls::set_random_word(word), kept, throws)
 }
@@ -157,16 +184,27 @@ extern "C" fn on_glow_on(thing: Address, slowly: u8) {
     apart(thing, What::On, 0, || x4s_glow(2, thing, slowly));
 }
 
+/// In the place of X4's fourth.
+extern "C" fn on_parts(thing: Address) {
+    let x4 = || {
+        if let Some(x4) = DOORS.x4::<Parts>(3) {
+            x4(thing);
+        }
+    };
+    apart(thing, What::Parts, 0, x4);
+}
+
 /// Where, and what stands there.
-fn doors() -> [Door; 3] {
+fn doors() -> [Door; 4] {
     [
         Door { at: PLACE.rva, head: NOISE_HEAD, ours: Code::of::<Noise>(on_noise) },
         Door { at: GLOW_OFF, head: GLOW_HEAD, ours: Code::of::<Glow>(on_glow_off) },
         Door { at: GLOW_ON, head: GLOW_HEAD, ours: Code::of::<Glow>(on_glow_on) },
+        Door { at: PARTS, head: PARTS_HEAD, ours: Code::of::<Parts>(on_parts) },
     ]
 }
 
-/// At the start of a step, on the frame thread: the three are ours, tried once a session.
+/// At the start of a step, on the frame thread: the four are ours, tried once a session.
 pub(crate) fn step_begin() {
     if is_wanted() {
         DOORS.take(&PLACE, doors);
@@ -180,7 +218,9 @@ pub(crate) fn refused() -> bool {
 
 /// X4's functions back, at the gate's stop; the counts begin anew with the next session.
 pub(crate) fn restore() -> bool {
-    [&NOISES, &GLOWS, &OWNED, &KEPT].into_iter().for_each(|count| count.store(0, Relaxed));
+    [&NOISES, &GLOWS, &OWNED, &KEPT, &BEGUN, &BEGUN_KEPT]
+        .into_iter()
+        .for_each(|count| count.store(0, Relaxed));
     DOORS.give_back(doors)
 }
 
@@ -189,6 +229,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.uint("sown_nz_on", DOORS.state());
     row.u64("sown_nz_noises", NOISES.load(Relaxed)).u64("sown_nz_glows", GLOWS.load(Relaxed));
     row.u64("sown_nz_owned", OWNED.load(Relaxed)).u64("sown_nz_kept", KEPT.load(Relaxed));
+    row.u64("sown_nz_parts", BEGUN.load(Relaxed)).u64("sown_nz_parts_kept", BEGUN_KEPT.load(Relaxed));
 }
 
 #[cfg(test)]
@@ -224,6 +265,19 @@ mod tests {
         assert_eq!(thrown(&here), thrown(&there));
     }
 
+    /// THE FAULT, as in step 5,056: a thing's effects are made, which put the word back, and then its parts begin, one of
+    /// them with a throw. That thing is laid out on one PC alone.
+    #[test]
+    fn parts_that_begin_on_one_pc_alone_cost_no_common_number() {
+        let [here, there] = [const { Cell::new(0x7726_d0a8_2073_8868_u64) }; 2];
+        _ = thrown(&here);
+        assert_eq!(here.get(), 0x03a8_4e5d_784b_6cad, "the word of that step on PC 2");
+        assert_eq!(there.get(), 0x7726_d0a8_2073_8868, "and on PC 1");
+        here.set(there.get());
+        assert!(noise(&here, word(5056, 0x3_19eb, What::Parts, 0), 1));
+        assert_eq!(thrown(&here), thrown(&there));
+    }
+
     /// One that throws nothing is no throw, and a thread without a word of X4's is left alone.
     #[test]
     fn what_throws_nothing_is_not_counted() {
@@ -244,6 +298,7 @@ mod tests {
             word(2900, 0x5_2517, What::Noise, 2),
             word(2900, 0x5_2517, What::Off, 0),
             word(2900, 0x5_2517, What::On, 0),
+            word(2900, 0x5_2517, What::Parts, 0),
         ];
         for (i, one) in all.iter().enumerate() {
             assert!(!all[..i].contains(one), "{i}");

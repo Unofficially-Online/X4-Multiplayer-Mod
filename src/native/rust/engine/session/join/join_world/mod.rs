@@ -57,7 +57,7 @@ mod static_movement;
 mod status_write;
 mod steer_capture;
 mod steers_carry;
-mod views_weapons;
+pub(crate) mod views_weapons;
 mod x4_needs;
 mod zone_tables;
 

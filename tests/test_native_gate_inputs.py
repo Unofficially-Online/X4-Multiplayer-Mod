@@ -803,6 +803,300 @@ class ProbeClient:
         return list(self.lua.globals()[name].values())
 
 
+class SplitSidesTests(unittest.TestCase):
+    """Both sides of a split in one log (K.sides): clients with their own multiplexer hear each other's pieces one step later,
+    as in a session. A game's X4 is not here: a client's ships are given, and printed as the gate prints them."""
+    FIRST, HEARD = 100, 130          # the first unlike step, and when a game hears of it
+
+    @staticmethod
+    def rows(step, ships, held=None):
+        """The gate's lines (motion_digest.h mdg_rows_text) of {key: (sum, 18 floats)}, in the order given."""
+        import struct
+        ships = list(ships.items())
+        lines = [f'MOTION_STEP tick={step} hash=1 near={len(ships)} slice=0 spaces=1 rows={len(ships)} scope=0 tlate=0']
+        for i in range(0, len(ships), 120):
+            lines.append(f'MOTION_HASHES tick={step} i={i}' + ''.join(
+                f' {key:x}:{0xabc0 + (0 if key else 5):x}:{total:016x}:1' for key, (total, _w) in ships[i:i + 120]))
+        for key, (total, words) in ships[:held]:
+            lines.append(f'MOTION_SHIP tick={step} key={key:016x} space={0xabc0 + (0 if key else 5):016x} type=7 ctl=1 flags=1 count=1 '
+                         f'hash={total:016x} w=' + ''.join('%08x' % struct.unpack('<I', struct.pack('<f', w)) for w in words))
+        return '\n'.join(lines) + '\n'
+
+    @staticmethod
+    def ship(total, **words):
+        names = ['x', 'y', 'z'] + [f't{i}' for i in range(9)] + ['vx', 'vy', 'vz', 'wx', 'wy', 'wz']
+        return total, [float(words.get(name, 1.5)) for name in names]
+
+    def client(self, slot, ships, may=True, sums=None, marks=None, rows=None, hold=None):
+        lua, _K = lua_core()
+        g = lua.globals()
+        g.own, g.may = slot, may
+        # steps the ring no longer holds: nil
+        g.ships = rows or (lambda step: self.rows(step, ships(step)) if ships(step) is not None else None)
+        g.marks, g.hold = marks, hold
+        g.sums = lua.table_from(sums or {'world': '00000000000000aa', 'player': 'bb'})
+        lua.execute('''
+          logs={};lines={};heard={}
+          M=X4LAN_INPUT_MUX_CORE.mux(function(s) logs[#logs+1]=s end)
+          D=X4LAN_INPUT_MUX_CORE.draws({read=function() return 0,'00000000000000aa' end,log=function(s) logs[#logs+1]=s end,
+            rings=function() end,apart=function() end,
+            chat={proposal=function() return table.remove(lines,1) end,
+                  apply=function(tick,inputs) for k,hex in ipairs(inputs) do if hex~='' then heard[#heard+1]=tick..'/'..k..'/'..hex end end end}})
+          S=X4LAN_INPUT_MUX_CORE.sides({chat=D.adapter,slot=own,hz=60,log=function(s) logs[#logs+1]=s end,may=function() return may end,
+            names={'player','world'},parts=function() return sums end,ships=function(step) return ships(step) end,hold=hold,marks=marks})
+          M.register('chat','chat',S.adapter)
+        ''')
+        return lua
+
+    def play(self, clients, steps, before=lambda step: None, silent=()):
+        """Every step: what each PC proposed in the step before is applied by all, then it proposes. Returns (the receipts, the most
+        bytes of a step's pieces of all PCs)."""
+        blobs, receipts, most = [''] * len(clients), set(), 0
+        for step in range(1, steps + 1):
+            before(step)
+            said = []
+            for k, lua in enumerate(clients, 1):
+                g = lua.globals()
+                g.step, g.blobs = step, lua.table_from(blobs)
+                if step == self.HEARD and k not in silent:
+                    lua.execute(f'S.begin({self.FIRST},step)')
+                said.append(lua.eval('{M.apply(step,blobs,#blobs,own),D.note(step) or 0,M.proposal(step)}'))
+            self.assertEqual(len({r[1] for r in said}), 1)
+            receipts.add(said[0][1].split('|', 2)[2])
+            blobs = [r[3] or '' for r in said]
+            most = max(most, sum(len(b) // 2 for b in blobs))
+        return receipts, most
+
+    def logs(self, lua, word='SPLIT_SIDES'):
+        return [row for row in lua.globals().logs.values() if row.startswith(word)]
+
+    def fleet(self, moved=None, unlike=0x2f0a1, **words):
+        """200 ships, alike on every PC but for one from step 99 on."""
+        def ships(step):
+            if step not in (36, 99, 100):
+                return None
+            fleet = {0x10000 + 977 * i: self.ship(0x1000 + i, x=i) for i in range(200)}
+            fleet[unlike] = self.ship(0x77, x=5)
+            if moved and step >= 99:
+                fleet[unlike] = self.ship(moved, **{'x': 5, **words})
+            return fleet
+        return ships
+
+    def test_every_log_names_the_ship_and_its_first_unlike_word(self):
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, vx=-3.25, wz=2)), self.client(3, self.fleet())]
+        receipts, most = self.play(clients, 400)
+        self.assertEqual(receipts, {'1:-,2:-,3:-'})          # the declared state: as if nobody had sent anything
+        self.assertLessEqual(most, 3 * (133 + 4))
+        for lua in clients:
+            rows = self.logs(lua)
+            self.assertRegex(rows[0], r'^SPLIT_SIDES first=100 at=\d+ slots=1,2,3 off=- gone=- missing=- unread=- parts=- ships=201\|201\|201 unlike=1 held=- left_out=-$')
+            self.assertEqual(rows[1], 'SPLIT_SIDES_SHIP first=100 key=0002f0a1 p1=00000077 p2=00000099 p3=00000077')
+            words = [row for row in rows if row.startswith('SPLIT_SIDES_WORD')]
+            self.assertEqual(words, [
+                f'SPLIT_SIDES_WORD first=100 step={step} key=000000000002f0a1 slots=1|{k} unlike={n}{word}'
+                for step, unlike in ((36, False), (99, True), (100, True))
+                for k, n, word in ((2, 2, ' word=speed.x 1.5|-3.25') if unlike else (2, 0, ''), (3, 0, ''))])
+            own = [row for row in rows if row.startswith('SPLIT_SIDES_ROW')]
+            self.assertEqual(len(own), 9)
+            self.assertIn(' step=100 key=000000000002f0a1 slot=2 space=000000000000abc0 type=00000007 ctl=00000001 flags=0001 '
+                          'place=5,1.5,1.5 speed=-3.25,1.5,1.5 w=40a000003fc00000', own[7])
+            self.assertRegex(rows[-1], r'^SPLIT_SIDES_END first=100 at=\d+ ships=1 rows=9 silent=- sent=\d+ bytes=\d+ waited=0$')
+            self.assertEqual((len(rows), len(list(lua.globals().heard.values()))), (2 + 9 + 6 + 1, 0))
+        self.assertEqual(self.logs(clients[0])[:-1], self.logs(clients[2])[:-1])
+
+    def test_nothing_is_sent_without_a_split(self):
+        clients = [self.client(k, self.fleet()) for k in (1, 2)]
+        self.play(clients, 125)
+        for lua in clients:
+            self.assertEqual((lua.globals().S.sent, self.logs(lua)), (0, []))
+
+    def test_chat_lines_and_the_draws_go_first_and_hear_nothing_of_the_pieces(self):
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, x=7))]
+        line = '010101014869'
+
+        def says(step):
+            if step == 133:
+                clients[0].execute(f"lines={{'{line}','{line}'}}")
+        self.play(clients, 400, says)
+        for lua in clients:
+            g = lua.globals()
+            self.assertEqual(list(g.heard.values()), [f'134/1/{line}', f'135/1/{line}'])
+            self.assertGreater(g.D.compared, 15)
+            self.assertIn('SPLIT_SIDES_WORD first=100 step=100 key=000000000002f0a1 slots=1|2 unlike=1 word=place.x 5|7', self.logs(lua))
+
+    def test_a_player_who_sends_no_reports_sends_no_ship_and_still_reads_the_others(self):
+        clients = [self.client(1, self.fleet(), may=False), self.client(2, self.fleet(0x99, x=7))]
+        self.play(clients, 1200)
+        off, on = clients
+        self.assertEqual((off.globals().S.sent, off.globals().S.bytes), (1, 1))
+        self.assertRegex(self.logs(on)[0], ' slots=2 off=1 gone=- missing=- .* unlike=0 held=- left_out=-$')
+        self.assertEqual(len(self.logs(on)), 1)
+        self.assertRegex(self.logs(off)[0], ' slots=1,2 off=1 .* unlike=1 held=- left_out=-$')
+        self.assertIn(' p1=00000077 p2=00000099', self.logs(off)[1])
+        self.assertIn(' silent=2 ', self.logs(off)[-1])
+
+    def test_a_pc_without_the_ring_and_one_that_says_nothing_are_named_and_nobody_waits_long(self):
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, x=7)), self.client(3, lambda step: None),
+                   self.client(4, self.fleet())]
+        self.play(clients, 1000, silent=(4,))
+        for lua in clients[:2]:
+            row = self.logs(lua)[0]
+            self.assertRegex(row, ' slots=1,2 off=- gone=3 missing=4 .* unlike=1 held=- left_out=-$')
+            self.assertLess(int(re.search(r' at=(\d+)', row)[1]), 800)
+            self.assertIn(' word=place.x 5|7', ' '.join(self.logs(lua)))
+
+    def test_a_lost_piece_and_a_mangled_one_end_nothing(self):
+        import random
+        dice = random.Random(7)
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, x=7)), self.client(3, self.fleet())]
+        swallow = clients[1].globals()
+
+        def loses(step):
+            if step == 135:                                  # player 2's piece of this step reaches nobody
+                clients[1].execute('local f=S.adapter.proposal;S.adapter.proposal=function(t,b) f(t,b);S.adapter.proposal=f end')
+        self.play(clients, 1000, loses)
+        self.assertGreater(swallow.S.sent, 5)
+        for lua in clients:
+            self.assertRegex(self.logs(lua)[0], ' slots=1,3 off=- gone=- missing=2 .* unlike=0 held=- left_out=-$')
+        lua = self.client(1, self.fleet())
+        lua.execute(f'S.begin({self.FIRST},130)')
+        for tick in range(131, 3800):              # a minute at the most, however long somebody talks
+            head = '010053' + dice.choice(('00', '01', '02', 'ff')) + '%08x' % dice.choice((100, 99, 0, 2 ** 32 - 1))
+            data = ''.join(dice.choice('0123456789abcdef') for _ in range(2 * dice.randrange(0, 60)))
+            part = head + '%04x%04x' % (dice.choice((0, 0, len(data) // 2)), dice.choice((len(data) // 2, 65535))) + data
+            lua.globals().blobs = lua.table_from(['', ref.encode({'chat': dice.choice((part, part[:dice.randrange(6, 26) & ~1]))})])
+            lua.execute(f'M.apply({tick},blobs,2,1)')
+        self.assertEqual([row for row in self.logs(lua) if 'ERROR' in row], [])
+        self.assertTrue(lua.globals().S.done)
+
+    def test_a_step_with_more_ships_than_fit_is_cut_and_only_what_all_sent_is_compared(self):
+        def many(moved, more):
+            def ships(step):
+                fleet = {16 * i: self.ship(i, x=i) for i in range(1, 6001 + more)}
+                fleet[16 * 40] = self.ship(moved, x=moved)
+                return fleet if step == 100 else None
+            return ships
+        clients = [self.client(1, many(1, 0)), self.client(2, many(2, 500))]
+        self.play(clients, 900)
+        for lua in clients:
+            rows = self.logs(lua)
+            self.assertRegex(rows[0], r' ships=6000\(cut\)\|6500\(cut\) unlike=1 held=- left_out=-$')
+            self.assertIn(' key=00000280 ', rows[1])
+            self.assertIn(' word=place.x 1|2', ' '.join(rows))
+            self.assertLess(lua.globals().S.bytes, 65536)
+            self.assertLess(int(re.search(r' at=(\d+)', rows[-1])[1]), 600)
+
+    def test_a_refused_piece_goes_again(self):
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, x=7))]
+
+        def refuses(step):
+            if step in (131, 134):
+                clients[0].execute('local f=S.adapter.proposal;S.adapter.proposal=function(t,b) f(t,b);S.adapter.refused(t);S.adapter.proposal=f end')
+        self.play(clients, 400, refuses)
+        for lua in clients:
+            self.assertRegex(self.logs(lua)[0], ' slots=1,2 .* missing=- .* unlike=1 held=- left_out=-$')
+
+    def test_a_slice_watchs_rows_are_not_compared(self):
+        def rows(value):                                     # the reader's other bank (flag 100): unlike by its nature
+            return lambda step: self.rows(step, {16: self.ship(5)}).replace(f'{5:016x}:1\n', f'{5:016x}:1 10:abc5:{value:016x}:100\n')
+        clients = [self.client(k, None, rows=rows(k)) for k in (1, 2)]
+        self.play(clients, 300)
+        for lua in clients:
+            self.assertRegex(self.logs(lua)[0], ' ships=1\\|1 unlike=0 ')
+
+    def test_a_ship_without_a_number_goes_by_its_place(self):
+        clients = [self.client(1, lambda step: {0: self.ship(5, x=1)}), self.client(2, lambda step: {0: self.ship(6, x=2)})]
+        self.play(clients, 300)
+        for lua in clients:
+            self.assertIn('SPLIT_SIDES_SHIP first=100 key=0000abc5 p1=00000005 p2=00000006', self.logs(lua))
+            self.assertIn(' word=place.x 1|2', ' '.join(self.logs(lua)))
+
+    def test_the_marks_of_the_last_updates_come_along_where_the_gate_keeps_them(self):
+        asked = []
+
+        def marks(slot):
+            def lines(key, first, last):
+                asked.append((slot, clients[slot - 1].globals().step, key, first, last))
+                return ''.join(f'UPDATE_MARK tick={t} key={key} class={2 if t > 50 else 0} sums=' +
+                               '.'.join('%x' % (0x100 * slot if t >= 96 and i == 4 else i) for i in range(25)) + '\n'
+                               for t in range(first, last + 1))
+            return lines
+
+        def three(slot):                                     # a third ship, unlike too
+            def ships(step):
+                fleet = self.fleet(0x77 + slot, x=slot)(step)
+                return fleet and {**fleet, 0x31337: self.ship(slot, y=slot)}
+            return ships
+        clients = [self.client(k, three(k), marks=marks(k), hold=lambda: 131, may=k < 3) for k in (1, 2, 3)]
+        self.play(clients, 900)
+        # one ship a step, each PC its own, near ships from ten steps before the split
+        self.assertEqual({(slot, key, first, last) for slot, _step, key, first, last in asked},
+                         {(k, key, 90, 102) for k in (1, 2, 3) for key in ('000000000002f0a1', '0000000000031337')})
+        self.assertEqual(len({(slot, step) for slot, step, *_ in asked}), 6)
+        for k, lua in enumerate(clients, 1):
+            rows = self.logs(lua)
+            self.assertRegex(rows[0], ' slots=%s off=3 .* unlike=2 held=131 left_out=-$' % ('1,2,3' if k == 3 else '1,2'))
+            told = self.logs(lua, 'SPLIT_SIDES_MARK ')
+            self.assertEqual(len(told), 2 * 10 * (3 if k == 3 else 2))     # the newest ten of a ship on each PC
+            self.assertEqual([row for row in rows if 'MARK_UNLIKE' in row],
+                             [f'SPLIT_SIDES_MARK_UNLIKE first=100 step=96 key={key} slots=1|2 places=5' for key in ('0002f0a1', '00031337')])
+            self.assertIn(' silent=- ', rows[-1])
+
+    def test_the_rows_come_through_the_reports_cleaning(self):
+        from lockstep.launcher import report
+        clients = [self.client(1, self.fleet()), self.client(2, self.fleet(0x99, x=7))]
+        self.play(clients, 400)
+        text = ''.join(f'[=ERROR=] 1.00 NATIVE_GATE {row}\n' for row in self.logs(clients[0]))
+        self.assertEqual(report.Scrubber(user_names=['alice'], pc_names=['ALICE-PC'], home='C:\\Users\\alice').apply(text), text)
+
+    def page(self, slot, ships, send='true', extra=''):
+        """The page's own block and its caller (the desync record), with the ships' lines and the step's parts given."""
+        lua, _K = lua_core()
+        g = lua.globals()
+        g.own, g.ships = slot, lambda step, *_: self.rows(step, ships(step)) if ships(step) is not None else None
+        lua.execute(f'''
+          logs={{}};wire3=true;cfg={{native_gate_split_sides={send},native_gate_desync_record=true,slot='p'..own}}
+          X4LAN_NATIVE_INPUTS=X4LAN_INPUT_MUX_CORE.mux(function(s) logs[#logs+1]=s end)
+          function input_section(name,owner,adapter) X4LAN_NATIVE_INPUTS.register(name,owner,adapter) end
+          gate={{motion_digest_status=function() return 'near=1 docked=0 out=7 bays=2' end,motion_digest_rows=ships,sha256=function(s) return X4LAN_SHA(s) end}};{extra}
+          ticklog={{motion_on=true,motion_armed=true,last=130,DESYNC={{parts=600,after=120,first_whole=10}},MOTION_LOOKS={{-64,64,128}},parts_ring={{}},
+            write=function(s) logs[#logs+1]=s end,emit=function() end,motion_rows=function() return {{}} end,
+            rid_ring_live=function() return false end}}
+        ''')
+        import hashlib
+        g.X4LAN_SHA = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        lua.execute('\n'.join(re.search(rf'^{start}.*?{end}$', PROBE, re.S | re.M).group(0) for start, end in (
+            (r'ticklog\.PART_NAMES=', r''), (r'function ticklog\.format_parts\(', '^end'), (r'function ticklog\.desync_row\(', '^end'),
+            (r'if cfg\.native_gate_split_sides and ', '^end'), (r'function ticklog\.desync_record\(', '^end'))))
+        lua.execute(f"ticklog.parts_ring[100]={{tick=100,data='alike|own{slot}|',parts={{6,12}},hash=string.rep('0',64)}}")
+        return lua
+
+    def test_the_page_begins_it_from_the_desyncs_record(self):
+        pages = [self.page(1, self.fleet()), self.page(2, self.fleet(0x99, x=7), "'hear'"), self.page(3, self.fleet(0x99, x=7))]
+        blobs = [''] * 3
+        for step in range(1, 1000):
+            said = []
+            for k, lua in enumerate(pages, 1):
+                lua.globals().step, lua.globals().blobs = step, lua.table_from(blobs)
+                if step == 131:
+                    lua.execute('ticklog.desync_record(100);ticklog.desync_record(101)')
+                said.append(lua.eval('{X4LAN_NATIVE_INPUTS.apply(step,blobs,3,own),X4LAN_NATIVE_INPUTS.proposal(step)}')[2] or '')
+            blobs = said
+        for k, lua in enumerate(pages, 1):
+            rows = self.logs(lua)
+            self.assertEqual(rows[0], f'SPLIT_SIDES_ARMED sends={0 if k == 2 else 1}')
+            self.assertRegex(rows[1], f' slots={"1,2,3" if k == 2 else "1,3"} off=2 gone=- missing=- unread=- parts=pilot ships=.* unlike=1 held=- left_out=7$')
+            self.assertIn('SPLIT_SIDES_WORD first=100 step=100 key=000000000002f0a1 slots=1|3 unlike=1 word=place.x 5|7', rows)
+            self.assertFalse([row for row in rows if 'ERROR' in row])
+
+    def test_floats(self):
+        import struct
+        lua, K = lua_core()
+        for value in (0.0, 1.5, -3.25, 1e-42, 6.1e-39, 3.4e38, -1e-6, 123456.789):
+            word = struct.unpack('<I', struct.pack('<f', value))[0]
+            self.assertEqual(K.float('%08x' % word), struct.unpack('<f', struct.pack('<I', word))[0])
+
+
 class ProbeThreeClientTests(unittest.TestCase):
     def test_nav_octree_reports_ride_the_blob_between_hits_and_orders_and_agree_identically(self):
         clients = [ProbeClient(k, octree=True) for k in (1, 2, 3)]

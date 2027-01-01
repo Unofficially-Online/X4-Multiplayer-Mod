@@ -15,6 +15,7 @@
 //! makes that list old (0x3d7010), but nothing asks for a new one, and what is far away X4 publishes seldom. MEASURED
 //! (tbr162-0566-looks): the sector 436 opened in 2,087, and on PC 1, which had worked it out, four ships did not look, and nine others
 //! heard of exactly four fewer; each of the four hung on a thing of its own that was in none of the thread's zones by itself.
+//! `published` asks for these lists since.
 //! So there are four marks more: 16, the published list of what it hangs on has it; 32, and what that hangs on has that, and so on up
 //! to the zone; 64, X4 knows that the first of these lists is old; 128, it hangs on something in the zone, not on the zone.
 //! The marks 1 to 8 are of the zone in any case.
@@ -28,7 +29,8 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use x4::data::{component, gravidar, gravidar_sector_entry, gravidar_zone_group};
 use x4::{Address, Cell, Row, image};
 
-use super::{attention, knew, leave, underway};
+use super::published::has;
+use super::{attention, knew, leave, published, underway};
 
 /// Radars of the last openings, at most: the busiest sector has some 700.
 const LOOKS: usize = 1 << 11;
@@ -118,12 +120,6 @@ pub(super) fn forget() {
     [&USED, &WRITTEN, &FULL].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
-/// Whether the vector of things at `list` has `one`.
-fn has(list: Address, one: Address, stride: usize) -> bool {
-    let [from, to] = list.load_plain::<[usize; 2]>();
-    (from..to).step_by(stride).any(|at| Address::new(at).load_plain::<Address>() == one)
-}
-
 /// Where X4's thread for the radars has the live `zone`.
 fn marks_of(zone: Address) -> u8 {
     let all = image::load_global(&gravidar::global::INSTANCE);
@@ -160,13 +156,8 @@ fn is_space(own: Address) -> bool {
 
 /// What X4 publishes of what the live `object` hangs on, `up`, and of all that is in.
 fn lists_of(object: Address, up: Address) -> u8 {
-    let published = image::read_global::<u32>(&component::global::VIEW_CACHE_INDEX).unwrap_or(0) & 1;
-    let bank = published as usize * component::VIEW_CACHE_STRIDE;
-    let is_listed = |own: Address| {
-        attention::parent_of(own).is_some_and(|up| {
-            has(up.offset(component::proposed::VIEW_CHILDREN + bank), own, size_of::<Address>())
-        })
-    };
+    let bank = published::set_read();
+    let is_listed = |own: Address| published::is_listed(own, bank);
     let due = up.offset(component::VIEW_CACHE + bank + DUE).load_plain::<u32>();
     [
         (LISTED, is_listed(object)),

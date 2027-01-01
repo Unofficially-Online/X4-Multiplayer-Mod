@@ -6,6 +6,21 @@
 //! So every PC keeps that event, in the same step. The player counts as being there from then on, as by a click's teleport
 //! (`arrivals`), and the owner hands the sector over before all else (`awaited`). In the first step in which nobody owns
 //! it, or in which it flies on every PC (`flies::lets_in`), every PC delivers the event, made anew.
+//!
+//! WHERE A SCRIPT PUTS THE SHIP IS SAID BY ONE PC. A flight goes through a gate into a zone of the map, the same on every PC. A script
+//! names a sector and a place, and X4 takes the zone that lies there or makes one: in a sector with an owner another one on each
+//! PC, with a name not all PCs know. Then nothing was kept here, and the ship went at once, on every PC into its own zone.
+//! MEASURED (row 474, b): in tunnel466b-0594 the ship of player 1 was put in 5,641 from a sector that was everybody's into 941, which
+//! PC 2 worked out: into a new zone on PC 1 and into one that lay there on PC 2. No look found the sector equal until the player had
+//! left, 1,402 steps later. In tunnel466b-0595t it went into a rock field's zone on PC 1, which has no name: the looks say nothing
+//! of those, the sector 948 opened with the ship in it, and the game parted in that step (6,419).
+//! So what a script asks for (`waits::is_ask` says no) waits on every PC, whatever zone each has there. After the step the PC of the
+//! player aboard, of several the lowest slot, sees to it that all PCs have its zone (`whereto`), and tells zone and place by a record.
+//! In its step every PC has the same crossing, and it goes as any other. A second put while it waits counts from then on, with
+//! its own word. `sown_ju_put`: such ships; `sown_ju_told`: words about them; goal 0: `sown_ju_silent`, those no word came for: the
+//! ship stays where it is, on every PC. All three are the same on every PC.
+//! Not covered: a ship without a player that a script puts from everybody's sector into another PC's; its owner's word on it
+//! comes with the next turn.
 //! Not covered: a script that puts a player into a room far away without a ship. They stand in that sector until it goes
 //! on, and `awaited` counts how long.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -15,7 +30,9 @@ use x4::{Address, Cell, Row, gate, lockstep, registry, tls};
 
 use super::events::count;
 use super::leave::{self, Leaving};
-use super::{PLAN, arrivals, flies, local, near, owner_now, pieces, stepped, travel};
+use super::values::Reader;
+use super::whereto::{self, Goes};
+use super::{PLAN, arrivals, flies, local, near, owner_now, pieces, stepped, travel, zones};
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
 /// So many steps one waits at most, half a minute: then the sector is not handed over at all, and the player goes there as
@@ -33,17 +50,33 @@ pub(super) struct Jump {
     pub(super) sector: u64,
     /// the step it was asked for in, 0: there is none,
     pub(super) since: u64,
-    /// and the players aboard, bit slot - 1.
+    /// the players aboard, bit slot - 1,
     pub(super) slots: u32,
+    /// and the step in which a script put it, until the word is here of where that is; 0: it is known.
+    pub(super) asked: u32,
 }
 
 impl Jump {
     /// None.
-    pub(super) const NONE: Self = Self { crossing: Leaving::NOTHING, sector: 0, since: 0, slots: 0 };
+    pub(super) const NONE: Self =
+        Self { crossing: Leaving::NOTHING, sector: 0, since: 0, slots: 0, asked: 0 };
+
+    /// It waits for the word of where the script put the ship `ship` in step `asked`.
+    pub(super) fn is_for(&self, asked: u32, ship: u64) -> bool {
+        self.asked != 0 && self.asked == asked && self.crossing.ship() == ship
+    }
 }
 
 /// Those that wait: the same on every PC.
 static JUMPS: [Cell<Jump>; PLAYERS_MAX] = [const { Cell::new(Jump::NONE) }; PLAYERS_MAX];
+/// Of each of these the last `Jump::asked` this PC has told a word for.
+static SAID: [Cell<u32>; PLAYERS_MAX] = [const { Cell::new(0) }; PLAYERS_MAX];
+/// Ships a script put into a sector another PC works out,
+static PUT: AtomicU64 = AtomicU64::new(0);
+/// words about where that is,
+static TOLD: AtomicU64 = AtomicU64::new(0);
+/// and those no word came for: all the same on every PC.
+static SILENT: AtomicU64 = AtomicU64::new(0);
 /// Those that went when nobody owned the sector, the same on every PC,
 static WENT: AtomicU64 = AtomicU64::new(0);
 /// those that did not wait any longer,
@@ -54,6 +87,8 @@ static GONE: AtomicU64 = AtomicU64::new(0);
 /// Another session begins.
 pub(super) fn forget() {
     JUMPS.iter().for_each(|own| own.set(Jump::NONE));
+    SAID.iter().for_each(|own| own.set(0));
+    [&PUT, &TOLD, &SILENT].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
 /// The slots of the players in `ship` or in a ship that is docked there, bit slot - 1. The same on every PC.
@@ -93,7 +128,11 @@ pub(super) fn waits(event: Address, ship: Address, runtime: u64, [from, target]:
         return false;
     }
     let is_kept = |jump: Jump| jump.since != 0 && Some(jump.crossing.ship()) == leave::key_of(runtime);
-    if let Some(kept) = JUMPS.iter().find(|own| is_kept(own.get())) {
+    let kept = JUMPS.iter().find(|own| is_kept(own.get()));
+    if !super::waits::is_ask(event) {
+        return is_put(event, ship, [runtime, target], sector, kept);
+    }
+    if let Some(kept) = kept {
         let before = kept.get();
         let next = Leaving::of(event, runtime, target).filter(|_| is_shut_for(sector, before.slots));
         let after = again(before, next, sector);
@@ -119,9 +158,87 @@ pub(super) fn waits(event: Address, ship: Address, runtime: u64, [from, target]:
         return false;
     };
     let since = gate::tick();
-    free.set(Jump { crossing, sector, since, slots });
+    free.set(Jump { crossing, sector, since, slots, asked: 0 });
     slots_of(slots).for_each(|slot| arrivals::waits_for(slot, sector, since));
     true
+}
+
+/// See `waits`: a script puts the ship into the sector `sector`; `target` is this PC's zone there. `kept`: it waits already.
+fn is_put(
+    event: Address,
+    ship: Address,
+    [runtime, target]: [u64; 2],
+    sector: u64,
+    kept: Option<&Cell<Jump>>,
+) -> bool {
+    let before = kept.map(Cell::get);
+    let slots = before.map_or_else(|| aboard(ship), |own| own.slots);
+    let tick = gate::tick();
+    let place = kept.or_else(|| JUMPS.iter().find(|own| own.get().since == 0));
+    let must_wait = is_anothers(sector, slots);
+    let Some((own, key)) = place.zip(leave::key_of(runtime)).filter(|_| must_wait) else {
+        if let Some(kept) = kept {
+            kept.set(Jump::NONE);
+            slots_of(slots).for_each(|slot| arrivals::is_there(slot, tick));
+        }
+        return false;
+    };
+    // Every PC reads its own, though one tells: whoever that is may leave the game before.
+    let is_zone = || registry::find(target).map(Address::of).is_some_and(zones::is_for_ships);
+    let crossing = Leaving::of(event, runtime, target)
+        .or_else(|| is_zone().then(|| Leaving::into_unnamed(event, runtime, target)).flatten())
+        .unwrap_or_else(|| Leaving::staying(key, 0));
+    let since = before.map_or(tick, |own| own.since);
+    own.set(Jump { crossing, sector, since, slots, asked: tick as u32 });
+    count(&PUT);
+    slots_of(slots).for_each(|slot| arrivals::waits_for(slot, sector, tick));
+    true
+}
+
+/// Who tells where a ship goes that a script put, with the players `slots` aboard: the lowest of these slots that is among those
+/// `there` (both bit slot - 1). None: all of them have left.
+pub(super) fn teller(slots: u32, there: u32) -> Option<u32> {
+    slots_of(slots & there).next()
+}
+
+/// This PC, after step `tick`: it tells the zone and the place of those its player is aboard of, once every PC has the zone.
+fn say(tick: u64) {
+    for (own, said) in JUMPS.iter().zip(&SAID) {
+        let jump = own.get();
+        let is_ours = teller(jump.slots, travel::there()) == Some(view_points::local_slot_now());
+        if jump.asked == 0 || said.get() == jump.asked || !is_ours || jump.crossing.target() == 0 {
+            continue;
+        }
+        let mut crossing = jump.crossing;
+        if !crossing.has_name() {
+            let Goes::Into(key) = whereto::where_to(crossing.target()) else { continue };
+            crossing.gets_name(key);
+        }
+        if !whereto::is_there_for_all(&crossing, tick) {
+            continue;
+        }
+        let is_told = travel::tell_put(jump.sector, tick, |room| {
+            let (asked, rest) = room.split_first_chunk_mut::<4>()?;
+            *asked = jump.asked.to_le_bytes();
+            Some(asked.len() + crossing.write(rest)?)
+        });
+        if is_told {
+            said.set(jump.asked);
+        }
+    }
+}
+
+/// Every PC in the record's step: where a ship goes that a script put. None: it can not be read.
+pub(super) fn told(bytes: &[u8]) -> Option<()> {
+    let mut from = Reader(bytes);
+    let asked = from.word()?;
+    let crossing = Leaving::read(&mut from)?;
+    let own = JUMPS.iter().find(|own| own.get().is_for(asked, crossing.ship()));
+    if let Some(own) = own {
+        own.set(Jump { crossing, asked: 0, ..own.get() });
+        count(&TOLD);
+    }
+    Some(())
 }
 
 /// What waits of the jump `before` when X4 moves that ship once more, into the sector `sector`: X4 ends at the last target. A
@@ -130,7 +247,7 @@ pub(super) fn again(before: Jump, next: Option<Leaving>, sector: u64) -> Jump {
     match next {
         None => Jump::NONE,
         Some(next) if next.target() == before.crossing.target() => before,
-        Some(crossing) => Jump { crossing, sector, ..before },
+        Some(crossing) => Jump { crossing, sector, asked: 0, ..before },
     }
 }
 
@@ -146,8 +263,17 @@ pub(super) const fn goes(since: u64, is_owned: bool, tick: u64) -> bool {
 
 /// Every PC after step `tick`: who waited for a sector that is nobody's now goes there.
 pub(super) fn go(tick: u64) {
+    say(tick);
     for own in &JUMPS {
         let jump = own.get();
+        if jump.asked != 0 {
+            if goes(jump.since, true, tick) {
+                own.set(Jump::NONE);
+                count(&SILENT);
+                slots_of(jump.slots).for_each(|slot| arrivals::is_there(slot, tick));
+            }
+            continue;
+        }
         let is_owned = jump.since != 0 && is_shut_for(jump.sector, jump.slots);
         if !goes(jump.since, is_owned, tick) {
             continue;
@@ -170,6 +296,13 @@ pub(super) fn go(tick: u64) {
         });
         slots_of(jump.slots).for_each(|slot| arrivals::is_there(slot, tick));
     }
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_ju_put", PUT.load(Relaxed));
+    row.u64("sown_ju_told", TOLD.load(Relaxed));
+    row.u64("sown_ju_silent", SILENT.load(Relaxed));
 }
 
 /// The part of the `PERF_MORE` row.

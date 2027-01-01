@@ -142,6 +142,7 @@ function add_traffic  0x5f0320  pin=0  status=proposed  -- hands a ship to the s
 function remove_traffic  0x5f04a0  pin=0  status=proposed  -- (comment)
 function boosters  0x5f1110  pin=0  status=proposed  -- (comment)
 function create  0x5ff650  pin=0  status=proposed  -- creates the HighwayScene (comment)
+field ships  0x290  status=proposed  -- {begin, end, end of the room}: a counted reference to each ship X4 has made for this tunnel, 0 where that ship is gone (0x5ef820)
 site update_call_camera  0x5edf47  in=update  kind=call  target=0x9f9da0  status=proposed  -- HighwayScene slot 674 (rsi the scene): call of the camera controllable; block 0x5edf24+0x28 pinned
 site camera_ship_is_in_highway_call_camera_anchor_ship  0x5ee8ce  kind=call  target=0x9f9da0  status=proposed  -- camera ship is in highway call camera anchor ship: slot 684 of HighwayScene; Shows the test; class 0x33 is a highway per our notes.
 site speed_scale_call_camera  0x5ef31d  in=speed_scale  kind=call  target=0x9f9da0  status=proposed  -- the speed scale 0x5ef2c0 (rbp the scene); block 0x5ef2f9+0x29

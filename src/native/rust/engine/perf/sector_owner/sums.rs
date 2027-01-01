@@ -10,7 +10,7 @@ use x4::{Row, net};
 
 use super::plan::{NAMED_MAX, Plan};
 use super::trade::holds;
-use super::{PLAN, from, pending, persons, requested, solid, travel, works};
+use super::{PLAN, from, pending, persons, requested, solid, staff, travel, works};
 use crate::session::join::join_world::solver_capture;
 
 /// After which step a sector that became nobody's has its next row, by its place in the plan; 0: with its round.
@@ -161,6 +161,8 @@ mod to_c {
     super::people_of(slice(runtimes, count)) }
     x4::c_api_function! { [] x4sown sums_solid(runtimes: *const u64, count: usize) -> u64 =
     super::solid::of_all(slice(runtimes, count)) }
+    x4::c_api_function! { [] x4sown sums_staff(runtimes: *const u64, count: usize, numbers: *mut u64) =
+    slice_mut(numbers, 6).copy_from_slice(&super::staff::of_all(slice(runtimes, count)).numbers()) }
     x4::c_api_function! {
         [] x4sown sums_left(zeros: u64, wrecks: u64, rests: u64) = super::left_out(zeros, wrecks, rests)
     }

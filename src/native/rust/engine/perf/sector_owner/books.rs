@@ -14,12 +14,18 @@
 //! lets the two do so, and an event ends it. On the PCs that did not work the sector out neither was ever there. So every PC
 //! ends it in that step (`may_touch`). Only taken away, the two would pass through each other for good. One a script lets pass
 //! through everything pushes back again, too (`solid`).
-//! A STORE OF MANY SHIPS IS BUSY, TOO, while one goes into it. READING (0x540530): X4 says so in the store as in any dock, and has
-//! an event end it. That event is taken away here with the others, and the word stayed: on the PC of the old owner alone, and for
-//! good, unless another ship went in there. So a store rests as well (`settle`). `sown_bk_stores`, in `PERF_NOW`, each PC's own:
-//! stores that were busy; above 0 on one PC alone it was needed. MEASURED is that the sum of all docks was unlike like that at 6
-//! of 2,918 openings (`dock_watch`); that this is why is INFERENCE. What X4 asks such a store for by that word is little: we
-//! know of nobody who got another answer.
+//! A STORE OF MANY SHIPS BELONGS TO NOBODY (row 452). X4 ties a ship to the dock it was promised, and a ship that goes down into
+//! a store gives back any other dock (0x540530, 0x545cf0, READING): in 48 saves of our tests no store belonged to a ship in it.
+//! One that does keeps its ship down: X4 takes the store for the dock the ship is to come out at, and finds somebody lying there,
+//! the ship itself (0x7d08e0, 0x4178d0, READING). It waits then, and the free pad goes to the next who asks. MEASURED
+//! (loop3k-places-0591, three PCs, the saves of 9,959): a store belonged to the ship in it on the two PCs where that ship had
+//! stayed down behind the opening of 9,013, and not on the third, the old owner's, where it came up in 9,014; the game parted in
+//! 9,027, and the pilots had begun in one order (`sown_pl_sum`). That the store was the ship's in 9,013 already is INFERENCE, and
+//! who made it so is not known. So every PC cuts such a tie where the books are closed, and nobody hears it.
+//! `sown_bk_store_ties`, in `PERF_NOW`, each PC's own: ties cut so; above 0 there were such.
+//! `X4MP_TEST_STORE_TIE` (test only, on one PC) makes such ties (`ties`).
+//! A STORE RESTS, too, as every dock (`settle`). `sown_bk_stores`: stores that were busy; 0 in every game of the kits 0593 and
+//! 0594 so far, and going in there does not make one busy (0x540530, READING).
 //! That step is the one in which the last people of a sector are told: it has its owner still, so what X4 raises about it
 //! is told by the owner. Whoever comes in after that is looked for when the sector goes (`travel`): then nobody hears it.
 //! A ship that crosses a border takes back what it asked for, and closes its own books (`leaves`). X4 says that a dock was
@@ -139,6 +145,8 @@ static TAKEN: AtomicU64 = AtomicU64::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
 /// and stores of many ships that were.
 static STORES: AtomicU64 = AtomicU64::new(0);
+/// Stores that belonged to somebody.
+static STORE_TIES: AtomicU64 = AtomicU64::new(0);
 /// Events of landings that were taken away: the old owner's, or those of a ship that crosses.
 static LANDINGS: AtomicU64 = AtomicU64::new(0);
 /// Pairs that may touch again before their time.
@@ -160,7 +168,7 @@ pub(super) fn prepared() -> bool {
 /// Another session begins.
 pub(super) fn forget() {
     let sums = [&CLOSED, &DOCKS, &WAITED, &TAKEN, &BUSY, &STORES, &LANDINGS, &TOUCHING, &LATE];
-    for counter in sums.into_iter().chain([&LONGEST_US, &STUCK]) {
+    for counter in sums.into_iter().chain([&LONGEST_US, &STUCK, &STORE_TIES]) {
         counter.store(0, Relaxed);
     }
 }
@@ -297,6 +305,11 @@ pub(super) fn waits(ship: Address) -> bool {
     asked.and_then(registry::find).is_some()
 }
 
+/// When its books are closed a dock is let go that `belongs` to somebody while nobody `lies` in it, and a store in any case.
+pub(super) const fn is_let_go(is_store: bool, lies: bool, belongs: bool) -> bool {
+    belongs && (is_store || !lies)
+}
+
 /// `dock` is a store of many ships: it promises nothing and has nothing to do with doors.
 pub(super) fn is_store(dock: Address) -> bool {
     of_class::<IsStoreFn>(dock, IS_STORE)(dock) != 0
@@ -320,8 +333,8 @@ pub(super) fn rests(dock: Address) {
     rest(dock, None::<fn()>);
 }
 
-/// `dock` was promised to nobody but who lies in it, and is about to do nothing. Nobody hears it of one a player's ship had,
-/// which gets it back (`goes_on`).
+/// `dock` was promised to nobody but who lies in it, a store to nobody at all, and is about to do nothing. Nobody hears it of a
+/// store, nor of a dock a player's ship had, which gets it back (`goes_on`).
 fn close_dock(dock: Address, goes_on: &GoesOn) {
     if berths::is_built_in(dock) {
         return;
@@ -329,13 +342,16 @@ fn close_dock(dock: Address, goes_on: &GoesOn) {
     DOCKS.fetch_add(1, Relaxed);
     let is_store = is_store(dock);
     let lies = berths::of(berths::LIES, dock);
-    if !is_store && lies.is_null() && !berths::of(berths::BELONGS, dock).is_null() {
-        if goes_on.is_theirs(dock.offset(component::RUNTIME_ID.offset).load_plain::<u64>()) {
+    let belongs = !berths::of(berths::BELONGS, dock).is_null();
+    if is_let_go(is_store, !lies.is_null(), belongs) {
+        let is_theirs = || goes_on.is_theirs(dock.offset(component::RUNTIME_ID.offset).load_plain::<u64>());
+        if is_store || is_theirs() {
             granted::unheard(|| berths::take_back(dock));
         } else {
             berths::take_back(dock);
         }
-        TAKEN.fetch_add(1, Relaxed);
+        let counter = if is_store { &STORE_TIES } else { &TAKEN };
+        counter.fetch_add(1, Relaxed);
     }
     cancel(dock, &OF_A_DOCK);
     settle(dock, is_store, (!lies.is_null()).then_some(|| function::<LaterFn>(LATER)(dock, lies)));
@@ -464,7 +480,7 @@ pub(super) fn leaves(ship: Address, key: u64) -> bool {
 
 /// The part of the `PERF_NOW` row.
 pub(super) fn now_fields(row: &mut Row<'_>) {
-    row.u64("sown_bk_stores", STORES.load(Relaxed));
+    row.u64("sown_bk_stores", STORES.load(Relaxed)).u64("sown_bk_store_ties", STORE_TIES.load(Relaxed));
 }
 
 /// The part of the row.

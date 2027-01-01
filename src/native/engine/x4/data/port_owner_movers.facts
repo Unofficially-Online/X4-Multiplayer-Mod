@@ -1,0 +1,5 @@
+# A mover that holds another one (session/join/join_world/health.h, session/own_snap/drifts_of.h).
+
+class nestable_movement_controller
+rva pose_at_time  0x675590  status=proposed  -- slot 6 of U::NestableMovementControllerBase, U::ScaleController's too: hands the question where a thing is on to the mover inside; without one it answers by its own place at +0x20
+field inside  0x80  status=proposed  -- the mover inside, which every other slot of that class asks as well; NULL: none

@@ -24,6 +24,9 @@
 //! `_back` were on the owner's PC: what was told was not all. In the rows of a test (`sums`) `hits` and `halts` are the same behind
 //! such an opening, or this does not do it; `foes`, who it was, need not be. `X4MP_SECTOR_HIT_HERE=0` leaves all as it is and
 //! counts all the same.
+//! `X4MP_TEST_HIT_GAP=1` (test only): just before a sector opens so, each PC but its owner's notes such a hit on every ship there
+//! that never was attacked and is no player's: attacked now, by nobody named, and kept from travelling for `KEPT_S`. So the case
+//! comes at every such opening, and not by chance. `sown_zw_gap`: how many ships that were.
 //! Not covered: a halt a script laid on a ship that nobody hit: it ends at the opening, on every PC (`sown_zw_early`, on the owner's
 //! PC, counts those); a halt of this PC alone that began before the owner's ship was hit last, for some seconds.
 use core::ffi::CStr;
@@ -34,14 +37,18 @@ use x4::{Address, Cell, Row, gate, net, os, registry, tls};
 
 use super::attention::runtime_of;
 use super::events::count;
-use super::fought::{TELLS_AGAIN, halt_began, halt_opens, sum_of, time_of};
+use super::fought::{TELLS_AGAIN, halt_began, halt_keeps, halt_opens, sum_of, time_of};
 use super::lasts::Lasts;
 use super::pieces::us_since;
-use super::{equal, leave, struck};
+use super::{equal, launch_over, leave, pilot, struck};
 use crate::determinism::attention::view_points::PLAYERS_MAX;
 
 /// `0`: what each PC has stays.
 const SWITCH: &CStr = c"X4MP_SECTOR_HIT_HERE";
+/// `1`: see the head.
+const TEST: &CStr = c"X4MP_TEST_HIT_GAP";
+/// So long a hit of the test keeps a ship from travelling, in seconds.
+const KEPT_S: f64 = 10.0;
 
 /// See the head.
 static OPENS: AtomicU64 = AtomicU64::new(0);
@@ -54,17 +61,24 @@ static PARTS: AtomicU64 = AtomicU64::new(0);
 static OWNER: AtomicU64 = AtomicU64::new(0);
 static EARLY: AtomicU64 = AtomicU64::new(0);
 static MAX_US: AtomicU64 = AtomicU64::new(0);
-/// See `SWITCH`.
+static GAP: AtomicU64 = AtomicU64::new(0);
+/// See `SWITCH`,
 static IS_ON: AtomicBool = AtomicBool::new(true);
+/// and `TEST`.
+static TESTS: AtomicBool = AtomicBool::new(false);
 
 /// Another session begins.
 pub(super) fn forget() {
-    let all = [&OPENS, &TOLD, &SUM, &BACK, &HALTS, &PARTS, &OWNER, &EARLY, &MAX_US];
+    let all = [&OPENS, &TOLD, &SUM, &BACK, &HALTS, &PARTS, &OWNER, &EARLY, &MAX_US, &GAP];
     all.into_iter().for_each(|own| own.store(0, Relaxed));
     LAST.clear();
-    let mut text = [0u8; 2];
-    let length = net::environment_variable(SWITCH, &mut text) as usize;
-    IS_ON.store(text.get(..length) != Some(b"0"), Relaxed);
+    let says = |switch, own: &[u8]| {
+        let mut text = [0u8; 2];
+        let length = net::environment_variable(switch, &mut text) as usize;
+        text.get(..length) == Some(own)
+    };
+    IS_ON.store(!says(SWITCH, b"0"), Relaxed);
+    TESTS.store(says(TEST, b"1"), Relaxed);
 }
 
 /// Every PC in the same step: the sector `sector` with these `objects` (their runtime IDs) opens, and stood still while it was
@@ -85,6 +99,12 @@ pub(super) fn opens(sector: u64, objects: &[Cell<u64>], is_own: bool) {
             count(&TOLD);
             SUM.fetch_add(sum_of(key(), told), Relaxed);
         }
+        let is_theirs = theirs.contains(&own);
+        if !is_own && told == struck::NEVER && !is_theirs && TESTS.load(Relaxed) && pilot::is_ship(own) {
+            goes_back(own, now);
+            halt_keeps(own, now, KEPT_S);
+            count(&GAP);
+        }
         let is_other = is_otherwise(own, told);
         if is_other && is_thing {
             count(&BACK);
@@ -96,7 +116,10 @@ pub(super) fn opens(sector: u64, objects: &[Cell<u64>], is_own: bool) {
         if is_on {
             goes_back(own, time_of(told, now));
         }
-        if !is_thing || theirs.contains(&own) {
+        if !is_theirs && pilot::is_ship(own) {
+            launch_over::stood(own);
+        }
+        if !is_thing || is_theirs {
             continue;
         }
         let began = halt_began(own);
@@ -141,4 +164,5 @@ pub(super) fn fields(row: &mut Row<'_>) {
     LAST.field(row, "sown_zw_last");
     row.u64("sown_zw_parts", PARTS.load(Relaxed)).u64("sown_zw_owner", OWNER.load(Relaxed));
     row.u64("sown_zw_early", EARLY.load(Relaxed)).u64("sown_zw_us", MAX_US.load(Relaxed));
+    row.u64("sown_zw_gap", GAP.load(Relaxed));
 }

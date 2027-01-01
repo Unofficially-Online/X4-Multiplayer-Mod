@@ -284,8 +284,8 @@ fn a_signals_list_reaches_the_other_pc() {
     assert_eq!(name, ARGON);
 }
 
-/// THE FAULT: which wings a patrol may send out is a list of assignments, and each was "nothing" behind a hand-over, on every PC;
-/// so was what the ships it hunts are for. Both go by their name, and so does a macro; one the other PC has none of is "nothing".
+/// THE FAULT: the wings a patrol may send out, what the ships it hunts are for, and the post or role somebody is to have (row 507) were
+/// "nothing" on every PC. All go by their name, and so does a macro; one the other PC has none of is "nothing".
 #[test]
 fn an_assignment_goes_by_its_name() {
     let named = |kind: u64, name: &[u8]| {
@@ -305,11 +305,17 @@ fn an_assignment_goes_by_its_name() {
         [0x50, kind.value() as u64],
         [0x50, 0],
         [1, 5],
+        named(0x4c, b"defence"),
+        named(0x4c, b"attack"),
+        [0x4c, 0],
+        named(0x4d, b"defence"),
+        named(0x4d, b"attack"),
+        [0x4d, 0],
     ];
     let first = stays(all.as_flattened()).value() as u64;
     let list = stays(&[1, 0, 0, first, first + (all.len() * VALUE) as u64, 0]);
     let room = [const { Cell::new(0) }; 64];
-    let mut out = Writer::new(&room, |_| None, |kind| assert!((0x4e..=0x50).contains(&kind)));
+    let mut out = Writer::new(&room, |_| None, |kind| assert!((0x4c..=0x50).contains(&kind)));
     out.value(stays(&[0x56, list.value() as u64]));
     let sent = out.end().expect("room");
     let bytes: Vec<u8> = room[..sent].iter().flat_map(|word| word.get().to_le_bytes()).collect();
@@ -317,9 +323,10 @@ fn an_assignment_goes_by_its_name() {
     assert_eq!(THERE.value(&mut reader, to), Some(()));
     assert!(reader.0.is_empty());
     let made = to.offset(8).load_plain::<Address>().offset(0x18).load_plain::<Address>();
-    let made = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| made.offset(i * VALUE).load_plain::<[u64; 2]>());
+    let made: [_; 14] = core::array::from_fn(|i| made.offset(i * VALUE).load_plain::<[u64; 2]>());
     let [none, five] = [[0; 2], [1, 5]];
-    assert_eq!(made, [[0x4e, 0x4e00], none, none, [0x4f, 0x4f00], none, [0x50, 0x5000], none, five]);
+    assert_eq!(made[..8], [[0x4e, 0x4e00], none, none, [0x4f, 0x4f00], none, [0x50, 0x5000], none, five]);
+    assert_eq!(made[8..], [[0x4c, 0x4c00], none, none, [0x4d, 0x4d00], none, none]);
 }
 
 /// Who boards says in a table who sends how many marines, and of which kinds in a table of its own. In an event it reaches the

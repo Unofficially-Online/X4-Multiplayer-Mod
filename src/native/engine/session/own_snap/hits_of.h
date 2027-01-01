@@ -92,7 +92,8 @@ static int own_snap_hit_put(unsigned char *object, const own_snap_drive_rec *tol
 
 /* One number for when the objects of `t` were attacked last, and one in `foes` for who it was, with what, and when it was on
  * purpose: in the step a sector opens every PC has the same times, but for the last, which a player's bars alone go by, and where
- * a PC's own was another one nobody is named (perf/sector_owner/fought.rs). */
+ * a PC's own was another one nobody is named (perf/sector_owner/fought.rs). What was attacked on purpose alone is therefore in
+ * `foes` and not in the number: in volley3-0594 `hits` was unlike from an opening to the end while all told times were alike. */
 static uint64_t own_snap_hits_sum(const join_tables *t, uint64_t *foes) {
     uint64_t sum = 0;
     *foes = 0;
@@ -106,7 +107,22 @@ static uint64_t own_snap_hits_sum(const join_tables *t, uint64_t *foes) {
             }
             r.times[2] = 0.0;
             r.attacker = r.ship = r.method = 0;
-            sum += own_snap_bytes(&r, sizeof(r), OWN_SNAP_DRIVES_SEED);
+            if (r.times[0] > 0.0 || r.times[1] > 0.0) {
+                sum += own_snap_bytes(&r, sizeof(r), OWN_SNAP_DRIVES_SEED);
+            }
+        }
+    }
+    return sum;
+}
+
+/* One number for how hard the ships of `t` are to hit and when that ran down last (perf/sector_owner/how_hard.rs). */
+static uint64_t own_snap_hard_sum(const join_tables *t) {
+    uint64_t sum = 0;
+    for (uint32_t i = 0; i < t->nids; i++) {
+        join_attk_rec own;
+        if (join_evade_read(join_object(t->ids[i].runtime), &own)) {
+            const uint64_t ship[] = {t->ids[i].portable, own.times[0], own.times[1]};
+            sum += own_snap_bytes(ship, sizeof(ship), OWN_SNAP_DRIVES_SEED);
         }
     }
     return sum;

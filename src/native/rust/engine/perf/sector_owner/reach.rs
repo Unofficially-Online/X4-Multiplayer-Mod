@@ -22,6 +22,10 @@
 //! put there. READING: while SETA runs ten steps are 2 seconds of the game or more, and who flies 7 to 10 km a second was never
 //! seen to come to a gate. Now it is what somebody at `FASTEST` flies in that time, and 20 km at least. `sown_re_fast`: looks
 //! at which a player had flown further than that and was seen as one who flies: the same on every PC.
+//! SOMEBODY ON FOOT IS WHERE EVERYBODY WAS TOLD THEY ARE (`afoot::aboard`), not where this PC has them. MEASURED (seated-0593, both
+//! logs): player 1 rode a transporter from one station to another; at the look of 1,440 their own PC had them on the second one,
+//! the other PC between 1,441 and 1,444, so the two looks took another place (`sown_tv_sum`). READING: with that the sector ahead
+//! may be another one on each PC until the next look.
 //! Not covered: who flies to a gate that is not the nearest one ahead. How close it was is counted (sown_re_soonest).
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -33,7 +37,7 @@ use x4::{Address, Cell, Row, image, registry};
 use super::events::count;
 use super::plan::NAMED_MAX;
 use super::travel::{LOOK_EVERY, MET};
-use super::{Decides, PLAN, ahead, arrivals, decides, leave, local, melts, pieces, share, told};
+use super::{Decides, PLAN, afoot, ahead, arrivals, decides, leave, local, melts, pieces, share, told};
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
 /// Gates of all sectors, at most: a big game has 323.
@@ -219,7 +223,7 @@ fn enters(owned: u64, tick: u64) {
 
 /// Where in its cluster the ship of the player in `slot` is; None: it is not in the sector at `home`.
 fn place_of(slot: u32, home: usize) -> Option<[f32; 3]> {
-    let ship = Address::of(view_points::player_ship(slot)?);
+    let ship = afoot::aboard(slot).or_else(|| view_points::player_ship(slot).map(Address::of))?;
     let (key, _) = PLAN.named(home)?;
     let sector = leave::here(key).filter(|_| local::sector_key(ship.value()) == key)?;
     if decides(key) == Decides::Everyone {

@@ -43,7 +43,7 @@ use x4::{Address, Cell, Row, gate, image, lockstep, net};
 use super::events::count;
 use super::records::{self, Numbers};
 use super::region_things::{self, WARES};
-use super::{Decides, asks, decides, leave, local, plan, strewn, takers, travel};
+use super::{Decides, asks, broken_ore, decides, leave, local, plan, strewn, takers, travel};
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 
 /// X4 takes the wares of the second list off the first one, and hands on the first.
@@ -214,7 +214,10 @@ fn notes(key: u64, much: u32) {
 
 /// Do a record: every PC in the same step, the owner too.
 pub(super) fn go(_: u32, _: u8, numbers: &Numbers) {
-    let &[key, much, ..] = numbers;
+    let &[key, much, _, what, ..] = numbers;
+    if what == broken_ore::PIECE {
+        return broken_ore::has(key, much as u32);
+    }
     notes(key, much as u32);
     if let Some(rock) = leave::here(key) {
         has(rock, much as u32);

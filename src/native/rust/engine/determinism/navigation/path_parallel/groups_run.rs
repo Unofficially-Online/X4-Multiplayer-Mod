@@ -29,7 +29,7 @@ use super::types::{
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
 use super::{leavers, leavers_alone, posts_keep, sleep, thrown, writes_probe};
-use crate::perf::pipe_path::early;
+use crate::perf::pipe_path::{early, update_marks};
 use crate::perf::sector_owner::paused::{self, HELD};
 use crate::perf::sector_owner::spent;
 use crate::perf::{pipe_far, v3_register};
@@ -262,6 +262,11 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
     let word =
         if carries { chain_at(batch).load_plain::<u64>() } else { ctx.batch_seeds[usize::from(batch)] };
     ctx.tls.offset(thread_state::RNG_STATE).store_plain::<u64>(word);
+    if cheap == 0 {
+        let ids = ctx.ids.offset(i as usize * size_of::<u64>());
+        let key = if mapped != 0 { ids.load_plain::<u64>() } else { 0 };
+        update_marks::before(key, agent, ctx.time, ctx.dt, if carries { word } else { 0 });
+    }
     let mut hinted = 0i64;
     if ctx.lean && mapped != 0 {
         let klass = ctx.klass.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
@@ -281,6 +286,8 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
     posts_keep::enter(i);
     (ctx.update)(agent as *mut c_void, list.as_c().cast(), ctx.dt, ctx.time, cheap);
     posts_keep::leave();
+    let left = ctx.tls.offset(thread_state::RNG_STATE).load_plain::<u64>();
+    update_marks::after(agent, if carries || left != word { left } else { 0 });
     writes_probe::after(agent, probed);
     thrown::after(agent, cheap, ctx.time, place.as_ref());
     if ctx.dock_on {

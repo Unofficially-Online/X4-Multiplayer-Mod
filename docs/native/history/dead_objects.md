@@ -99,11 +99,29 @@ With X4MP_DEAD_OBJECTS=1 and X4MP_DEAD_ROWS=1 nobody of ours holds anything, and
 finds the dead (`after1` to `after30`: objects / parts still found so many steps behind the death) and how old they are when a
 script asks for them (`asked`: 0, 1, 2 .. steps). The value has to be above the ages at which X4 still answers on every PC.
 
+## 31 Dec: a story's actor
+
+In a player's game on 0.29.8 chapter 8 of Story_Yaki stood still (MEASURED). The script ends the wingmate's ship with the
+wingmate aboard and has them speak 7 s later. X4 finds them then, for the story's cue holds its actors, dead or not. We said
+nobody: the speech failed, and the step that waits for its end waited for good. `dead_asked` rose by one in the row behind
+that moment, and the save made later still had the actor whole under the same number. Two more errors of the kind in the
+same round were in Story_Hyperion. Every player in any game with this module can meet it, player 1 as well.
+
+So an actor whom a cue holds is found until the cue lets go. X4 counts the holds of cues at +0xd4 (up at 0x112ecd0, down at
+0x112ef50), by the script's own step, so it is the same on every PC (READING). X4 raises that count for cached traffic ships
+(0x7cda50), in the zone and highway handler (0x839de0) and for a field's rocks (0xedc9a0), too, and a field depends on the
+camera: so the object has to be an NPC or a Computer as well, the two kinds of X4's NonPlayer. `dead_actors` counts how often a
+dead one was found so; each PC's own.
+
+Whoever joins by a save has the actor alive, for a save does not say that somebody is dead, while the PCs that play on have
+them dead and found. When everybody loads together (the way since 28 Dec) all have them alive. Not looked into for the fast join.
+A world that stands still already: `tools/dev/native_gate_story_heal.py`.
+
 ## The row
 
 NUMBER_STORE, when the switch is on: `dead_mode`, `dead_armed` (1: the doors are ours), `dead_asked`, `dead_goods`,
-`dead_places`, `dead_told`, `dead_decoys`, `dead_guns`: how often a dead object was found that is nobody. These are each
-PC's own.
+`dead_places`, `dead_told`, `dead_decoys`, `dead_guns`: how often a dead object was found that is nobody. `dead_actors`: how
+often a dead actor was found whom a story's cue holds. These are each PC's own.
 `dead`, `dead_sum`, `dead_set`, `dead_ids`: who died, in which steps and in which order; alike on every PC. `dead_own`: what
 only this PC had. `dead_missed` has to be 0. With X4MP_DEAD_HELD or X4MP_DEAD_ROWS (tests): `dead_trial`, `dead_held`.
 BACKGROUND, with X4MP_DEAD_TIME=1 alone (a test's): `dead_doors`, `dead_events` and their `_us`, `dead_most_us`: what our

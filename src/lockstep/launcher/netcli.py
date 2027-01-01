@@ -114,7 +114,7 @@ def add_parsers(sub):
                         help=f'slots of the game, the server\'s own slot 1 included: 2..{netplay.PLAYERS_MAX} (default {netplay.PLAYERS_MAX}: '
                              f'{netplay.PLAYERS_MAX - 1} dormant hot-join slots)')
     server.add_argument('--draw', type=int, default=SERVER_DRAW_DEFAULT, metavar='N',
-                        help=f'the server draws one step of every N (default {SERVER_DRAW_DEFAULT}: one frame a second); '
+                        help=f'the server draws one step of every N (default {SERVER_DRAW_DEFAULT}: every step, as the players do); '
                              '0: none (a PC without a GPU: software Vulkan)')
     server.add_argument('--graphics-card', action='store_true',
                         help="this PC's graphics card draws the server's pictures; default in the server package: no card is "
@@ -243,7 +243,10 @@ def host_request(args):
     return f'HOST|{public}|{players}|{netplay.clean_name(args.name)}' + (f'|{start}' if start else '')
 
 
-SERVER_DRAW_DEFAULT = 30
+# Every step, as a player's PC does. With one step of every 30 drawn, X4 worked out the flight map of the big Teladi station
+# otherwise on the server than on the friends' PCs, and ships flew otherwise there (31 Dec: 6 of 6
+# rounds unlike, parted in 2; every step drawn: 32 maps and 9,560 steps alike).
+SERVER_DRAW_DEFAULT = 1
 PING_TARGET_MAX = netplay.SERVER_PING_TARGET_MAX
 
 
