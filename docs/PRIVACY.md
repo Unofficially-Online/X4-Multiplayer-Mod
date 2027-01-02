@@ -1,6 +1,6 @@
 # Privacy Policy — X4 Online (X4 Multiplayer Mod)
 
-*Last updated: December 31, 2026*
+*Last updated: January 2, 2027*
 
 X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community-developed multiplayer modification for *X4: Foundations*. We collect as little data as possible — strictly what is required to connect players and display optional presence status.
 
@@ -23,6 +23,7 @@ X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community
 ## 3. Multiplayer Relays & Matchmaking
 - When hosting or joining an online session, the relay and optional lobby directory temporarily handle your network endpoint (IP address and UDP port), chosen in-game display name, session mode, and lockstep gameplay packets in memory to connect peers, perform NAT traversal, and keep simulations synchronized. Of a game that runs over the lobby server, the server also keeps its own record (the relay's log, which can hold the players' network addresses, and sync data), for up to 30 days.
 - Peer-to-peer direct connections (when enabled) exchange endpoints directly between players in the same session to reduce latency.
+- **Which way a game takes:** when your friends cannot reach your PC directly, the game goes over a relay: our lobby server's, or one of Cloudflare, a company whose network we use for this. Cloudflare's relay then sees the players' network addresses.
 - **Asking for a new version:** when the launcher starts, when you open the list of games and when you press **Check for updates**, it asks GitHub (`api.github.com`) which release of X4 Online is the newest. The request carries the fixed name `X4-Online-Launcher` and no name, version, code or other data of yours; its address shows whether you use a stable or an experimental version, and GitHub sees your IP address, as every website does. To turn it off, set the environment variable `X4MP_UPDATE_CHECK` to `0` in Windows before you start X4 Online.
 - **The list of mods with known problems:** at most once a day, when the launcher starts, it fetches this list from our release page on GitHub (`github.com`, which hands the file over from `githubusercontent.com`). It is one small text file, the same for everybody, and your PC itself compares it with your mods: the request says nothing about you or about the mods you have. `X4MP_UPDATE_CHECK` set to `0` turns this off, too.
 - We do **not** run third-party advertising trackers, sell user data, or build behavioral profiles.
