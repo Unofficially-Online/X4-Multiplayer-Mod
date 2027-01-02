@@ -88,14 +88,14 @@ class SavedGamesTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         row = rows[0]
         sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()[:16]   # noqa: E731
-        self.assertEqual((row['id'], row['game'], row['saves'], row['when']), (sha(newest), 'a' * 16, 5, 'Today 21:40'))
+        self.assertEqual((row['id'], row['game'], row['saves'], row['when']), (sha(newest), 'a' * 16, 5, 'Today 9:40 PM'))
         listed = row['list']
         self.assertEqual([s['id'] for s in listed][:2], [sha(newest), sha(older)])
         self.assertEqual([(s['kind'], s['save'], s['played'], s['when']) for s in listed],
-                         [('periodic', 'Autosave', '0:25', 'Today 21:40'), ('periodic', 'Autosave', '0:20', 'Today 21:30'),
-                          ('player', 'Before_the_gate', '0:13', 'Yesterday 20:34'),
-                          ('periodic', 'Autosave', '0:10', 'Yesterday 20:30'),
-                          ('milestone', 'Chapter 1', '0:02', 'Yesterday 20:05')])
+                         [('periodic', 'Autosave', '0:25', 'Today 9:40 PM'), ('periodic', 'Autosave', '0:20', 'Today 9:30 PM'),
+                          ('player', 'Before_the_gate', '0:13', 'Yesterday 8:34 PM'),
+                          ('periodic', 'Autosave', '0:10', 'Yesterday 8:30 PM'),
+                          ('milestone', 'Chapter 1', '0:02', 'Yesterday 8:05 PM')])
         self.assertEqual((listed[0]['names'], listed[2]['names'], listed[2]['date']), ('Ana, Lior', 'Ana, Tobi', '2026-12-01 20:34'))
         self.assertEqual(len(savedgames.page_rows(self.runs, saves_limit=2)[0]['list']), 2)   # the state carries the newest
         # any listed save is continued as itself; the game's id is its newest save (host --continue GAME_ID)
@@ -126,18 +126,18 @@ class SavedGamesTests(unittest.TestCase):
         now = time.mktime(time.strptime('2026-12-03 12:11:00', '%Y-%m-%d %H:%M:%S'))
         rows = savedgames.page_rows(self.runs, now=now)
         self.assertEqual([(r['name'], r['game'], r['mode'], r['when'], r['saves']) for r in rows],
-                         [('X4 game', 'e534818231f7ac3e', 'coop', 'Today 12:08', 2),
-                          ('X4 game', 'cf1bfe4569293e33', 'factions', '1 Dec 19:33', 2)])
+                         [('X4 game', 'e534818231f7ac3e', 'coop', 'Today 12:08 PM', 2),
+                          ('X4 game', 'cf1bfe4569293e33', 'factions', '1 Dec 7:33 PM', 2)])
         self.assertEqual([(s['kind'], s['save']) for s in rows[0]['list']], [('player', 'The_Void'), ('periodic', 'Autosave')])
         self.assertEqual([s['kind'] for s in rows[1]['list']], ['periodic', 'milestone'])
 
     def test_when_a_save_was_made_in_words(self):
         now = time.mktime(time.strptime('2026-12-03 12:00:00', '%Y-%m-%d %H:%M:%S'))
         at = lambda text: time.mktime(time.strptime(text, '%Y-%m-%d %H:%M'))   # noqa: E731
-        self.assertEqual(savedgames.when_text(at('2026-12-03 00:05'), now), 'Today 00:05')
-        self.assertEqual(savedgames.when_text(at('2026-12-02 23:59'), now), 'Yesterday 23:59')
-        self.assertEqual(savedgames.when_text(at('2026-12-01 19:33'), now), '1 Dec 19:33')
-        self.assertEqual(savedgames.when_text(at('2025-11-28 08:00'), now), '28 Nov 2025 08:00')
+        self.assertEqual(savedgames.when_text(at('2026-12-03 00:05'), now), 'Today 12:05 AM')
+        self.assertEqual(savedgames.when_text(at('2026-12-02 23:59'), now), 'Yesterday 11:59 PM')
+        self.assertEqual(savedgames.when_text(at('2026-12-01 19:33'), now), '1 Dec 7:33 PM')
+        self.assertEqual(savedgames.when_text(at('2025-11-28 08:00'), now), '28 Nov 2025 8:00 AM')
 
     def test_a_save_of_a_game_with_a_drop_in_slot_is_listed_with_the_players_who_played(self):
         """10 Dec: the owner's 2 h 28 min game (2 players, slot 3 open for a drop-in that nobody joined) was not listed
@@ -352,12 +352,12 @@ class SavedGamesTests(unittest.TestCase):
         now = time.mktime(time.strptime('2026-12-03 23:00:00', '%Y-%m-%d %H:%M:%S'))
         rows = savedgames.page_rows(self.runs, now=now)
         self.assertEqual(rows[0]['slots'], [
-            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 21:40', 'own': False},
-            {'slot': 2, 'name': 'PlayerTwo', 'when': 'Today 21:40', 'own': True},
-            {'slot': 3, 'name': 'PlayerSix', 'when': '1 Dec 10:00', 'own': False}])
+            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 9:40 PM', 'own': False},
+            {'slot': 2, 'name': 'PlayerTwo', 'when': 'Today 9:40 PM', 'own': True},
+            {'slot': 3, 'name': 'PlayerSix', 'when': '1 Dec 10:00 AM', 'own': False}])
         lines = [savedgames.slot_line(r) for r in rows[0]['slots']]
-        self.assertEqual(lines, ['Player 1: PlayerOne, last played today 21:40', 'Player 2: you (PlayerTwo), last played today 21:40',
-                                 'Player 3: PlayerSix, last played 1 Dec 10:00'])
+        self.assertEqual(lines, ['Player 1: PlayerOne, last played today 9:40 PM', 'Player 2: you (PlayerTwo), last played today 9:40 PM',
+                                 'Player 3: PlayerSix, last played 1 Dec 10:00 AM'])
         record = savedgames.own_record(self.runs, 'ab' * 8)
         self.assertEqual((record['slot'], record['how']), (2, 'saved'))
         self.assertIsNone(savedgames.own_record(self.runs, 'cd' * 8))             # a game this PC never played

@@ -10,6 +10,7 @@ use super::super::ancestors_find::ancestor;
 use super::super::c_api::{view_count, view_id, view_latched, view_point_object};
 use super::super::state::STATE;
 use super::super::types::{PLAYER_IN_UNIVERSE, STANDINS};
+use crate::perf::shape_aboard;
 
 /// The player object's ship-level ancestor class the latch falls back to (no fact names 0x49).
 const CLASS_PLAYER_SHIP: u32 = 0x49;
@@ -18,6 +19,7 @@ const CLASS_PLAYER_SHIP: u32 = 0x49;
 pub fn latch() {
     STATE.shape_count.swap(0, Ordering::SeqCst);
     super::super::c_api::lift_latch(super::super::transform_get::thread_time());
+    shape_aboard::latch();
     let mut n: i32 = 0;
     let mut i: u32 = 0;
     while view_latched() != 0 && i < view_count() && (i as usize) < STANDINS {

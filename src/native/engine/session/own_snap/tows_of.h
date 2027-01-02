@@ -41,6 +41,19 @@
  * 5,046, one of the drones lay 8.4 m aside on the two PCs, and the game parted in that step. So a crate goes as a rock does:
  * with a record of its own, and X4's function hangs it there. `sown_xd_held` counts them (perf/sector_owner/with_a_drone.rs).
  * X4MP_CRATE_HOLDS=0, the same on every PC: as before, for the red game.
+ * A SHIP WHOSE LOAD ANOTHER ONE TOOK KEPT ITS OLD ROPE HERE. Its owner's scripts ended the rope, and the second ship left
+ * with the load before the first had a record of its own. X4 begins a rope beside the old one, and only the load's mover says
+ * whose it is, so nothing here saw the old one any more. X4 itself does not ask the mover: when a ship changes its sector it
+ * sends the thing on its FIRST rope after it (READING, 0x7ccdf0). MEASURED (row 646, a round of 0.29.9.5, both logs): dd6ef had
+ * dd73a in tow, a7ead crossed with dd73a in 86,527, and in 92,637 dd6ef crossed with b9bc9; on the other PC that load stayed
+ * behind, and four looks were unlike. That X4 had the old rope first there is INFERENCE. An old load that lies in a sector of
+ * everybody's would be moved on one PC alone.
+ * So a second ship's rope ends the first one's, as its owner's script did. And old ropes are cut before a ship's record counts
+ * (X4's own cut, which touches neither the thing nor the guns). Where the record is taken in it says what the ship tows, and
+ * every rope that does not move what is on it is old. Its owner, which can have some out of a save another PC made, cuts when it
+ * writes the record, and only what is old for certain: another ship's rope moves that thing, or the ship tows something else. Who
+ * can say that X4 never gives a load another mover for a moment (LEAD's question)? A good rope cut there would be gone for all.
+ * `sown_tow_old` counts all of them (perf/sector_owner/tows.rs). X4MP_TOW_OLD=0, the same on every PC: as before, for the red game.
  * Not covered: the ropes between other things; what else a ship may take hold of, a wreck or what was laid out; a rock or a
  * crate that hangs below a ship here and not at its owner (own_snap_holds_left counts those that have an end at their owner,
  * goal 0).
@@ -66,6 +79,13 @@ _Static_assert(sizeof(own_snap_tow_rec) == sizeof(own_snap_drive_rec) &&
 #define OWN_SNAP_TOW_LIST 0x18u
 #define OWN_SNAP_TOW_OTHER 0x20u
 #define OWN_SNAP_TOW_WHOSE 0x18u
+#define OWN_SNAP_TOW_END_AT 0x10u /* where in a node the own end of it begins */
+/* x4sown_tow_old: a second ship's rope ended the first one's; an old rope was cut; X4 did not cut it; the owner left one that
+ * moves nothing, for it may be a good one */
+#define OWN_SNAP_TOW_OLD_ENDED 0
+#define OWN_SNAP_TOW_OLD_CUT 1
+#define OWN_SNAP_TOW_OLD_STAYS 2
+#define OWN_SNAP_TOW_OLD_LEFT 3
 #define OWN_SNAP_TOW_NODES 16u /* looked at */
 /* A component's children are lists, too: from the place +8 to +0x10, one for each kind, and guns that tow are in one from the
  * sixth on (as X4 looks for them), each a row of pointers. */
@@ -103,8 +123,9 @@ static uint64_t own_snap_tows_undone;
 /* Ships that live whose end is due here since a turn said so. */
 static uint64_t own_snap_ends_taken;
 
-enum { OWN_SNAP_TOW_BEGIN, OWN_SNAP_TOW_END, OWN_SNAP_TOW_HOLD, OWN_SNAP_TOW_CALLS };
-/* X4's: (ship, thing), (ship, 1: the thing drifts on), (ship, rock: it takes hold of it). Each with its first 16 bytes. */
+enum { OWN_SNAP_TOW_BEGIN, OWN_SNAP_TOW_END, OWN_SNAP_TOW_HOLD, OWN_SNAP_TOW_CUT, OWN_SNAP_TOW_CALLS };
+/* X4's: (ship, thing), (ship, 1: the thing drifts on), (ship, rock: it takes hold of it), (ship, its end of a connection, which
+ * goes at both ends). Each with its first 16 bytes. */
 static const struct {
     uint32_t rva;
     const char *sha;
@@ -112,6 +133,7 @@ static const struct {
         {0x7e0d80u, "a37bc314eac46e705d27cbdf932dafe32b3fc38289cc001d8dc72310aee19c71"},
         {0x7e1470u, "7a388050e7fdee89641be51cc278f4a62271a0def20daffaba6c18bb82a5a4ca"},
         {0x7d32a0u, "1236731bffd745af4bf5ceaa6084b469c224a0fed1e4a0d95d5a4982f9979e15"},
+        {0x3d8a50u, "f9134d4d64b960d9816cb9f816ab12fc63f2a85e57a52eed260216c3d1d5e8e1"},
 };
 static int own_snap_tows_known(void) {
     static int known;
@@ -172,18 +194,34 @@ static void own_snap_hold_does_native(unsigned char *ship, unsigned char *rock, 
     ((void (*)(void *, void *))(void *)X4P(own_snap_tow_code[OWN_SNAP_TOW_HOLD].rva))(ship, rock);
     memcpy(tls + OWN_SNAP_TLS_WORD, &before, 8);
 }
+static void own_snap_tow_cut_native(unsigned char *ship, unsigned char *end, uint64_t key) {
+    unsigned char *const tls = own_snap_tls();
+    if (!tls || !own_snap_tows_known()) {
+        return;
+    }
+    const uint64_t before = own_snap_dock_word(tls, key, 5);
+    ((void (*)(void *, void *))(void *)X4P(own_snap_tow_code[OWN_SNAP_TOW_CUT].rva))(ship, end);
+    memcpy(tls + OWN_SNAP_TLS_WORD, &before, 8);
+}
 /* tests replace them */
 static void (*own_snap_tow_does)(unsigned char *, unsigned char *, uint64_t) = own_snap_tow_does_native;
 static void (*own_snap_hold_does)(unsigned char *, unsigned char *, uint64_t) = own_snap_hold_does_native;
+static void (*own_snap_tow_cut)(unsigned char *, unsigned char *, uint64_t) = own_snap_tow_cut_native;
 static void own_snap_due_put(unsigned char *object, uint32_t vtable, double due); /* drives_of.h */
 
-/* `thing` is towed by the ship with the runtime ID `by`. */
-static int own_snap_is_towed(const unsigned char *thing, uint64_t by) {
+/* The runtime ID of the ship that tows `thing`; 0: none does. */
+static uint64_t own_snap_towed_by(const unsigned char *thing) {
     const unsigned char *controller = NULL;
     uintptr_t is = 0;
     uint64_t own = 0;
     return join_read(thing + JOIN_CONTROLLER, &controller, 8) && controller && join_read(controller, &is, 8) &&
-           is == (uintptr_t)X4P(OWN_SNAP_TOW_CONTROLLER) && join_read(controller + OWN_SNAP_TOW_BY, &own, 8) && own == by;
+                           is == (uintptr_t)X4P(OWN_SNAP_TOW_CONTROLLER) && join_read(controller + OWN_SNAP_TOW_BY, &own, 8)
+                   ? own
+                   : 0;
+}
+/* `thing` is towed by the ship with the runtime ID `by`. */
+static int own_snap_is_towed(const unsigned char *thing, uint64_t by) {
+    return by && own_snap_towed_by(thing) == by;
 }
 
 /* The ring of `object`'s connections of the kind `kind`: its end; NULL: it has none. */
@@ -213,6 +251,47 @@ static unsigned char *own_snap_tow_of(const unsigned char *ship) {
         }
     }
     return NULL;
+}
+
+static int own_snap_old_want = -1; /* X4MP_TOW_OLD */
+/* The first old rope of `ship`: its own end of it, and into `thing` what is on it; NULL: it has none. `is_told`: its record is
+ * about to say what it tows, and every rope is old that does not move what is on it. Else only what is old for certain. */
+static unsigned char *own_snap_tow_old(const unsigned char *ship, unsigned char **thing, int is_told) {
+    const unsigned char *const end = own_snap_ties(ship, OWN_SNAP_TOW_KIND), *node = end;
+    uint64_t runtime = 0;
+    if (!end || !join_read(ship + 8, &runtime, 8)) {
+        return NULL;
+    }
+    const int is_any = is_told || own_snap_tow_of(ship);
+    for (unsigned i = 0; i < OWN_SNAP_TOW_NODES && join_read(node, &node, 8) && node && node != end; i++) {
+        const unsigned char *other = NULL;
+        if (join_read(node + OWN_SNAP_TOW_OTHER, &other, 8) && other &&
+            join_read(other + OWN_SNAP_TOW_WHOSE, thing, 8) && *thing && !own_snap_is_towed(*thing, runtime) &&
+            (is_any || own_snap_towed_by(*thing))) {
+            return (unsigned char *)(uintptr_t)(node + OWN_SNAP_TOW_END_AT);
+        }
+    }
+    return NULL;
+}
+/* The ship with the key `key` keeps no old rope; `is_told`: see own_snap_tow_old. */
+static void own_snap_tow_clears(unsigned char *ship, uint64_t key, int is_told) {
+    unsigned char *thing = NULL, *rope = NULL;
+    if (!own_snap_env_flag("X4MP_TOW_OLD", &own_snap_old_want, 1)) {
+        return;
+    }
+    for (unsigned i = 0; i < OWN_SNAP_TOW_NODES && (rope = own_snap_tow_old(ship, &thing, is_told)) != NULL; i++) {
+        const uint64_t was = own_snap_hit_by(thing + 8);
+        unsigned char *left = NULL;
+        own_snap_tow_cut(ship, rope, key);
+        const int is_cut = own_snap_tow_old(ship, &left, is_told) != rope;
+        x4sown_tow_old(key, was, is_cut ? OWN_SNAP_TOW_OLD_CUT : OWN_SNAP_TOW_OLD_STAYS);
+        if (!is_cut) {
+            return;
+        }
+    }
+    if (!is_told && own_snap_tow_old(ship, &thing, 1)) {
+        x4sown_tow_old(key, own_snap_hit_by(thing + 8), OWN_SNAP_TOW_OLD_LEFT);
+    }
 }
 
 static int own_snap_crates_want = -1; /* X4MP_CRATE_HOLDS */
@@ -289,8 +368,12 @@ static uint32_t own_snap_tows_tell(const join_tables *t, const uint64_t *w, uint
     uint32_t n = 0;
     for (uint32_t i = 0; i < t->nids && n < nw; i++) {
         const uint64_t key = t->ids[i].portable;
+        unsigned char *const object = !w || own_snap_has(w, nw, key) ? join_object(t->ids[i].runtime) : NULL;
         own_snap_tow_rec r;
-        if ((!w || own_snap_has(w, nw, key)) && own_snap_tow_rec_of(key, join_object(t->ids[i].runtime), &r)) {
+        if (object && key && own_snap_drive_class(object, OWN_SNAP_SHIP_CLASS)) {
+            own_snap_tow_clears(object, key, 0);
+        }
+        if (object && own_snap_tow_rec_of(key, object, &r)) {
             memcpy(&out[n++], &r, sizeof(r));
         }
     }
@@ -357,6 +440,24 @@ static void own_snap_tow_ends(unsigned char *ship, unsigned char *thing, uint64_
     }
 }
 
+/* The same, and nobody hears of it here. */
+static void own_snap_tow_stops(unsigned char *ship, unsigned char *thing, uint64_t key) {
+    own_snap_tow_ends(ship, thing, key);
+    join_evqt_remove(ship, OWN_SNAP_TOW_STOPPED, own_snap_drive_now());
+    join_evqt_remove(ship, OWN_SNAP_TOW_GUN_EMPTY, own_snap_drive_now());
+}
+/* `ship` is about to take `thing` in tow as at its owner: the rope of another ship that has it here ends first. */
+static void own_snap_tow_gives_way(const unsigned char *ship, unsigned char *thing) {
+    const uint64_t by = own_snap_env_flag("X4MP_TOW_OLD", &own_snap_old_want, 1) ? own_snap_towed_by(thing) : 0;
+    unsigned char *const other = by ? join_object(by) : NULL;
+    if (other && other != ship && own_snap_tow_of(other) == thing) {
+        const uint64_t key = own_snap_hit_by(other + 8);
+        own_snap_tow_clears(other, key, 0); /* X4 ends the first rope a ship has (share-audit) */
+        own_snap_tow_stops(other, thing, key);
+        x4sown_tow_old(key, own_snap_hit_by(thing + 8), OWN_SNAP_TOW_OLD_ENDED);
+    }
+}
+
 /* The rock or crate at `rock` hangs below the ship `ship` (NULL: this PC lacks it), as at its owner. Nobody hears of it here. */
 static void own_snap_hold_put(unsigned char *rock, unsigned char *ship, uint64_t key) {
     if (ship && own_snap_holder_of(rock) == ship) {
@@ -403,15 +504,17 @@ static void own_snap_tows_put(const void *bytes, uint32_t n, const unsigned char
                 own_snap_hold_put(object, thing, r.key);
                 continue;
             }
+            if (step == ENDS) {
+                own_snap_tow_clears(object, r.key, 1);
+            }
             unsigned char *const here = own_snap_tow_of(object);
             if (step == ENDS && here && here != thing) {
-                own_snap_tow_ends(object, here, r.key);
-                join_evqt_remove(object, OWN_SNAP_TOW_STOPPED, own_snap_drive_now());
-                join_evqt_remove(object, OWN_SNAP_TOW_GUN_EMPTY, own_snap_drive_now());
+                own_snap_tow_stops(object, here, r.key);
                 own_snap_tows_taken++;
             } else if (step == BEGINS && r.thing && (!thing || here != thing)) {
                 /* X4 does not ask where the thing is, and a rope from one sector into another holds nothing */
                 if (thing && own_snap_tow_in_one(object, thing)) {
+                    own_snap_tow_gives_way(object, thing);
                     own_snap_tow_does(object, thing, r.key);
                     join_evqt_remove(thing, OWN_SNAP_TOW_CLAIMED, own_snap_drive_now());
                 }

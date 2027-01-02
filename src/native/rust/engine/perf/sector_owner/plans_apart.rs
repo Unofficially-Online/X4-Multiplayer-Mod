@@ -18,7 +18,8 @@
 //! Not covered: a ship without a pilot that lay in one of them and flies off later.
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
-use x4::{Address, Cell, Row, lockstep};
+use x4::data::component;
+use x4::{Address, Cell, Row, lockstep, registry};
 
 use super::attention;
 use super::events::count;
@@ -139,6 +140,11 @@ fn is_apart(object: usize) -> bool {
     found.is_some()
 }
 
+/// The thing at `object` has ended, or hangs in nothing any more: nobody will walk in it.
+pub(super) fn is_over(object: Address) -> bool {
+    registry::is_dead(object) || object.offset(component::PARENT.offset).load_plain::<Address>().is_null()
+}
+
 /// The part of the `PERF_YOUNG` row.
 pub(super) fn newest_fields(row: &mut Row<'_>) {
     row.u64("sown_xp_noted", NOTED.load(Relaxed)).hex64("sown_xp_sum", SUM.load(Relaxed));
@@ -149,4 +155,6 @@ pub(super) fn newest_fields(row: &mut Row<'_>) {
 /// What C calls (determinism/navigation/nav_mesh/owned.h).
 mod to_c {
     x4::c_api_function! { [] x4sown plan_apart(object: usize) -> i32 = i32::from(super::is_apart(object)) }
+    x4::c_api_function! { [] x4sown plan_ended(object: usize) -> i32 =
+    i32::from(super::is_over(x4::Address::new(object))) }
 }

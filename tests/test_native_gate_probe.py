@@ -6856,7 +6856,7 @@ class StatusStrideTests(unittest.TestCase):
         return places[value%len(places)]
 
     def test_the_status_rows_one_after_another(self):
-        stride='X4LAN_CONFIG.native_gate_status_stride=60;'
+        stride=self.HOSTED
         full=self.run_ticks(620,stride)
         state=[list(self.lua.globals()[name].values()) for name in ('hashes','digests')]
         calls=self.lua.globals().status_calls
@@ -6864,8 +6864,8 @@ class StatusStrideTests(unittest.TestCase):
         lines=self.run_ticks(620,stride+self.CUTS)
         self.assertEqual([list(self.lua.globals()[name].values()) for name in ('hashes','digests')],state)  # only the log differs
         self.assertEqual(self.lua.globals().asked,9)                           # 120 180 ... 600: no other tick asks
-        first,due=list(range(1,61)),list(range(120,601,60))
-        names={m.group(1) for m in (re.search(r'NATIVE_GATE (\w+) tick=120 ',line) for line in full) if m}
+        first,due=list(range(1,61)),[240,480]                                  # a hosted game writes every fourth status tick
+        names={m.group(1) for m in (re.search(r'NATIVE_GATE (\w+) tick=240 ',line) for line in full) if m}
         later={name for name in names if self.ticks(lines,name)!=self.ticks(full,name)}
         self.assertIn('PATH_DETERMINISM',later)
         for name in later:                                                     # each row once a status tick, at its own distance
@@ -6881,7 +6881,45 @@ class StatusStrideTests(unittest.TestCase):
         self.setUp()   # the comparison's off half
         self.assertEqual(self.ticks(self.run_ticks(620,stride+self.CUTS+'cut=0;'),'PATH_DETERMINISM'),first+due)
         self.setUp()   # another stride than 60: as ever
-        self.assertEqual(self.ticks(self.run_ticks(130,'X4LAN_CONFIG.native_gate_status_stride=50;'+self.CUTS),'PATH_DETERMINISM'),list(range(1,51))+[100])
+        self.assertEqual(self.ticks(self.run_ticks(130,stride+'X4LAN_CONFIG.native_gate_status_stride=50;'+self.CUTS),'PATH_DETERMINISM'),list(range(1,51))+[100])
+        self.setUp()   # a test's full log: every row on its status tick, and the gate is not asked
+        lines=self.run_ticks(200,'X4LAN_CONFIG.native_gate_status_stride=60;'+self.CUTS)
+        self.assertEqual(self.ticks(lines,'PATH_DETERMINISM'),first+[120,180])
+        self.assertIsNone(self.lua.globals().asked)
+
+    OWN_ROWS=('BACKGROUND','PERF_ENGINE','PERF_REST','PERF_MODULES','PERF_MORE','PERF_NEWER','PERF_LAST','PERF_NEAR','PERF_HANDS','PERF_UNLIKE',
+              'PERF_LATEST','PERF_NEWEST','PERF_YOUNG','PERF_FRESH','PERF_SINCE','PERF_NOW','PERF_NEXT','PLAYER_LISTS')
+    OWN="""
+      heads={background='bg=on',perf='pe=on sown_mode=1',rest='pr=1',modules='pq=1',more='pm=1',newer='pw=1',last='pl=1',near='pn=1',hands='ph=1',
+        unlike='pu=1',latest='pt=1',newest='px=1',young='py=1',fresh='pz=1',since='pv=1',now='pk=1',next='pj=1',lists='lists=1'}
+      kinds={}
+      gate.path_parallel_status=function(kind) if kind=='rows' then return cut end
+        if state.issued==240 or state.issued>240 and state.issued<300 then kinds[#kinds+1]=tostring(kind) end;return heads[kind] end
+    """
+
+    def test_our_own_longest_rows_are_spread_too(self):
+        """The background's and the performance rows: each asked once, on a tick of its own; no answer, no row."""
+        at_once=self.run_ticks(299,self.HOSTED+self.OWN+'cut=0;')
+        for name in self.OWN_ROWS: self.assertEqual(self.ticks(at_once,name),list(range(1,61))+[240],name)
+        asked=sorted(self.lua.globals().kinds.values())
+        order=[name for line in at_once for name in self.OWN_ROWS if 'NATIVE_GATE %s tick=240 '%name in line]
+        self.assertEqual(order,list(self.OWN_ROWS))
+        self.setUp()
+        lines=self.run_ticks(299,self.HOSTED+self.OWN+'cut=1;')
+        for name in self.OWN_ROWS: self.assertEqual(self.ticks(lines,name),list(range(1,61))+[240+self.distance(name)],name)
+        self.assertEqual(sorted(self.lua.globals().kinds.values()),asked)      # as many questions as ever
+        body=lambda rows,name:[line.split(' tick=')[1].split(' ',1)[1] for line in rows if 'NATIVE_GATE %s tick='%name in line][-1]
+        for name in self.OWN_ROWS: self.assertEqual(body(lines,name),body(at_once,name))
+        self.assertLessEqual(max(sum(self.distance(name)==d for name in self.OWN_ROWS) for d in range(60)),4)
+        self.setUp()   # a gate that has no answer to two of them: no row, no error, at once and later
+        for cut in ('cut=0;','cut=1;'):
+            self.setUp();lines=self.run_ticks(299,self.HOSTED+self.OWN+"heads.now=nil;heads.lists='-';"+cut)
+            self.assertEqual((self.ticks(lines,'PERF_NOW'),self.ticks(lines,'PLAYER_LISTS')),([],[]))
+            self.assertFalse(any('ERROR' in line for line in lines))
+        self.setUp()   # no sector has an owner: their rows are not there
+        lines=self.run_ticks(299,self.HOSTED+self.OWN+"heads.perf='pe=on';cut=1;")
+        self.assertEqual((self.ticks(lines,'PERF_REST'),self.ticks(lines,'PERF_NEXT')),([],[]))
+        self.assertEqual(self.ticks(lines,'PERF_ENGINE')[-1],240+self.distance('PERF_ENGINE'))
 
     def test_the_status_rows_one_after_another_when_most_are_kept(self):
         """'hosted': a row made later goes to the kept statuses of its status tick; a getter that fails is a line, a stop asks none."""
@@ -6892,12 +6930,12 @@ class StatusStrideTests(unittest.TestCase):
         kept=self.lines()
         self.assertTrue(any('STATUS_ROWS why=desync first=120 last=300' in line for line in kept))
         self.assertEqual(self.ticks(kept,'PATH_DETERMINISM')[-3:],[120+at,180+at,300])
-        self.setUp();self.run_ticks(110,'X4LAN_CONFIG.native_gate_status_stride=60;'+self.CUTS)
+        self.setUp();self.run_ticks(230,self.HOSTED+self.CUTS)
         self.lua.execute("package.loadlib('gate')().path_determinism_status=function() error('gone') end")
-        self.lua.execute('for tick=111,179 do state.issued=tick;update() end')
-        self.assertTrue(any(re.search(r'PATH_DETERMINISM tick=%d ERROR .*gone'%(120+at),line) for line in self.lines()))
+        self.lua.execute('for tick=231,299 do state.issued=tick;update() end')
+        self.assertTrue(any(re.search(r'PATH_DETERMINISM tick=%d ERROR .*gone'%(240+at),line) for line in self.lines()))
         self.assertEqual(self.lua.globals().state.active,1)
-        self.setUp();self.run_ticks(121,'X4LAN_CONFIG.native_gate_status_stride=60;'+self.CUTS)
+        self.setUp();self.run_ticks(121,self.HOSTED+self.CUTS)
         self.assertEqual(self.ticks(self.stop(),'PATH_DETERMINISM'),list(range(1,61)))
         self.assertTrue(any('PATH_DETERMINISM_STOP' in line for line in self.lines()))
 

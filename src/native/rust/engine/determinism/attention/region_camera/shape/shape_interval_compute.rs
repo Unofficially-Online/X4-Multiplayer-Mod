@@ -18,6 +18,7 @@ use super::super::state::{RandFn, STATE, ShapeIntervalFn, ShapeMacroFn, ShapeUpd
 use super::super::transform_get::{thread_time, transform_in};
 use super::super::types::{SHAPE_INTERVAL_CALL, SHAPE_RNG_DOMAIN, SHAPE_UPDATE_CALL, STANDINS};
 use super::shape_keys_find::{key_first, record_key};
+use crate::perf::shape_aboard;
 use x4::c::Opaque;
 
 /// Parents walked up to the Sector before the walk gives up.
@@ -103,6 +104,10 @@ pub fn update(holder: Address, owner: Address, mut force: u8) -> i8 {
             }
         }
         force = refresh(force, riding);
+        // What another player on foot is aboard of: due now, as X4 has it for player 1 (`perf/shape_aboard.rs`).
+        if force == 0 && count > 0 {
+            shape_aboard::hurry(holder, owner);
+        }
     }
     let native: ShapeUpdateFn = STATE
         .shape_update_native

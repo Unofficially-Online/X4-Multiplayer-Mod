@@ -40,8 +40,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import (console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steam,
+from . import (console, fardrive, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steam,
                steamlib, steamwhy, wineplat)
+from .modname import MOD_NAME, OLD_NAMES
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -54,14 +55,15 @@ class Identity:
     so that both can be installed on one PC (two menu extensions, two helpers, two Start-menu entries)."""
     menu_id: str
     pipe: str
-    title: str
+    title: str   # what the player reads, and the name of the installed shortcuts
     lobby: str   # the page's lobby table in the menu's config.lua
+    old_titles: tuple = ()   # the names older versions had: their shortcuts are still found and taken away
 
     def content(self):
         return ('<?xml version="1.0" encoding="utf-8"?>\n'
                 f'<content id="{self.menu_id}" name="{self.title} (menu)" '
                 'description="Adds Multiplayer to the main menu. The session itself runs in a separate, disposable profile." '
-                'author="X4 lockstep" version="100" date="2026-11-09" save="false">\n'
+                f'author="{MOD_NAME}" version="100" date="2026-11-09" save="false">\n'
                 '  <dependency version="900" />\n</content>\n')
 
     def ui(self):
@@ -75,7 +77,7 @@ class Identity:
 
 PLAYTEST = Identity('x4mp_playtest_menu', 'x4mp-playtest', 'X4 Multiplayer Playtest',
                     "{pipe = 'x4mp-playtest', server = true, title = 'Multiplayer (playtest)'}")
-RELEASE = Identity('x4online_menu', 'x4online', 'X4 Online', "{pipe = 'x4online', netplay = true}")
+RELEASE = Identity('x4online_menu', 'x4online', MOD_NAME, "{pipe = 'x4online', netplay = true}", OLD_NAMES)
 # The playtest kit's names, as they always were (its tests and kits use them)
 PIPE = PLAYTEST.pipe
 MENU_ID = PLAYTEST.menu_id
@@ -738,29 +740,29 @@ def game_refusal(kit, locate=None):
     local = Path(kit) / 'repo' / '.local'
     chosen, why = game.take_choice(local)
     if why:
-        return ('That folder is not an X4 X4 Online can use.', [why],
+        return ('That folder holds no X4 the mod can use.', [why],
                 ['Press "Choose the X4 folder" and pick the folder that holds X4.exe.'])
     try:
         folder, source = (locate or (lambda: game.locate(local=local)))()
     except game.NotFound as missing:
         if missing.kind == 'gone':
-            return ('X4 Online cannot find X4: Foundations any more.',
-                    [f'X4 Online used X4 from {missing.folder}, but there is no X4 there now (moved or removed).'],
+            return (f'{MOD_NAME} cannot find X4: Foundations any more.',
+                    [f'The mod used X4 from {missing.folder}, but there is no X4 there now (moved or removed).'],
                     list(NOT_FOUND_HELP))
-        return ('X4 Online could not find X4: Foundations on this PC.',
-                ["X4 Online looks for X4 in the game folders this PC's Steam and GOG know, and X4 is in none of them."],
+        return (f'{MOD_NAME} could not find X4: Foundations on this PC.',
+                ["The mod looks for X4 in the game folders this PC's Steam and GOG know, and X4 is in none of them."],
                 list(NOT_FOUND_HELP))
     if chosen is None:   # a shop's X4, or a folder chosen earlier: the shop may not have updated it yet, or have since
         exe = Path(folder) / game.x4_executable_name()
         try:
             why = game.refusal(exe, game.exe_build(exe))
         except OSError as error:   # the start of X4 says it again (game.verify_exe)
-            why = f'X4 Online could not read {exe} ({error.strerror or error}).' if source == 'chosen' else None
+            why = f'{MOD_NAME} could not read {exe} ({error.strerror or error}).' if source == 'chosen' else None
         if why:
             update = (shop.said('In GOG Galaxy: X4: Foundations, the settings button beside Play, Manage installation. Check for '
                                 'updates, then Verify / Repair; beta channels off.') if shop.HERE == shop.GOG else
                       'In Steam: right-click X4: Foundations, Properties. Updates: let Steam finish them. Betas: choose none.')
-            return ('This X4 cannot play with X4 Online yet.', [why, f'X4 Online uses X4 from {folder}.'],
+            return (f'This X4 cannot play with {MOD_NAME} yet.', [why, f'The mod uses X4 from {folder}.'],
                     [update,
                      *(['Or press "Choose the X4 folder" and pick another X4.'] if source == 'chosen' else [])])
     return None
@@ -768,12 +770,12 @@ def game_refusal(kit, locate=None):
 
 def play(kit, snapshot=None, owner=None, popen=None, start_second=None, first=False, tell=None, x4s=None, locate=None,
          fits=None, free_mutex=None, alive=None, by='the X4 Online icon'):
-    """helper.pyw --play ("X4 Online" on the desktop, in the Start menu and in the Steam library): X4 opens in its
+    """helper.pyw --play (the mod's icon on the desktop, in the Start menu and in the Steam library): X4 opens in its
     multiplayer profile on the Multiplayer page (second()), where hosting and joining need no restart at all; the helper
     is started first when none runs (it serves the Steam-started X4's page). first (--first, the installer's last step):
     nothing opens when an X4 runs already. Every way this ends short of X4 is said in the icon's window and stays there
     until the player closes it or presses Try again. Each start has its own rows in helper.log, the first one before
-    anything else is done (31 Dec: a player said X4 Online did not start again, and no row could say what was clicked); by:
+    anything else is done (31 Dec: a player said the mod did not start again, and no row could say what was clicked); by:
     what was clicked. owner, popen, start_second, tell, x4s, locate, fits, free_mutex, alive: a test's stand-ins."""
     kit = Path(kit)
     identity = identity_of(kit)
@@ -787,9 +789,9 @@ def play(kit, snapshot=None, owner=None, popen=None, start_second=None, first=Fa
                      free_mutex, alive)
     except Exception as error:   # noqa: BLE001 - the window says it; it never just vanishes
         log(f'stopped: {type(error).__name__}: {error}')
-        if not progress.stage_failed(stage, 'X4 Online stopped with a problem it did not expect.',
+        if not progress.stage_failed(stage, f'{MOD_NAME} stopped with a problem it did not expect.',
                                      f'{type(error).__name__}: {error}', log_path=kit / 'repo' / '.local' / 'helper.log'):
-            (tell or say)(f'X4 Online stopped with a problem:\n\n{type(error).__name__}: {error}', error=True,
+            (tell or say)(f'{MOD_NAME} stopped with a problem:\n\n{type(error).__name__}: {error}', error=True,
                           title=identity.title)
         return 1
 
@@ -821,7 +823,7 @@ def _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first
         # startbtn-1 (11 Dec): a click right after Quit X4 found the last game's launcher still sending its report and
         # was told "already starting" (nothing came; the owner clicked again). That click now waits for it to end.
         log("the last game's launcher is still finishing (its X4 closed): this click waits for it")
-        progress.stage_step(stage, 'checking', 'The last game is still closing: X4 Online goes on as soon as it has.')
+        progress.stage_step(stage, 'checking', f'The last game is still closing: {MOD_NAME} goes on as soon as it has.')
         end = time.time() + FINISH_WAIT_S
         while time.time() < end and lobby_finishing(lobbies, listed, alive):
             time.sleep(FINISH_POLL_S)
@@ -841,14 +843,14 @@ def _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first
     if ours:   # this X4 Online's X4 is open already: the window says where it is, and stays until read
         # An X4 that has crashed is there as long as its own crash reporter works (MEASURED 31 Dec: 8 s and more): Try again
         log(f'this start ends here: X4 Online\'s own X4 is open already (pid {", ".join(map(str, ours))})')
-        progress.stage_failed(stage, "Its X4 is open already: look for X4 on the taskbar. Close that X4 first if you "
-                              'want X4 Online to start it again.', title='X4 Online is already open.', tone='info',
+        progress.stage_failed(stage, 'Its X4 is open already: look for X4 on the taskbar. Close that X4 first if you '
+                              'want the mod to start it again.', title=f'{MOD_NAME} is already open.', tone='info',
                               help=['If X4 has just crashed: wait some seconds, then press Try again.'], log_path=helper_log)
         return 0
     if lobby_starting(lobbies, alive):   # a click a moment ago: its X4 is on its way
         log('this start ends here: X4 Online is starting X4 already, from an earlier click')
-        progress.stage_failed(stage, 'X4 Online is starting X4 already (from an earlier click): its window comes up '
-                              'in a moment.', title='X4 Online is already starting.', tone='info', help=[],
+        progress.stage_failed(stage, 'The mod is starting X4 already (from an earlier click): its window comes up '
+                              'in a moment.', title=f'{MOD_NAME} is already starting.', tone='info', help=[],
                               log_path=helper_log, retry=False)
         return 0
     if players:   # the player's own X4: X4 Online's X4 runs beside it when the PC has the memory and X4 lets it
@@ -856,12 +858,12 @@ def _play(kit, identity, stage, log, snapshot, owner, popen, start_second, first
         if refusal:
             log(f'this start ends here: {refusal}')
             if not progress.stage_failed(stage, refusal, title='X4 is open.', tone='info', log_path=helper_log,
-                                         help=['Close that X4, then press Try again (or click the X4 Online icon '
+                                         help=[f'Close that X4, then press Try again (or click the "{MOD_NAME}" icon '
                                                'again).']):
-                (tell or say)(f'X4 is open.\n\n{refusal}\n\nClose that X4, then start X4 Online again.',
+                (tell or say)(f'X4 is open.\n\n{refusal}\n\nClose that X4, then start {MOD_NAME} again.',
                               title=identity.title)
             return 0
-        progress.stage_step(stage, 'checking', 'Your own X4 stays open: X4 Online starts its X4 beside it.')
+        progress.stage_step(stage, 'checking', f'Your own X4 stays open: {MOD_NAME} starts its X4 beside it.')
     ensure_helper(kit, identity, owner, popen)
     return (start_second or second)(kit, snapshot)
 
@@ -871,7 +873,7 @@ def beside_refusal(players, log, fits=None, free_mutex=None):
     the memory for a second X4 (netkit.BESIDE_FREE_GIB free), and X4's instance mutex (one X4 per PC unless freed, as
     the Steam helper's Host does for the session's capture) is freed in those X4s."""
     if not (fits or netkit.beside_fits)():
-        return (f"X4 is open on this PC (your own X4, not X4 Online's). X4 Online starts an X4 of its own beside it, and "
+        return (f"X4 is open on this PC (your own X4, not the mod's). {MOD_NAME} starts an X4 of its own beside it, and "
                 f'this PC has less than {netkit.BESIDE_FREE_GIB} GB of memory free for a second X4.')
     if free_mutex is not None:
         ok = free_mutex(players)
@@ -883,7 +885,7 @@ def beside_refusal(players, log, fits=None, free_mutex=None):
             session.release_beside(set(), log)
             ok = not instance_mutex_exists()
     if not ok:
-        return ("X4 is open on this PC (your own X4, not X4 Online's), and it does not let a second X4 start beside it.")
+        return ("X4 is open on this PC (your own X4, not the mod's), and it does not let a second X4 start beside it.")
     return None
 
 
@@ -926,10 +928,10 @@ def steam_play(kit, command, owner=None, popen=None, start_second=None, run=None
     return (run or subprocess.run)([str(exe), *command[1:]], cwd=str(exe.parent)).returncode
 
 
-STEAM_BY_HAND = ('X4 Online could not close Steam, so X4\'s Play in Steam may still start X4 Online.\n\n'
+STEAM_BY_HAND = (f"{MOD_NAME} could not close Steam, so X4's Play in Steam may still start the mod.\n\n"
                  'In Steam: right-click X4: Foundations, Properties, General, Launch options: clear the line '
-                 '(it starts with "{pythonw}"). Then remove "X4 Online" from your Steam library (right-click, Manage, '
-                 'Remove non-Steam game), if it is still there.')
+                 f'(it starts with "{{pythonw}}"). Then remove "{MOD_NAME}" (or "{OLD_NAMES[0]}", its old name) from your Steam '
+                 'library (right-click, Manage, Remove non-Steam game), if it is still there.')
 
 
 def fix_steam(kit, setup=None, shutdown=None, log=None, tell=None, restart=None, tries=2):
@@ -970,24 +972,28 @@ DESKTOP_SHORTCUT_KEY = r'Software\X4 Online\DesktopShortcut'
 
 
 def remove_desktop_shortcut(identity=RELEASE, desktop=None, log=None):
-    """Remove the product's desktop shortcut (<Desktop>\\<title>.lnk) during a real non-upgrade uninstall.
-    The MSI keeps PlayOnlineDesktop in a Permanent component so upgrades update it in place without resetting
-    Windows Explorer's desktop icon position; real uninstalls (helper.pyw --remove --uninstall) clean it up here."""
+    """Remove the product's desktop shortcut (<Desktop>\\<title>.lnk, and one an older version left under its name) during a
+    real non-upgrade uninstall; True when one was there. The MSI keeps PlayOnlineDesktop in a Permanent component so upgrades
+    update it in place without resetting Windows Explorer's desktop icon position; real uninstalls (helper.pyw --remove
+    --uninstall) clean it up here."""
     folder = desktop if desktop is not None else user_folder(0x10)
     if folder is None:
         return False
-    shortcut = Path(folder) / (identity.title + '.lnk')
-    try:
-        if not shortcut.is_file() or shortcut.is_dir():
-            return False
-        shortcut.unlink()
-    except OSError as error:
+    gone = False
+    for title in (identity.title, *identity.old_titles):
+        shortcut = Path(folder) / (title + '.lnk')
+        try:
+            if not shortcut.is_file() or shortcut.is_dir():
+                continue
+            shortcut.unlink()
+        except OSError as error:
+            if log:
+                log(f'uninstall: desktop shortcut {shortcut} stays: {error}')
+            continue
+        gone = True
         if log:
-            log(f'uninstall: desktop shortcut {shortcut} stays: {error}')
-        return False
-    if log:
-        log(f'uninstall: removed desktop shortcut {shortcut}')
-    return True
+            log(f'uninstall: removed desktop shortcut {shortcut}')
+    return gone
 
 
 def _remove_desktop_shortcut_registry(value_name='X4Online', log=None):
@@ -1032,6 +1038,7 @@ def uninstall(kit, setup=None, lanes=None, shutdown=None, log=None, tell=None, r
         folders = []
     for folder in folders:
         remove_lanes(folder, log)
+    fardrive.remove(Path(kit) / 'repo' / '.local')
 
 
 def removal_log(path=None):
@@ -1061,6 +1068,10 @@ def all_lanes(local=None, steam=None):
     out = []
     for folder in game.known_folders(steam, local):
         lanes = game.lanes_root(folder)
+        if lanes not in out:
+            out.append(lanes)
+    if local is not None and (Path(local) / fardrive.COPIES).is_dir():   # X4 on a drive without links, maybe not there now
+        lanes = fardrive.lanes(local)
         if lanes not in out:
             out.append(lanes)
     return out
@@ -1123,6 +1134,7 @@ def shutdown_steam(log=print, wait=60, steam=None, running=None):
 
 INSTALLED_VERSION = 'installed-version.txt'   # repo/.local (kept across updates): the version the last install showed
 INSTALLED_MARK = 'shown-by-installer-end-2'   # the note's second word: written by an installer's end that showed its window
+INSTALLED_NAMED = 'named-silvers'   # its third word: that version had today's name (modname.MOD_NAME), and so has its icon
 
 
 def argument_after(argv, name):
@@ -1145,11 +1157,13 @@ def user_folder(csidl):
 
 
 def installed_shortcut(identity, folders=None):
-    """The installed shortcut the installer's window starts, the same as a click on the X4 Online icon (helper.pyw
-    --play): the desktop's "X4 Online", else the Start menu's "X4 Online (play)" (the Start menu's "X4 Online" is the
-    helper alone, not the icon). None when neither is there. folders: a test's (desktop, Start menu programs)."""
+    """The installed shortcut the installer's window starts, the same as a click on the icon (helper.pyw --play): the
+    desktop's, else the Start menu's "(play)" (the Start menu's other one was the helper alone until 0.29.9, not the icon);
+    one with an older version's name only when none has today's. None when none is there. folders: a test's (desktop, Start
+    menu programs)."""
     desktop, menu = folders if folders is not None else (user_folder(0x10), user_folder(0x02))
-    for folder, name in ((desktop, identity.title), (menu, identity.title + ' (play)')):
+    for folder, name in [place for title in (identity.title, *identity.old_titles)
+                         for place in ((desktop, title), (menu, title + ' (play)'))]:
         if folder is None:
             continue
         candidate = Path(folder) / (name + '.lnk')
@@ -1161,7 +1175,7 @@ def installed_shortcut(identity, folders=None):
     return None
 
 
-NOT_FOUND_YET = ('X4 Online has not found X4: Foundations on this PC yet. When you start X4 Online, its window says how '
+NOT_FOUND_YET = (f'{MOD_NAME} has not found X4: Foundations on this PC yet. When you start the mod, its window says how '
                  'to go on: install X4 through Steam or GOG, or choose the folder where X4 is.')
 
 
@@ -1213,11 +1227,11 @@ def installed(kit, argv, start=None, folders=None, locate=None):
         words = []
     # the "from" only out of a note this code wrote (INSTALLED_MARK): a 0.26.5 note went stale over the 0.27 installers,
     # which showed nothing (owner 19 Dec); an update from such a one says "is updated to <version>"
-    previous = words[0] if len(words) == 2 and words[1] == INSTALLED_MARK else ''
+    previous = words[0] if words[1:2] == [INSTALLED_MARK] else ''
     try:
         local.mkdir(parents=True, exist_ok=True)
         if version:
-            note.write_text(version + '\n' + INSTALLED_MARK + '\n', encoding='utf-8')
+            note.write_text('\n'.join((version, INSTALLED_MARK, INSTALLED_NAMED, '')), encoding='utf-8')
     except OSError:
         pass
     if not progress.enabled():
@@ -1225,7 +1239,8 @@ def installed(kit, argv, start=None, folders=None, locate=None):
     link = installed_shortcut(identity, folders)
     data = progress.installed_snapshot(version, previous if older or previous else None, identity.title, link,
                                        upgrade=bool(older), log_path=local / 'helper.log',
-                                       icon=link is None or Path(link).name == identity.title + '.lnk')
+                                       icon=link is None or not Path(link).stem.endswith(' (play)'),
+                                       renamed=identity is RELEASE and INSTALLED_NAMED not in words)
     try:
         (locate or (lambda: game.locate(local=local)))()
     except (SystemExit, OSError):   # no X4 found (game.NotFound): said here once, calmly; the icon's window helps on
@@ -1306,7 +1321,7 @@ def main(kit, snapshot=None, argv=None):
         log = removal_log()
         done = fix_steam(kit, log=log, tell=lambda text: say(text, error=True, title=identity.title))
         if done and '--quiet' not in argv:
-            say('X4\'s Play in Steam starts X4 again, and "X4 Online" is not in your Steam library.', title=identity.title)
+            say(f'X4\'s Play in Steam starts X4 again, and "{MOD_NAME}" is not in your Steam library.', title=identity.title)
         return 0 if done else 1
     shortcut = helper_shortcut(kit, identity)
     if redirection_guarded() and shortcut.is_file() and '--guarded' not in argv:
@@ -1642,7 +1657,7 @@ class HelperBackend(netplay.Backend):
     def steam_play(self, on):
         self.helper.steam.want_play(on)
         if self.helper.steam.apply(self.helper.icon()):
-            return ("Steam's Play starts X4 Online." if on else "Steam's Play starts X4 as before.")
+            return (f"Steam's Play starts {MOD_NAME}." if on else "Steam's Play starts X4 as before.")
         return ('It takes effect once Steam is closed (Steam keeps that setting while it runs): close Steam, or '
                 'Restart Steam.')
 
@@ -1704,8 +1719,8 @@ def join_game_name(plan):
         return f'the game {value.code}'
     return 'the game'
 # Said once per helper run, in the first restart notice (the one restart a Steam-started X4 needs).
-SKIP_TIP = ('Next time start "X4 Online" (desktop, Start menu or Steam library): it opens X4 in its multiplayer profile, '
-            'and hosting or joining there needs no restart.')
+SKIP_TIP = (f'Next time start "{MOD_NAME}" (desktop, Start menu or Steam library): hosting or joining then needs no '
+            'restart.')   # (a line of the page holds netplay.LINE_MAX_CHARS)
 
 
 def ready_lines(helper, lines=READY_LINES):
@@ -1726,7 +1741,7 @@ def alone_lines(what, why):
 
 def alone_notice_text(what):
     """The small window's text while the session is made with no X4 open (make_session_alone, netlobby.say_alone)."""
-    return (f'X4 Online has started a second X4 to prepare and save a new game for {what} ({netkit.SESSION_TIME_TEXT}, '
+    return (f'{MOD_NAME} has started a second X4 to prepare and save a new game for {what} ({netkit.SESSION_TIME_TEXT}, '
             f'{netkit.SECOND_X4_MEMORY_TEXT}). It closes itself.\n\n'
             'X4 starts again by itself when the game is ready, straight into the game.')
 
@@ -1903,10 +1918,22 @@ class JoinHandOver(netjoin.JoinJob):
                                   kind='join', game=game)
 
     def join_master(self, code=None, game_id=None, listed=None, hint=()):
-        self.master_files(code, game_id, listed)   # the slot is left again when this job ends
+        while True:
+            try:
+                self.joining = None
+                self.master_files(code, game_id, listed)   # the slot is left again when this job ends
+                return
+            except netjoin.ModsHere:
+                listed = None
+                self.after_mods()
 
     def join_lan(self, target):
-        self.lan_files(target)   # its connection closes when this job ends, which frees the slot
+        while True:
+            try:
+                self.lan_files(target)   # its connection closes when this job ends, which frees the slot
+                return
+            except netjoin.ModsHere:
+                self.after_mods()
 
 
 STEAM_STEP_S = 10   # how often the helper looks whether Steam is closed (its files can be written then)
@@ -1920,7 +1947,7 @@ def read_build(install, verify=None):
     try:
         return (verify or game.verify_exe)(install)
     except OSError as error:
-        raise netplay.JobFailed(f"X4 Online could not read this PC's X4 ({exe}: {error.strerror or error}). Check in Steam "
+        raise netplay.JobFailed(f"{MOD_NAME} could not read this PC's X4 ({exe}: {error.strerror or error}). Check in Steam "
                                 "that X4 is installed completely (Properties, Installed Files, Verify integrity of game "
                                 "files), then try again.") from None
     except SystemExit as refused:

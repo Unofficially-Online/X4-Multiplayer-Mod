@@ -1,16 +1,17 @@
 #!/bin/sh
-# X4 Online for Linux (Proton): the installed command (install.sh puts it into the install folder and links it from
+# Silver's Multiplayer Mod for Linux (Proton): the installed command (install.sh puts it into the install folder and links it from
 # ~/.local/bin). X4 opens in its multiplayer profile on the Multiplayer page; for X4 from Steam, Steam must be running.
 #
 #   x4-online [play [OPTIONS]] play (the menu entry runs this); OPTIONS go to x4ls lobby, e.g. --port 47100
-#   x4-online check           what X4 Online found: X4 (from Steam, or from GOG with Heroic or Lutris), Proton, the prefix, where
+#   x4-online check           what the mod found: X4 (from Steam, or from GOG with Heroic or Lutris), Proton, the prefix, where
 #                             X4's profiles are
 #   x4-online folder PATH     play the X4 in this folder (the one that holds X4.exe); folder - : look for it again
 #   x4-online steam-entry add|remove PROGRAM   the Steam library entry (Steam closed)
 #   x4-online x4ls ARGS       the launcher's own command line (for tests and support)
-#   x4-online uninstall       remove X4 Online
+#   x4-online uninstall       remove the mod
 set -eu
 
+MOD_NAME="Silver's Multiplayer Mod"   # what the player reads; folders, commands and files keep the old name (x4-online)
 self=$(readlink -f -- "$0")
 data=$(dirname -- "$self")
 kit="$data/current/kit"
@@ -22,18 +23,18 @@ MAIN='import sys; from lockstep.launcher import linuxplat; sys.exit(linuxplat.ma
 
 tell() {   # a message the player sees without a terminal (the menu entry): a desktop notice when one can be shown
   if [ -t 2 ]; then
-    printf 'X4 Online: %s\n' "$1" >&2
+    printf '%s: %s\n' "$MOD_NAME" "$1" >&2
   elif command -v notify-send >/dev/null 2>&1; then
-    notify-send -a 'X4 Online' 'X4 Online' "$1" || true
+    notify-send -a "$MOD_NAME" "$MOD_NAME" "$1" || true
   elif command -v zenity >/dev/null 2>&1; then
-    zenity --error --title='X4 Online' --text="$1" || true
+    zenity --error --title="$MOD_NAME" --text="$1" || true
   elif command -v kdialog >/dev/null 2>&1; then
-    kdialog --title 'X4 Online' --error "$1" || true
+    kdialog --title "$MOD_NAME" --error "$1" || true
   fi
 }
 
-[ -d "$kit/repo/src" ] || { tell "X4 Online is not installed completely in $data: install it again."; exit 1; }
-command -v "$PYTHON" >/dev/null 2>&1 || { tell 'python3 was not found (X4 Online needs Python 3.10 or newer).'; exit 2; }
+[ -d "$kit/repo/src" ] || { tell "The mod is not installed completely in $data: install it again."; exit 1; }
+command -v "$PYTHON" >/dev/null 2>&1 || { tell 'python3 was not found (the mod needs Python 3.10 or newer).'; exit 2; }
 
 command=${1:-play}
 case $command in

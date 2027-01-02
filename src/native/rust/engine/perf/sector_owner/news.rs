@@ -37,7 +37,7 @@ use crate::determinism::scripts::md::{script_rng, script_rng_hooks};
 /// Words of one piece of news at most: an event's four values are objects and numbers, seldom a short list.
 pub(super) const WORDS: usize = 256;
 /// Words one record holds.
-const EACH: usize = 16;
+pub(super) const EACH: usize = 16;
 /// Records that stay free for the ships and the sectors themselves.
 const SPARE: usize = 256;
 /// More scripts than X4 ever ran: a list this long does not end.

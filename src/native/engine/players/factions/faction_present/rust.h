@@ -99,10 +99,18 @@ volatile int64_t *x4fpres_state_fpres_view_company(void);
 #define fpres_view_company (*x4fpres_state_fpres_view_company())
 volatile int64_t *x4fpres_state_fpres_view_shared(void);
 #define fpres_view_shared (*x4fpres_state_fpres_view_shared())
+volatile int64_t *x4fpres_state_fpres_view_unnamed(void);
+#define fpres_view_unnamed (*x4fpres_state_fpres_view_unnamed())
+volatile int64_t *x4fpres_state_fpres_credited_nobody(void);
+#define fpres_credited_nobody (*x4fpres_state_fpres_credited_nobody())
+unsigned *x4fpres_state_fpres_pictures(void);
+#define fpres_pictures (*x4fpres_state_fpres_pictures())
 uint8_t (*(*x4fpres_state_fpres_source_test(void)))(void *);
 #define fpres_source_test (*x4fpres_state_fpres_source_test())
 uint8_t (*(*x4fpres_state_fpres_live_test(void)))(void *);
 #define fpres_live_test (*x4fpres_state_fpres_live_test())
+uint8_t (*(*x4fpres_state_fpres_pictured_test(void)))(void *);
+#define fpres_pictured_test (*x4fpres_state_fpres_pictured_test())
 uint8_t *(*(*x4fpres_state_fpres_component_test(void)))(uint64_t);
 #define fpres_component_test (*x4fpres_state_fpres_component_test())
 
@@ -128,6 +136,8 @@ void x4fpres_fpres_credit(void *object, void *faction, uint8_t flag);
 #define fpres_credit x4fpres_fpres_credit
 uint8_t x4fpres_fpres_live(void *object);
 #define fpres_live x4fpres_fpres_live
+uint8_t x4fpres_fpres_pictured(void *station);
+#define fpres_pictured x4fpres_fpres_pictured
 void x4fpres_fpres_vision_stamp(uint64_t observer, const uint64_t *ids, size_t count);
 static inline void fpres_vision_stamp(uint64_t observer, const uint64_t *ids, size_t count) {
     x4fpres_fpres_vision_stamp(observer, ids, count);

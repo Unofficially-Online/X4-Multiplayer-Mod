@@ -14,7 +14,8 @@
 //! hand-over by one that saw somebody on one PC alone).
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use x4::data::{active_gravidar_unit, component, event_queue, event_queue_node, event_source};
+use x4::data::{active_gravidar_unit, component, event_queue, event_queue_node, event_source, event_system};
+use x4::sync::X4Lock;
 use x4::{Address, image, lockstep, registry};
 
 use super::{asks, berths, leave, local, radars, sighted};
@@ -142,6 +143,47 @@ pub(super) fn events(source: Address, mut found: impl FnMut(Address, f64)) {
             found(event, node.offset(event_queue_node::TIME).load_plain::<f64>());
         }
         node = after(node);
+    }
+}
+
+/// X4's common queue of what is to be done to its events, a list with one node that is none: a node's next one stands at its
+/// beginning. Of the queue: how many there are.
+const COMMANDS: usize = 8;
+/// Of a node: what is to be done,
+const DOES: usize = 0x10;
+/// to whose event, by runtime ID,
+const WHOSE: usize = 0x18;
+/// and the event.
+const EVENT: usize = 0x20;
+/// An event goes into the queue of its object (READING, 0x99a720).
+const INSERTS: u32 = 3;
+/// Nodes of it, at most.
+const COMMANDS_MAX: u64 = 1 << 20;
+
+/// Every event X4 was given on any of its threads and has not put into the queue of its object yet (`events` has the others): `each`
+/// gets whose it is, by runtime ID, and the event.
+pub(super) fn on_their_way(mut each: impl FnMut(u64, Address)) {
+    let queue = image::address(event_system::global::COMMAND_QUEUE.rva);
+    X4Lock::at(image::address(event_system::global::COMMAND_QUEUE_LOCK.rva))
+        .plain(|| given(queue, &mut each));
+}
+
+/// See `on_their_way`: of the queue at `queue`.
+pub(super) fn given(queue: Address, each: &mut impl FnMut(u64, Address)) {
+    let end = queue.load_plain::<Address>();
+    if end.is_null() {
+        return;
+    }
+    let mut node = end.load_plain::<Address>();
+    for _ in 0..queue.offset(COMMANDS).load_plain::<u64>().min(COMMANDS_MAX) {
+        if node.is_null() || node == end {
+            return;
+        }
+        let event = node.offset(EVENT).load_plain::<Address>();
+        if node.offset(DOES).load_plain::<u32>() == INSERTS && !event.is_null() {
+            each(node.offset(WHOSE).load_plain::<u64>(), event);
+        }
+        node = node.load_plain::<Address>();
     }
 }
 

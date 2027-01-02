@@ -228,3 +228,39 @@ fn a_person_sent_off_while_gone_is_in_flight_stays_in_sent() {
     sent::stands(runtime);
     assert_eq!(sent::from(runtime, sector), None);
 }
+
+/// Somebody is on a way when their sector gets an owner (row 633): until something is told they stand where they were then, without a
+/// body and not walking, wherever this PC has them meanwhile, and wherever a script sends them next.
+#[test]
+fn who_is_on_a_way_already_counts_as_where_they_were() {
+    let (runtime, sector, tick) = (0x7101, 0x9101, 6_531);
+    let walks = Person { state: BODY | WALKS, ..STANDS };
+    let there = Some(Person { state: 0, ..STANDS });
+    sent::begins([runtime, 5], sector, walks, tick, |_| false);
+    assert_eq!(sent::stood(runtime, sector), there);
+    let on = Person { place: [9.0; 3], ..walks };
+    sent::begins([runtime, 5], sector, on, tick, |_| false);
+    sent::leaves(runtime, sector, || Some(on), |_| false);
+    assert_eq!(sent::stood(runtime, sector), there);
+    // Their room need not be told as near, but not for ever.
+    assert!(sent::is_new(runtime, sector, tick + sent::SOON));
+    assert!(!sent::is_new(runtime, sector, tick + sent::SOON + 1));
+    assert!(!sent::is_new(runtime, sector + 1, tick));
+    // The owner's first word, or a script's put.
+    sent::stands(runtime);
+    assert_eq!(sent::stood(runtime, sector), None);
+    assert!(!sent::is_new(runtime, sector, tick));
+}
+
+/// Who is in nothing is nowhere, and nobody of a sector that is everybody's again counts as anywhere.
+#[test]
+fn on_a_way_to_nowhere_and_no_owner_any_longer() {
+    let (runtime, sector) = (0x7201, 0x9201);
+    let walks = Person { state: WALKS, ..STANDS };
+    sent::begins([runtime, 5], sector, Person { parent: 0, ..walks }, 9, |_| false);
+    assert_eq!(sent::stood(runtime, sector), None);
+    sent::begins([runtime, 5], sector, walks, 9, |_| false);
+    sent::ends(sector);
+    assert_eq!(sent::stood(runtime, sector), None);
+    assert!(!sent::is_new(runtime, sector, 9));
+}

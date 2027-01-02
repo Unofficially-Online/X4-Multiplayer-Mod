@@ -1,17 +1,18 @@
 #!/bin/sh
-# X4 Online for Native Linux (ELF64): sets X4ONLINE_PLATFORM=linux-native and configures LD_PRELOAD for
+# Silver's Multiplayer Mod for Native Linux (ELF64): sets X4ONLINE_PLATFORM=linux-native and configures LD_PRELOAD for
 # libx4mp_portable_math.so plus the cross-OS determinism environment flags.
 #
 #   x4-online-native env              print the configured native Linux environment variables
 #   x4-online-native check            verify installed native .so libraries and kit layout
 #   x4-online-native paths            print discovered native Linux X4 / profile / library paths (JSON)
 #   x4-online-native exec CMD [ARGS]  run CMD with LD_PRELOAD + parity environment exported
-#   x4-online-native play [OPTIONS]   launch X4 Online (native Linux launcher entry)
+#   x4-online-native play [OPTIONS]   launch the mod (native Linux launcher entry)
 #   x4-online-native server [ARGS]    run a headless native Linux X4 server (parked slot 1, lavapipe + vk_discard)
 #   x4-online-native x4ls ARGS        run the launcher CLI directly in linux-native mode
-#   x4-online-native uninstall [ARGS] remove X4 Online (native Linux)
+#   x4-online-native uninstall [ARGS] remove the mod (native Linux)
 set -eu
 
+MOD_NAME="Silver's Multiplayer Mod (native Linux)"   # what the player reads; folders, commands and files keep the old name
 self=$(readlink -f -- "$0")
 data=$(dirname -- "$self")
 kit="$data/current/kit"
@@ -20,10 +21,10 @@ gate_so="$native_dir/libx4lan_gate_64.so"
 math_so="$native_dir/libx4mp_portable_math.so"
 PYTHON=${X4ONLINE_PYTHON:-python3}
 
-fail() { code=$1; shift; printf 'X4 Online (native Linux): %s\n' "$*" >&2; exit "$code"; }
+fail() { code=$1; shift; printf '%s: %s\n' "$MOD_NAME" "$*" >&2; exit "$code"; }
 
-[ -f "$gate_so" ] || fail 1 "missing $gate_so: reinstall X4 Online (native Linux)."
-[ -f "$math_so" ] || fail 1 "missing $math_so: reinstall X4 Online (native Linux)."
+[ -f "$gate_so" ] || fail 1 "missing $gate_so: install the mod again."
+[ -f "$math_so" ] || fail 1 "missing $math_so: install the mod again."
 
 export X4ONLINE_PLATFORM=linux-native
 export X4ONLINE_HOME="$data"
@@ -65,7 +66,7 @@ case $command in
     printf 'SteamGameId=%s\n' "$SteamGameId"
     ;;
   check)
-    printf 'X4 Online (native Linux) install: %s\n' "$data"
+    printf '%s install: %s\n' "$MOD_NAME" "$data"
     printf '  gate_so: %s\n' "$gate_so"
     printf '  portable_math_so: %s\n' "$math_so"
     if [ -f "$native_dir/libx4mp_wire_crypto.so" ]; then

@@ -26,6 +26,19 @@
 //! Behind these records all look once more. What is alone even then goes by a second word, the last one: EVERY PC LETS IT GO,
 //! its owner, too. It is for what he could not tell, as his own crystal, or the others could not make. Behind it comes one look
 //! more, and then the sector opens, equal or not.
+//! IN A SECTOR THAT FLIES HE SAYS IT FROM ROUND `EARLY` ON, for what is alone holds every look, and its rounds were used up by then. MEASURED (six
+//! games of kits 0595w25 to 0595w28, both logs each, by the counters): 321 openings were alike in the first look, 51 in a later one, and three
+//! opened as unlike. Two of these three had used up their rounds, in 9 and 10, where none of the others is seen beyond the third, and in
+//! both one PC alone had a thing of a field in every look. In r60on-dayCr-0595w28-1 it was six crystals, made in
+//! 16,245 and 16,246 in bdb48, two on PC 1 alone and four on PC 2 alone, on rocks that have a number of the step and not the name of their
+//! place. Nobody asks for such a one. They went by the two words, in 17,296 and by 18,380, and the sector had no round left. Not while it
+//! has not had its one whole turn more, and a flight of up to three rounds is as before. WHAT MAY GO IS WHAT MIGHT GO BEFORE: rocks, crystals
+//! and what else is out of a region; never a ship, whoever flies it, nothing that is in a ship and nothing on a ship's rope
+//! (`lets_go`); and no ship is told again for it. Each thing that goes is counted and named: `sown_sl_here` and `sown_sl_went`, each PC's
+//! own, the last four: step, key, and 1 a rock, 2 a crystal, 3 anything else.
+//! IT IS NOT THE ONLY WAY TO LOSE THEM: in r60on-server4-0595w28-1 a player's ship used up all eight, with nothing alone behind the first look (row 627).
+//! `sown_sl_early`, the owner's own: words said so,
+//! above 0 this was needed and stands. `X4MP_EARLY_WORD=0`, the host's: only behind the last round, as before.
 //! The records go by the key alone, for who lacks a thing can not know what it is. Whoever has it decides: only what is out of
 //! a field or hangs on a rock goes so, and nothing that a ship has aboard or on its rope.
 //! WHAT A PLAYER SEES OF IT: a rock or a crystal near them may go in that step, once in a long game. The other way would be a
@@ -53,10 +66,13 @@ use x4::data::component;
 use x4::{Address, Cell, Row, gate, lockstep};
 
 use super::events::count;
+use super::lasts::Lasts;
 use super::{crystals, equal, hangs, leave, local, region_things, takers, turns};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_LAST_WORD";
+/// That of the word behind round `EARLY`.
+const EARLY_SWITCH: &CStr = c"X4MP_EARLY_WORD";
 /// The test's.
 const MUTE: &CStr = c"X4MP_TEST_MUTE_ROCKS";
 /// Tests only: crystals that end on their owner's PC alone,
@@ -65,6 +81,8 @@ const CRYSTALS_GO: &CStr = c"X4MP_TEST_CRYSTALS_GO";
 const ROCKS_AWAY: &CStr = c"X4MP_TEST_ROCKS_AWAY";
 /// So often the owner has something to say of one sector.
 const WORDS: u32 = 2;
+/// From this round on he says it in a sector that flies.
+pub(super) const EARLY: u32 = 4;
 /// Things one look finds on one PC alone, at most. `singled` names no more.
 const ROOM: usize = 64;
 /// Steps that are left behind a word, at least, before patience is over. MEASURED (hull95u2-w): the looks of one opening came every
@@ -75,6 +93,10 @@ const DOMAIN: u64 = 0x5834_4c53_4c41_5354;
 
 /// See `SWITCH`.
 static IS_ON: AtomicBool = AtomicBool::new(true);
+/// See `EARLY_SWITCH`.
+static IS_EARLY: AtomicBool = AtomicBool::new(true);
+/// Words said behind such a round.
+static EARLY_WORDS: AtomicU64 = AtomicU64::new(0);
 /// See `MUTE`.
 static IS_MUTE: AtomicBool = AtomicBool::new(false);
 /// How many crystals are to end,
@@ -109,6 +131,9 @@ static FULL: AtomicU64 = AtomicU64::new(0);
 /// Another session begins.
 pub(super) fn forget() {
     IS_ON.store(turns::number(SWITCH) != Some(0), Relaxed);
+    IS_EARLY.store(turns::number(EARLY_SWITCH) != Some(0), Relaxed);
+    EARLY_WORDS.store(0, Relaxed);
+    WENT.clear();
     IS_MUTE.store(turns::number(MUTE) == Some(1), Relaxed);
     CRYSTALS_LEFT.store(turns::number(CRYSTALS_GO).unwrap_or(0), Relaxed);
     ROCKS_LEFT.store(turns::number(ROCKS_AWAY).unwrap_or(0), Relaxed);
@@ -220,6 +245,20 @@ pub(super) fn says(at: usize, nth: u32) -> usize {
     keys.filter(|&key| says_of(key, nth == WORDS)).count()
 }
 
+/// In a sector that `flies`, in this `round`, one PC alone has so many things (`alone`), and it had its whole turn more (`is_whole`): he
+/// says it now.
+pub(super) const fn is_early(flies: bool, round: u32, alone: usize, is_whole: bool) -> bool {
+    flies && round >= EARLY && alone != 0 && is_whole
+}
+
+/// The owner is about to put what is otherwise in the sector that stands at `at`, and it is as `is_early` says (`is_now`): what he says
+/// instead, for the `nth` time. False: nothing, and it is put.
+pub(super) fn says_early(at: usize, nth: u32, is_now: bool) -> bool {
+    let is_said = is_now && IS_EARLY.load(Relaxed) && says(at, nth) != 0;
+    EARLY_WORDS.fetch_add(is_said.into(), Relaxed);
+    is_said
+}
+
 /// See `says`: of the thing `key`. False: there is nothing to say of it.
 fn says_of(key: u64, is_last: bool) -> bool {
     // What a ship has aboard here is in no zone: the others' one is to go.
@@ -243,6 +282,9 @@ fn is_a_fields(thing: Address) -> bool {
     region_things::is_of_a_rock(thing) || region_things::has_source(thing)
 }
 
+/// What went here last: the step, its key, and what it was (`lets_go`).
+static WENT: Lasts<3, 4> = Lasts::new();
+
 /// Every PC in the record's step: the thing with the key `key` goes where it is.
 pub(super) fn goes(key: u64) {
     count(&GOES);
@@ -250,27 +292,33 @@ pub(super) fn goes(key: u64) {
     let is_live = |own: &Address| own.offset(component::LIFECYCLE).load_plain::<u8>() == 0;
     let own = region_things::present(key).filter(is_live);
     region_things::forgets(key);
-    if let Some(own) = own {
-        count(if lets_go(own) { &HERE } else { &STAYS });
+    match own.map(lets_go) {
+        Some(Some(what)) => {
+            count(&HERE);
+            WENT.add([gate::tick(), key, what]);
+        }
+        Some(None) => count(&STAYS),
+        None => {}
     }
 }
 
-/// See `goes`: the live `thing`. False: it stays.
-fn lets_go(thing: Address) -> bool {
+/// See `goes`: the live `thing`, and what it was: 1 a rock, 2 a crystal, 3 anything else out of a region. None: it stays. No ship goes
+/// so, whoever flies it, for a ship is over itself, nor what is in one, a player's or another, nor what one has on its rope.
+fn lets_go(thing: Address) -> Option<u64> {
     if hangs::ship_over(thing).is_some() || takers::ropes(thing) != 0 {
-        return false;
+        return None;
     }
     if region_things::is_rock(thing) {
-        return region_things::rock_goes(thing);
+        return region_things::rock_goes(thing).then_some(1);
     }
     if crystals::is_one(thing) {
-        return crystals::ends_alone(thing);
+        return crystals::ends_alone(thing).then_some(2);
     }
     let goes = region_things::has_source(thing);
     if goes {
         local::by_some(|| leave::ends(thing, component::proposed::KILL_METHOD_REMOVED));
     }
-    goes
+    goes.then_some(3)
 }
 
 /// The step from which the owner's patience, which began in `from` and lasts so many steps (`lasts`), is counted behind a word
@@ -287,4 +335,6 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_sl_lost", LOST.load(Relaxed)).u64("sown_sl_full", FULL.load(Relaxed));
     row.u64("sown_sl_crystals", CRYSTALS.load(Relaxed)).u64("sown_sl_test", TESTED.load(Relaxed));
     row.hex_u64("sown_sl_crystals_sum", CRYSTALS_SUM.load(Relaxed));
+    row.u64("sown_sl_early", EARLY_WORDS.load(Relaxed));
+    WENT.field(row, "sown_sl_went");
 }

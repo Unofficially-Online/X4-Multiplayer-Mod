@@ -148,7 +148,7 @@ class Find(Case):
 
     def test_an_unknown_x4_is_said_and_not_started(self):
         for folder, at, words in (
-                (self.gog_x4, GOG_AT + 86400, ('newer than this X4 Online', 'an X4.exe from GOG', 'made on 2 Dec 2026')),
+                (self.gog_x4, GOG_AT + 86400, ("newer than this version of Silver's Multiplayer Mod", 'an X4.exe from GOG', 'made on 2 Dec 2026')),
                 (self.gog_x4, GOG_AT - 86400, ('update X4 in GOG Galaxy', 'from Steam or GOG (build 634655)', 'made on 30 Nov 2026')),
                 (self.gog_x4, GOG_AT, ('does not know', 'Verify / Repair', 'from Steam or GOG (build 634655)', 'bytes')),
                 (self.steam_x4, STEAM_AT, ('does not know', 'let Steam update X4', 'an X4.exe from Steam')),
@@ -192,7 +192,7 @@ class Find(Case):
             game.create_view(x4, self.root / 'lanes' / 'lobby1', junction=lambda target, link: None)
         said = progress.plain_reason(str(refused.exception).replace(str(x4), 'C:/Program Files/GOG Games/X4 Foundations'))
         self.assertIn('may not change the X4 folder', said)
-        self.assertTrue(said.endswith('then start X4 Online again.'), said)   # whole in the window
+        self.assertTrue(said.endswith('then start the mod again.'), said)   # whole in the window
         for name, program in (('steam', 'until Steam has finished'), ('gog', 'until GOG Galaxy has finished')):
             shop.here(name)
             held = PermissionError(13, 'The process cannot access the file')
@@ -201,6 +201,54 @@ class Find(Case):
                 game.create_view(x4, self.root / 'lanes' / 'lobby1', junction=lambda target, link: None)
             self.assertIn(program, str(refused.exception))
             self.assertNotIn('administrator', str(refused.exception))
+
+    def test_x4_on_a_drive_without_links_is_said_before_any_link(self):
+        for name, way, other in (('steam', 'in Steam, right-click X4, Properties, Installed Files, Move install folder.', 'GOG'),
+                                 ('gog', 'With GOG, install X4 on an NTFS drive.', 'in Steam')):
+            x4, view, links, logs = self.gog_x4(), self.root / 'lanes' / 'lobby1', [], []
+            shop.here(name)
+            with mock.patch.object(game, 'volume_of', lambda path: ('exFAT', 0x20206)), \
+                    mock.patch.object(game.os, 'link', lambda *a: links.append(a)), self.assertRaises(SystemExit) as refused:
+                game.create_view(x4, view, junction=lambda *a: links.append(a), log=logs.append)
+            said = progress.plain_reason(str(refused.exception))
+            self.assertEqual(said, str(refused.exception))   # whole in the window
+            self.assertTrue(said.startswith("X4 is on a drive that can't hold the links Silver's Multiplayer Mod needs (usually exFAT)."), said)
+            self.assertTrue(said.endswith(way), said)
+            self.assertNotIn(other, said)
+            self.assertEqual((links, view.exists()), ([], False))
+            self.assertIn('exFAT, features 0x20206', logs[-1])
+
+    def test_a_link_the_drive_does_not_know_is_said_and_windows_error_kept(self):
+        def unknown(*_):
+            error = OSError('[WinError 1] Incorrect function')
+            error.winerror = 1
+            raise error
+        x4 = self.gog_x4()
+        (x4 / 'data').mkdir(exist_ok=True)
+        for volume in (None, ('oddfs', 0x80)):   # the drive does not answer, or names one of the two alone
+            for links in ({'junction': unknown}, {'junction': lambda *a: None, 'link': unknown}):
+                logs = []
+                with mock.patch.object(game, 'volume_of', lambda path, said=volume: said), \
+                        mock.patch.object(game.os, 'link', links.get('link') or (lambda *a: None)), \
+                        self.assertRaises(SystemExit) as refused:
+                    game.create_view(x4, self.root / 'lanes' / 'lobby1', junction=links['junction'], log=logs.append)
+                self.assertIn("can't hold the links", str(refused.exception))
+                self.assertIn('[WinError 1] Incorrect function', logs[-1])
+
+    def test_a_drive_that_holds_links_is_not_refused(self):
+        x4, made = self.gog_x4(), []
+        for volume in (('NTFS', 0), ('NTFS', 0x1c706ff), ('ReFS', 0x80), None):   # Wine names NTFS without its features
+            with mock.patch.object(game, 'volume_of', lambda path, said=volume: said), \
+                    mock.patch.object(game.os, 'link', lambda *a: made.append(a)):
+                view = game.create_view(x4, self.root / 'lanes' / 'lobby1', junction=lambda *a: None, log=lambda text: None)
+            self.assertTrue((view / game.MARKER).is_file())
+        self.assertTrue(made)
+        other = OSError('[WinError 1] Incorrect function')
+        other.winerror = 1   # NTFS refuses like that too, under an old Wine: not a matter of the drive
+        with mock.patch.object(game, 'volume_of', lambda path: ('NTFS', 0)), \
+                mock.patch.object(game.os, 'link', side_effect=other), self.assertRaises(OSError) as raised:
+            game.create_view(x4, self.root / 'lanes' / 'lobby1', junction=lambda *a: None, log=lambda text: None)
+        self.assertIs(raised.exception, other)
 
     def test_the_folder_is_found_before_steam_is_asked(self):
         for name in ('session.py', 'lobby.py', 'netlobby.py'):
@@ -326,7 +374,7 @@ class Words(Case):
         self.assertIn("offers the host's version somewhere else too", hint)
         for text in (line, hint):   # other people's mods are not handed round
             self.assertNotIn('ask the host', text)
-            self.assertNotIn("Get this game's mods", text)
+            self.assertNotIn('Steam subscribes you', text)
 
 
 class Around(Case):

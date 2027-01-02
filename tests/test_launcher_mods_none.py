@@ -77,6 +77,12 @@ class NoModPicked(unittest.TestCase):
                     mine[key] = dlc_rows.sub('', mine[key])
             # a third one (26 Dec): a start that needs a DLC names it, for the Host form keeps that DLC on
             self.assertEqual([row.pop('dlc', None) for row in mine['host_starts']], [None, None, None, 'ego_dlc_split'])
+            # a fourth one (the owner, 1 Jan): the mod has another name, and our extension's head says it; its id is the old one
+            head = re.compile(r'(?<=<content id="x4_lan_lab") name="[^"]*" description="[^"]*" author="[^"]*"')
+            for tree in (mine, base):
+                named = [key for key, value in tree.items() if isinstance(value, str) and head.search(value)]
+                self.assertEqual(sorted(named), ['content_plain', 'content_story'])
+                tree.update({key: head.sub('', tree[key]) for key in named})
             for key in sorted(base):
                 with self.subTest(part=key):
                     self.assertEqual(mine[key], base[key])

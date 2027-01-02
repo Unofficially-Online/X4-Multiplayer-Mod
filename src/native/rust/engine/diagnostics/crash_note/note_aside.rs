@@ -1,5 +1,5 @@
 //! The rows of play for the note file (C's `crash_note_write`): put aside here, and the step watch's thread writes them,
-//! 250 ms later at most. `note_write` opens two files for a row and waits until each is on the disk. On a busy disk that
+//! 250 ms later at most. `note_write` opened two files for a row and waited until each was on the disk. On a busy disk that
 //! takes seconds, and whoever waits for the thread that writes stands as long: a pathing worker's row in the middle of
 //! its pass held the step for 2.5 to 5 s, and at 5 s the game ended for everybody (reason 23). MEASURED: seven such
 //! steps of three games, and a worker wrote a row in each. So no thread of the step opens, writes or flushes the file.
@@ -150,7 +150,7 @@ pub fn write_out() -> bool {
         let (length, over) = ASIDE.take(rows);
         if length != 0 {
             let begin = os::performance_counter();
-            note_write::write(&rows[..length]);
+            note_write::write_play(&rows[..length]);
             let late = ASIDE.late.swap(0, Relaxed);
             tell(length, os::performance_counter() - begin, over, late);
         }
@@ -185,7 +185,7 @@ fn tell(length: usize, ticks: i64, over: u32, late: u32) {
     row.append_text(" late=").append_uint(late).append_text("\r\n");
     let length = row.len();
     if length != 0 && length < buffer.len() {
-        note_write::write(&buffer[..length]);
+        note_write::write_play(&buffer[..length]);
     }
 }
 

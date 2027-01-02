@@ -264,6 +264,7 @@ extern void x4sown_fronts_off(uint64_t key, uint32_t gone, int32_t crosses);
 extern void x4sown_fronts_not(uint64_t key, uint32_t front, uint32_t behind, uint32_t why);
 extern void x4sown_glides_did(int32_t what); /* perf/sector_owner/glides.rs: OWN_SNAP_GLIDE_MADE and those behind it */
 extern void x4sown_crate_held(int32_t is_held); /* perf/sector_owner/with_a_drone.rs, from tows_of.h */
+extern void x4sown_tow_old(uint64_t ship, uint64_t thing, uint32_t what); /* perf/sector_owner/tows.rs, from tows_of.h */
 extern int32_t x4v3r_watches(void); /* perf/v3_register */
 extern void x4v3r_told(const uint64_t *runtimes, size_t count);
 #endif

@@ -46,10 +46,12 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import (awake, console, dlcs, extension, game, hangstacks, hoststarts, instance, joinchoice, linetest, loadguard,
-               loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog,
+from . import (awake, console, dlcs, extension, fardrive, game, hangstacks, hoststarts, instance, joinchoice, joinwords, linetest,
+               loadguard, loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere,
+               ownline, perflog,
                priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines,
                waitroom)
+from .modname import MOD_NAME
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -589,7 +591,7 @@ def session_start_files(view):
 
 
 MODS_NOTICE_S = 8   # GETMODS: the page says this long why X4 closes (Cancel keeps it)
-MODS_NOTICE = ('This X4 closes now. Your own X4 starts once, fetches the mods and closes again; then X4 Online comes '
+MODS_NOTICE = (f'This X4 closes now. Your own X4 starts once, fetches the mods and closes again; then {MOD_NAME} comes '
                'back here. It takes a few minutes.')
 START_FILES_RESTART = 'X4 restarts once to load this game\'s files'   # the page's line (restart_why) for the guard
 
@@ -1212,9 +1214,10 @@ class LobbyGame:
             self.log(f'lobby: before X4 starts: {steamwhy.row(steam_now)}')
         proc = subprocess.Popen(session.client_command(self.view, self.profile_id, self.lane, form.seed()),
                                 cwd=self.view, env=steam.client_environment(),
-                                startupinfo=session.no_activate_startup() if preview else None)
+                                startupinfo=session.no_activate_startup() if preview and os.name == 'nt' else None)
         self.spawned_at = time.monotonic()
         session.full_speed(proc)
+        fardrive.check(self.view, proc, self.log)
         if getattr(self.o, 'display', None) or preview:
             place_window(proc, self.o, keep_focus_away=preview)
         return proc
@@ -1564,14 +1567,14 @@ def chat_key_lines(o, profile_id, log):
 
 
 def own_chat_lines(o, profile_id, log):
-    """What this PC's own chat gets in the session config: the player's keys, and the word on X4's frame generation on
+    """What this PC's own chat gets in the session config: the player's keys, colour and names over ships, and the word on X4's frame generation on
     Linux (framegen)."""
-    from . import framegen
+    from . import chatlook, framegen
     try:
         told = framegen.chat_line(profile.profile_dir(profile_id), log=log)
     except (OSError, ValueError, SystemExit):
         told = ''
-    return chat_key_lines(o, profile_id, log) + told
+    return chat_key_lines(o, profile_id, log) + chatlook.config_lines() + told
 
 
 def sides_line(flow):
@@ -2090,7 +2093,7 @@ class LobbyBackend(netplay.Backend):
     def steam_play(self, on):
         setup = self.steam_setup()
         if setup is None or not setup.installed():
-            return 'Only an installed X4 Online changes how Steam starts X4.'
+            return f'Only an installed copy of {MOD_NAME} changes how Steam starts X4.'
         setup.want_play(on)
         return ('It takes effect once Steam is closed (the helper writes it then; Steam keeps that setting while it '
                 'runs).')
@@ -3623,7 +3626,7 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None, to_pa
     wait_s = INPLACE_MENU_WAIT_S if wait_s is None else wait_s
     folder = profile.profile_dir(lobby_game.profile_id)
     path = lobby_game.log_path
-    menu_state = TO_PAGE_STATE if to_page else INPLACE_PAGE_STATE
+    menu_state = TO_PAGE_STATE if to_page else joinwords.of(INPLACE_PAGE_STATE)
     with lobby_game.lock:
         start = log_size(path)
         already_at_start = (since is not None and log_find(path, MENU_AT_START_ROW, since) is not None)
@@ -3685,8 +3688,8 @@ def leaving_text(seconds, to_page=False):
     """The page's words while X4 leaves the ended game for its start menu (plain words for the player)."""
     if to_page:
         return (f'Returning to the Multiplayer page ({int(seconds)} s so far): this X4 stays open. Nothing to press.')
-    return (f'Resync: this X4 is leaving the game for its start menu ({int(seconds)} s so far). Then the continued game '
-            'loads in this X4, which stays open. Nothing to press.')
+    return joinwords.of(f'Resync: this X4 is leaving the game for its start menu ({int(seconds)} s so far). Then the continued '
+                        'game loads in this X4, which stays open. Nothing to press.')
 
 
 def leaving_state(seconds, to_page=False):
@@ -3695,7 +3698,8 @@ def leaving_state(seconds, to_page=False):
     text = leaving_text(seconds, to_page=to_page)
     if to_page:
         return lobby.state_text(time.time(), 'starting', [text])
-    return lobby.state_text(time.time(), 'starting', [text], resync={'phase': 'leaving', 'text': text, 'running': True})
+    return lobby.state_text(time.time(), 'starting', [text], resync={'phase': 'leaving', 'text': text, 'running': True,
+                                                                              **({'join': True} if joinwords.hot() else {})})
 
 
 def leave_stuck(path, start, waited):
@@ -4073,6 +4077,10 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
         except (SystemExit, OSError) as error:
             log(f'lobby: the profile was not collected: {error}')
         if lobby_game.view.exists():
+            gone = fardrive.gone(lobby_game.view)   # an external drive pulled out while X4 ran: the player hears it
+            if gone:
+                log(f'lobby: {gone}')
+                result.update(ended=gone, error=True)
             game.remove_view_unless_held(lobby_game.view, log)
         from . import hotjoin   # a drop-in game's join saves (about 200 MB each) are the master's now
         try:

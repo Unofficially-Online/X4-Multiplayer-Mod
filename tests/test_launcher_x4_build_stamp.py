@@ -44,7 +44,7 @@ class X4BuildStamp(unittest.TestCase):
         with self.assertRaises(netplay.JobFailed) as raised:
             steamplay.read_build(self.install)
         text = str(raised.exception)
-        self.assertIn('a version X4 Online does not know', text)
+        self.assertIn("a version Silver's Multiplayer Mod does not know", text)
         self.assertIn('let Steam update X4', text)
         self.assertNotIn('x4ls', text)
         self.assertNotIn('size', text)

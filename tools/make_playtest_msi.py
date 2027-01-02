@@ -2,7 +2,7 @@
 
 The .msi installs a kit folder for the current user, without administrator rights:
 
-  %LOCALAPPDATA%\\<name>\\        default kit folder (or any drive/folder chosen in the installer UI or INSTALLDIR=...)
+  %LOCALAPPDATA%\\<folder>\\      default kit folder (or any drive/folder chosen in the installer UI or INSTALLDIR=...)
   Desktop and Start menu          a shortcut "<name>" that runs PLAY.cmd
 
 A kit with a server and a bundled Python is installed for "Play in Steam" instead (lockstep/launcher/steamplay.py): the
@@ -15,22 +15,24 @@ Two kinds of kit, two products (a newer installer replaces an older one of the s
 - A playtest kit (tools/make_playtest_kit.py), "X4 Multiplayer Playtest". Built for a kit with a server and a bundled
   Python (make_playtest_kit.py --server ADDRESS --python-embed ZIP): the player installs, starts the shortcut and
   chooses Multiplayer, Join in X4's main menu. Nothing else is needed but X4.
-- A release kit (tools/make_release_kit.py, it has release.json), "X4 Online": always for "Play in Steam", so it needs
+- A release kit (tools/make_release_kit.py, it has release.json), "Silver's Multiplayer Mod" (until January 2027 "X4 Online",
+  which its folder and registry keys are still called: what a player has lies there; shortcuts of the old name are found
+  and replaced: old_names): always for "Play in Steam", so it needs
   its bundled Python (--python-embed). Its version is the release's number (--version 0.23.0, shown in Apps; the
   GitHub tag is v0.23.0), else it comes from release.json's build time. The kit must match its
   manifest and hold nothing private (make_release_kit.verify and private_files), or no installer is made. Its
   ready-made host sessions (make_release_kit.py --sessions, --prebuild-sessions: the manifest's files under sessions/)
-  are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "X4 Online" and
-  "X4 Online (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
-  "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)", in its own Permanent component so upgrades
+  are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "<name>" and
+  "<name> (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
+  "<name> (second window)"; on the desktop "<name>" (as "(play)", in its own Permanent component so upgrades
   update the shortcut in place and preserve Windows Explorer's icon position without recreating one the player deleted).
   When an install with a window ends, a window
-  of the launcher's own says the version (updated from which), where the X4 Online icon is, and offers "Start X4 Online
-  now" (through Explorer and the installed shortcut "X4 Online (installed)", helper.pyw --installed; a silent install
+  of the launcher's own says the version (updated from which), where the icon is, and offers "Start <name>
+  now" (through Explorer and the installed shortcut INSTALLED_WINDOW, helper.pyw --installed; a silent install
   shows nothing, and nothing starts X4 by itself). An uninstall (not an upgrade) also takes out what
-  X4 Online put into Steam (its library entry, X4's launch options put back; Steam is closed and started again for it),
-  the desktop shortcut, and the game views (helper.pyw --remove --uninstall). Start menu: "Remove X4 Online" and "X4 Online (repair Steam
-  Play)" (helper.pyw --fix-steam). An upgrade first sets the kept host sessions of the installed release aside
+  the mod put into Steam (its library entry, X4's launch options put back; Steam is closed and started again for it),
+  the desktop shortcut, and the game views (helper.pyw --remove --uninstall). Start menu: "Remove <name>" and "<name> (repair
+  Steam Play)" (helper.pyw --fix-steam). An upgrade first sets the kept host sessions of the installed release aside
   (KeepSessions: sessions\\host-* renamed host-*.kept, so that the old release's removal does not delete the ready-made
   ones it installed); the new helper takes back those of its own gate DLL (netkit.restore_kept_sessions) and removes
   the rest.
@@ -62,7 +64,9 @@ from typing import NamedTuple
 UPGRADE_CODE = '{5E0C2F1B-6A4D-4C8E-9B7F-3D2A1C0E9F84}'   # the same for every playtest kit: a new installer replaces the old one
 NAME = 'X4 Multiplayer Playtest'
 RELEASE_UPGRADE_CODE = '{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}'   # the same for every release; never a playtest kit's
-RELEASE_NAME = 'X4 Online'
+RELEASE_NAME = "Silver's Multiplayer Mod"   # what a player reads (src/lockstep/launcher/modname.py; brand.py compares them)
+RELEASE_OLD_NAMES = ('X4 Online',)          # ... and read until January 2027: shortcuts of those versions are called so
+RELEASE_FOLDER = 'X4 Online'                # the install folder: never another one, a player's saves and settings lie in it
 BS = chr(92)
 RUN_KEY = 'Software' + BS + 'Microsoft' + BS + 'Windows' + BS + 'CurrentVersion' + BS + 'Run'
 # HKCU: one value per installed kit, its install folder = its version (progresswin.VERSION_KEY reads it back)
@@ -88,7 +92,8 @@ MISSING_DIALOGS = ('ExitDialog',)   # omitted on purpose: ShowInstalled replaces
 
 class Product(NamedTuple):
     """What an installer is called and where it puts things."""
-    name: str               # the install folder, the Start menu entry, Apps
+    name: str               # what a player reads: the shortcuts, Apps, the installer's own windows
+    folder: str             # the install folder under %LOCALAPPDATA%
     upgrade_code: str
     manufacturer: str
     feature_title: str
@@ -100,6 +105,7 @@ class Product(NamedTuple):
     listed: frozenset = frozenset()   # a release's ready-made sessions: the manifest's files under sessions/, installed
     play_short_name: str = 'X4ONPLAY'  # ... of a release's "(play)" entry
     remove_short_name: str = 'X4ONREM'  # ... of the "Remove <name>" entry
+    old_names: tuple = ()   # names of older versions of the same product: their shortcuts give way to these
 
 
 def version_now(now=None):
@@ -110,10 +116,10 @@ def version_now(now=None):
 
 def release_version(text):
     """A release's version number MAJOR.MINOR.PATCH ('0.23.0'), or a hotfix's MAJOR.MINOR.PATCH.HOTFIX ('0.26.5.1'); a
-    leading 'v' is dropped; checked against the installer's limits (255.255.65535.65535). X4 Online counts
+    leading 'v' is dropped; checked against the installer's limits (255.255.65535.65535). The mod counts
     0.<release line>.<patch>: the release line rk23 is 0.23.0. A hotfix's fourth field is shown (Apps, the installed
     window) but Windows Installer compares only three: 0.26.5.1 is 0.26.5 to it. That is safe because the Upgrade row
-    has no upper bound (add_properties): every install replaces any other X4 Online, the same three fields included.
+    has no upper bound (add_properties): every install replaces any other version, the same three fields included.
     An experimental pre-release keeps its ending ('0.29.9.9-experimental') in the installer's comments; Windows Installer
     itself takes numbers alone (build), and the launcher reads the ending from the kit's release.json."""
     m = re.fullmatch(r'v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:\.(\d{1,5}))?(-experimental\d*)?', str(text).strip())
@@ -156,7 +162,7 @@ def playtest_product(kit, name):
     if not (kit / 'kit-manifest.json').is_file() or not (kit / 'PLAY.cmd').is_file():
         raise SystemExit(f'{kit} is not a kit with PLAY.cmd (tools/make_playtest_kit.py, an overlay without open slots)')
     manifest = json.loads((kit / 'kit-manifest.json').read_text(encoding='utf-8'))
-    product = Product(name=name or NAME, upgrade_code=UPGRADE_CODE, manufacturer='X4 lockstep playtest',
+    product = Product(name=name or NAME, folder=name or NAME, upgrade_code=UPGRADE_CODE, manufacturer='X4 lockstep playtest',
                       feature_title='The playtest kit', short_name='X4MPPLAY', second_short_name='X4MPSEC',
                       run_value='X4MultiplayerPlaytest', comments=f'kit {manifest["commit"][:12]}',
                       not_installed=NOT_INSTALLED, remove_short_name='X4MPREM')
@@ -187,20 +193,21 @@ def release_product(kit, name):
     found += [(path, why) for path in sorted(listed) if (why := tools.shipped_session_reason(kit, path))]
     if found:
         raise SystemExit(f'{kit} holds private files: ' + '; '.join(f'{path} ({why})' for path, why in found[:10]))
-    product = Product(name=name or RELEASE_NAME, upgrade_code=RELEASE_UPGRADE_CODE, manufacturer='X4 Online',
-                      feature_title='The X4 Online release', short_name='X4ONLINE', second_short_name='X4ONSEC',
-                      run_value='X4Online', comments=f'release {release["release"]}',
-                      not_installed=NOT_INSTALLED_RELEASE, listed=listed)
+    # --name (a test's own copy) is both its name and its folder, and it leaves a player's old shortcuts alone
+    product = Product(name=name or RELEASE_NAME, folder=name or RELEASE_FOLDER, upgrade_code=RELEASE_UPGRADE_CODE,
+                      manufacturer=RELEASE_NAME, feature_title='The release of the mod', short_name='X4ONLINE',
+                      second_short_name='X4ONSEC', run_value='X4Online', comments=f'release {release["release"]}',
+                      not_installed=NOT_INSTALLED_RELEASE, listed=listed, old_names=() if name else RELEASE_OLD_NAMES)
     return product, release
 
 
 KIT_PYTHON = 'KITPYTHON'                   # resolved path to the installed kit's python\pythonw.exe, when present
 KIT_PYTHON_SAVED = 'KITPYTHON_SAVED'       # AppSearch: pythonw.exe inside SAVED_INSTALLDIR (any drive/folder)
-KIT_PYTHON_DEFAULT = 'KITPYTHON_DEFAULT'   # AppSearch: fallback in %LOCALAPPDATA%\<name>\python (v0.28.14 and older)
+KIT_PYTHON_DEFAULT = 'KITPYTHON_DEFAULT'   # AppSearch: fallback in %LOCALAPPDATA%\<folder>\python (v0.28.14 and older)
 SAVED_INSTALLDIR = 'SAVED_INSTALLDIR'      # AppSearch: remembered INSTALLDIR from HKCU INSTALL_DIR_KEY
 
 
-def stop_code(name=''):
+def stop_code():
     """StopRunning's Python, run by the installed kit's own pythonw.exe (python -c): it ends every process of the kit
     folder (on any drive or custom folder name): first politely (the installed helper's own --stop, waited for up to
     45 s), then every process whose EXECUTABLE lies in the kit folder (never by name or command line: 9 Dec, a match by
@@ -212,14 +219,12 @@ def stop_code(name=''):
     quotes. Only the standard library and ctypes, from Python 3.8 on: the Python of the OLD kit runs it (0.26.5.9 and
     older ship embedded 3.12 with _ctypes). The kit folder is the one two levels above that pythonw, verified to hold
     both helper.pyw and kit-manifest.json: anything else ends nothing."""
-    if name and any(ch in name for ch in '\'"[]{}\\'):
-        raise ValueError(f'a product name StopRunning cannot carry: {name!r}')
     return ';'.join((
         'import os,sys,time,ctypes as c,subprocess as s,itertools as t',
         'd=os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))',
         "h=os.path.join(d,'helper.pyw')",
         "ok=os.path.isfile(h) and os.path.isfile(os.path.join(d,'kit-manifest.json'))",
-        # the helper's own --stop first (it ends its X4 Online parts in order); polled, so no exception path
+        # the helper's own --stop first (it ends its parts in order); polled, so no exception path
         "w=ok and s.Popen((sys.executable,h,'--stop'),cwd=d)",
         'any(w.poll() is not None or time.sleep(0.5) for i in range(90)) if w else 0',
         "r=os.path.normcase(d)+os.sep if ok else '|'",         # '|' starts no path: nothing matches
@@ -241,22 +246,24 @@ def stop_code(name=''):
     ))
 
 
-def stop_command(name):
+def stop_command():
     """StopRunning's command line: the installed kit's own pythonw.exe (found by AppSearch, KITPYTHON) runs stop_code.
     It runs before InstallValidate in an install, an upgrade and an uninstall, so Windows finds no file of the kit in
     use: no "files in use" question, no Restart Manager closing Python. No kit Python on disk: nothing of a kit can run,
     and the action (condition KITPYTHON) does not start at all, as in a first install. No PowerShell, no script host,
     no hidden window, nothing encoded: the whole program is readable in the MSI's CustomAction table."""
-    return '"[' + KIT_PYTHON + ']" -c "' + stop_code(name) + '"'
+    return '"[' + KIT_PYTHON + ']" -c "' + stop_code() + '"'
 
 
 def confirm_uninstall_code(name):
     """ConfirmUninstall's Python (run by KITPYTHON on interactive, non-upgrade uninstalls): shows a native Windows
     MessageBox with 'No' as the default button (MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 = 0x134). If the user clicks
     anything other than Yes (IDYES = 6), exits 1 so Windows Installer aborts the uninstall before StopRunning or
-    InstallValidate touches the installation. Plain readable text; MSI formatted string (no [ ] { } or double quotes)."""
-    if any(ch in name for ch in '\'"[]{}\\'):
+    InstallValidate touches the installation. Plain readable text; MSI formatted string (no [ ] { } or double quotes). An
+    apostrophe in the name would end the Python text around it: it is written as \\x27 there."""
+    if any(ch in name for ch in '"[]{}\\'):
         raise ValueError(f'a product name ConfirmUninstall cannot carry: {name!r}')
+    name = name.replace("'", BS + 'x27')
     msg = (
         f'Are you sure you want to uninstall {name}?\\n\\n'
         f'To launch or update {name} instead, click No.\\n'
@@ -284,10 +291,11 @@ def add_kit_python_search(msilib, db, product, helper=True, release_kit=False):
     1. Reads SAVED_INSTALLDIR from HKCU INSTALL_DIR_KEY (RegLocator type 0: verifies the directory still exists on disk
        and appends a trailing separator, so an unplugged drive falls back cleanly to %LOCALAPPDATA%\\<name>).
     2. When helper is bundled, searches for python\\pythonw.exe inside SAVED_INSTALLDIR first (KITPYTHON_SAVED) and
-       falls back to %LOCALAPPDATA%\\<name>\\python\\pythonw.exe (KITPYTHON_DEFAULT, upgrades from v0.28.14 and older).
+       falls back to %LOCALAPPDATA%\\<folder>\\python\\pythonw.exe (KITPYTHON_DEFAULT, upgrades from v0.28.14 and older).
     3. For release kits, checks whether [DesktopFolder]<name>.lnk exists before RemoveExistingProducts runs
        (DESKTOP_SHORTCUT_EXISTS) so upgrades update an existing desktop icon in place without recreating one the player
-       intentionally deleted."""
+       intentionally deleted. An icon with an older version's name (product.old_names) counts as well: one search each, all
+       for the one property, which Windows Installer sets when any of them finds its file."""
     msilib.add_data(db, 'RegLocator', [('SavedInstallDir', 1, INSTALL_DIR_KEY, product.run_value, 0)])
     msilib.add_data(db, 'AppSearch', [(SAVED_INSTALLDIR, 'SavedInstallDir')])
     if helper:
@@ -297,17 +305,19 @@ def add_kit_python_search(msilib, db, product, helper=True, release_kit=False):
         ]
         locators = [
             ('KitPythonSaved', 'SavedInstallDir', 'python', 0),
-            ('KitPythonDefault', None, '[LocalAppDataFolder]' + product.name + BS + 'python', 0),
+            ('KitPythonDefault', None, '[LocalAppDataFolder]' + product.folder + BS + 'python', 0),
         ]
         searches = [
             (KIT_PYTHON_SAVED, 'KitPythonSaved'),
             (KIT_PYTHON_DEFAULT, 'KitPythonDefault'),
         ]
         if release_kit:
-            signatures.append(('DesktopShortcutFile', product.short_name + '.lnk|' + product.name + '.lnk',
-                               None, None, None, None, None, None, None))
-            locators.append(('DesktopShortcutFile', None, '[DesktopFolder]', 0))
-            searches.append((DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFile'))
+            for index, name in enumerate((product.name, *product.old_names)):
+                signature = 'DesktopShortcutFile' + (f'Old{index}' if index else '')
+                signatures.append((signature, product.short_name + '.lnk|' + name + '.lnk',
+                                   None, None, None, None, None, None, None))
+                locators.append((signature, None, '[DesktopFolder]', 0))
+                searches.append((DESKTOP_SHORTCUT_EXISTS, signature))
         msilib.add_data(db, 'Signature', signatures)
         msilib.add_data(db, 'DrLocator', locators)
         msilib.add_data(db, 'AppSearch', searches)
@@ -414,7 +424,7 @@ def add_ui(msilib, text_tables, db):
     # 2. BrowseDlg: native drive/volume dropdown + folder tree + Up / New Folder (text buttons, no Binary icons)
     b = msilib.Dialog(db, 'BrowseDlg', 50, 50, 370, 270, 1 | 2, 'Change Destination Folder', 'PathEdit', 'OK', 'Cancel')
     b.text('Title', 15, 10, 340, 18, txt, r'{\DlgTitleFont}Change Destination Folder')
-    b.text('Description', 15, 28, 340, 16, txt, 'Browse to the drive and folder where you want to install [ProductName].')
+    b.text('Description', 15, 28, 340, 16, txt, 'Choose the drive and folder for [ProductName].')
     b.line('BannerLine', 0, 46, 370, 0)
     b.text('ComboLabel', 15, 58, 55, 14, txt, '&Look in:')
     b.control('DirectoryCombo', 'DirectoryCombo', 72, 55, 178, 80, combo_attr, '_BrowseProperty', None, 'Up', None)
@@ -491,7 +501,7 @@ def add_ui(msilib, text_tables, db):
 
     # 8. FatalError (-3) and UserExit (-2)
     fe = msilib.Dialog(db, 'FatalError', 50, 50, 340, 135, 1 | 2 | 4, '[ProductName] Setup', 'Finish', 'Finish', 'Finish')
-    fe.text('Title', 15, 12, 310, 20, txt, r'{\DlgTitleFont}[ProductName] Setup Ended Prematurely')
+    fe.text('Title', 15, 12, 310, 20, txt, r'{\DlgTitleFont}Setup Ended Prematurely')   # one line, and the window's title says whose
     fe.text('Description', 15, 40, 310, 44, txt,
             '[ProductName] setup ended prematurely because of an error. Your system has not been modified. '
             'To install this program at a later time, run the installer again.')
@@ -524,7 +534,7 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
         if table == 'InstallExecuteSequence':
             # An older kit is removed inside the new install's transaction (after InstallInitialize): its removal stops
             # its helper and takes its menu extension out, and when the new install fails, Windows puts the old kit
-            # back. (Before 0.23.1 it was removed first and on its own: a failed install then left no X4 Online at all,
+            # back. (Before 0.23.1 it was removed first and on its own: a failed install then left nothing of the mod at all,
             # and X4's Steam Play pointing into a folder that was gone.)
             rows = [(action, condition, 1510 if action == 'RemoveExistingProducts' else number)
                     for action, condition, number in rows]
@@ -545,9 +555,9 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
                 # InstallValidate keeps PerfAfterKeep - PerfAfterStop measuring only KeepSessions, not file costing.
                 rows += [('KeepSessions', f'OLDPRODUCTS AND NOT REMOVE AND {KIT_PYTHON}', KEEP_SESSIONS_SEQUENCE),
                          ('PerfAfterKeep', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE + 2)]
-                # an upgrade's removal only stops the old helper; a real uninstall also takes X4 Online out of Steam and
-                # removes the game views. The last step of an install shows the launcher's own window "X4 Online is
-                # installed" (the version, where the icon is, a "Start X4 Online now" button): whenever the install
+                # an upgrade's removal only stops the old helper; a real uninstall also takes the mod out of Steam and
+                # removes the game views. The last step of an install shows the launcher's own window "<name> is
+                # installed" (the version, where the icon is, a "Start <name> now" button): whenever the install
                 # has a UI at all (UILevel 3 and up: basic UI /qb is 3, full UI is 5). A silent install
                 # (msiexec /qn: UILevel 2) shows nothing, and nothing starts X4 by itself.
                 rows += [('StopHelper', 'REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 1600),
@@ -563,11 +573,12 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
         msilib.add_data(db, table, rows)
 
 
-INSTALLED_WINDOW = 'X4 Online (installed)'   # the installed shortcut the last step of an install opens (helper.pyw --installed)
+# Two shortcuts in the install folder itself: the programs open them by these names (nobody else sees them), so they stay.
+INSTALLED_WINDOW = 'X4 Online (installed)'   # the one the last step of an install opens (helper.pyw --installed)
 SHOW_INSTALLED_CONDITION = 'NOT REMOVE AND UILevel > 2'   # any install with a window (basic UI is 3), never a silent one
 # helper.pyw --installed's arguments: this version and the older product an upgrade replaced (empty for a first install)
 INSTALLED_ARGUMENTS = '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'
-HELPER_ONLY = 'X4 Online (helper)'   # the installed shortcut that starts a release's helper alone (steamplay.helper_shortcut)
+HELPER_ONLY = 'X4 Online (helper)'   # the one that starts a release's helper alone (steamplay.helper_shortcut)
 KEEP_SESSIONS_SEQUENCE = 1396   # right after StopRunning (1390) / PerfAfterStop (1395), before InstallValidate (1400) and RemoveExistingProducts (1510)
 # KeepSessions' Python, run by the installed (older) release's own pythonw.exe (KITPYTHON): every sessions\host-*
 # folder in SAVED_INSTALLDIR, INSTALLDIR, or KITPYTHON's own kit root is atomically renamed host-*.kept in-place
@@ -612,7 +623,7 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
         ('PerfAfterFiles', 51, 'PERF_FILES', '[Time]'),
         # Type 34 (no 0x40): synchronous + check exit code, so clicking No (exit 1) cancels the uninstall cleanly.
         ('ConfirmUninstall', 34, 'LocalAppDataFolder', confirm_uninstall_command(product.name)),
-        ('StopRunning', 34 | 0x40, 'LocalAppDataFolder', stop_command(product.name)),   # waits; result does not matter
+        ('StopRunning', 34 | 0x40, 'LocalAppDataFolder', stop_command()),   # waits; result does not matter
         ('StopHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove'),    # waits for it; its result does not matter
         ('RecordInstallPerf', 34 | 0x40, 'INSTALLDIR', record_install_perf_command(run_helper, file_count)),
         # Started and left running, through Explorer and an installed shortcut: what the installer starts itself
@@ -628,7 +639,7 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
             ('PerfAfterKeep', 51, 'PERF_KEEP', '[Time]'),
             # --ui: a silent removal (msiexec /qn) shows no message box when Steam cannot be closed
             ('UninstallHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove --uninstall --ui [UILevel]'),
-            # the window "X4 Online is installed", as the installer's last step: through Explorer and an installed
+            # the window "<name> is installed", as the installer's last step: through Explorer and an installed
             # shortcut, so that neither the window nor the X4 its button starts is a child of the installer (the
             # redirection guard, as StartHelper)
             ('ShowInstalled', 34 | 0xC0, 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]' + INSTALLED_WINDOW + '.lnk"'),
@@ -666,11 +677,29 @@ def add_properties(msilib, db, product):
     summary.Persist()
 
 
+REMOVE_ON_INSTALL = 1   # RemoveFile.InstallMode: when the component is installed (2, with its removal: drop_legacy_pyc_removals)
+
+
+def old_shortcuts(product, component):
+    """RemoveFile rows that take away the shortcuts an older version made under its name (product.old_names): the desktop's
+    with the component that makes the new one, the Start menu's with the kit's."""
+    rows = []
+    for index, old in enumerate(product.old_names, 1):
+        rows.append((f'OldDesktop{index}', DESKTOP_SHORTCUT_COMPONENT, f'{product.short_name}.lnk|{old}.lnk', 'DesktopFolder',
+                     REMOVE_ON_INSTALL))
+        for key, short, name in (('Helper', product.short_name, old), ('Play', product.play_short_name, f'{old} (play)'),
+                                 ('Second', product.second_short_name, f'{old} (second window)'),
+                                 ('Fix', 'X4ONFIX', f'{old} (repair Steam Play)'),
+                                 ('Remove', product.remove_short_name, f'Remove {old}')):
+            rows.append((f'Old{key}Menu{index}', component, f'{short}.lnk|{name}.lnk', 'ProgramMenuFolder', REMOVE_ON_INSTALL))
+    return rows
+
+
 def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release_kit=False):
     msilib.add_data(db, 'Directory', [('DesktopFolder', 'TARGETDIR', 'Desktop'), ('ProgramMenuFolder', 'TARGETDIR', 'Programs')])
     short = product.short_name + '|' + product.name
     pythonw = '[INSTALLDIR]python' + BS + 'pythonw.exe'
-    # "Remove X4 Online": the same removal as Settings, Apps (msiexec /x of this product)
+    # "Remove <name>": the same removal as Settings, Apps (msiexec /x of this product)
     msilib.add_data(db, 'Shortcut', [
         ('RemoveMenu', 'ProgramMenuFolder', product.remove_short_name + '|Remove ' + product.name, install.component,
          '[SystemFolder]msiexec.exe', '/x [ProductCode]', 'Uninstall ' + product.name, None, None, None, 1, None)])
@@ -678,7 +707,7 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
         msilib.add_data(db, 'Shortcut', [
             ('FixSteamMenu', 'ProgramMenuFolder', 'X4ONFIX|' + product.name + ' (repair Steam Play)', install.component,
              pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam',
-             "X4's Play in Steam starts X4 again; X4 Online leaves the Steam library", None, None, None, 1, 'INSTALLDIR')])
+             "X4's Play in Steam starts X4 again; the mod leaves the Steam library", None, None, None, 1, 'INSTALLDIR')])
     # Remember chosen INSTALLDIR per product (product.run_value) so upgrades and uninstalls find custom drives/folders
     msilib.add_data(db, 'Registry', [('InstallDir', 1, INSTALL_DIR_KEY, product.run_value, '[INSTALLDIR]', install.component)])
     if helper:   # the player presses Play in Steam; the helper starts with Windows, and from the Start menu when it was ended
@@ -688,8 +717,8 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                                          # the install folder is the value's name, so a dev tree finds none
                                          ('KitVersion', 1, KIT_VERSION_KEY, '[INSTALLDIR]', '[ProductVersion]',
                                           install.component)])
-        # A release's "X4 Online" in the Start menu opens X4 as the desktop's does: as the helper alone it did nothing, for the
-        # helper runs since the log-in (31 Dec: a player's X4 had crashed, and X4 Online "did not start again").
+        # A release's "<name>" in the Start menu opens X4 as the desktop's does: as the helper alone it did nothing, for the
+        # helper runs since the log-in (31 Dec: a player's X4 had crashed, and the mod "did not start again").
         msilib.add_data(db, 'Shortcut', [
             ('HelperMenu', 'ProgramMenuFolder', short, install.component, pythonw,
              '"[INSTALLDIR]helper.pyw"' + (' --play' if release_kit else ''),
@@ -698,12 +727,16 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
         if release_kit:   # X4 in its multiplayer profile on the Multiplayer page: host or join there without a restart
             play = '"[INSTALLDIR]helper.pyw" --play'
             # Dedicated Permanent component with a stable ComponentId and HKCU Registry KeyPath so an upgrade's
-            # early RemoveExistingProducts (1510) leaves Desktop\X4 Online.lnk on disk and CreateShortcuts updates it
+            # early RemoveExistingProducts (1510) leaves Desktop\<name>.lnk on disk and CreateShortcuts updates it
             # in place (preserving Explorer's icon position and refreshing the target if INSTALLDIR changed).
             # Conditioned on NOT OLDPRODUCTS OR DESKTOP_SHORTCUT_EXISTS so upgrades do not resurrect a shortcut the
             # player intentionally deleted. Real non-upgrade uninstalls remove the shortcut via UninstallHelper
             # (helper.pyw --remove --uninstall). Non-release PlayDesktop (no helper.pyw / no UninstallHelper) stays in
             # install.component so standard MSI uninstall can still remove it without a script-host custom action.
+            # The icon of a version with an old name stays on disk the same way. RemoveFiles (3500) takes it away where
+            # this component is installed, so only together with making the new one (4500): one icon, never two, and none
+            # for a player who deleted it. The old Start menu entries go with the old product's own removal; the same
+            # rows for them are for an old removal that broke off.
             desktop_attrs = COMPONENT_PERMANENT | COMPONENT_REGISTRY_KEYPATH | (COMPONENT_64BIT if msilib.AMD64 else 0)
             msilib.add_data(db, 'Component', [
                 (DESKTOP_SHORTCUT_COMPONENT, DESKTOP_SHORTCUT_COMPONENT_ID, 'DesktopFolder',
@@ -714,6 +747,7 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                 (DESKTOP_SHORTCUT_KEY_ID, 1, DESKTOP_SHORTCUT_KEY, product.run_value, '[INSTALLDIR]',
                  DESKTOP_SHORTCUT_COMPONENT),
             ])
+            msilib.add_data(db, 'RemoveFile', old_shortcuts(product, install.component))
             msilib.add_data(db, 'Shortcut', [
                 ('PlayProfileMenu', 'ProgramMenuFolder', product.play_short_name + '|' + product.name + ' (play)',
                  install.component, pythonw, play, 'X4 in its multiplayer profile, on the Multiplayer page', None, None,
@@ -724,7 +758,7 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                  '"[INSTALLDIR]helper.pyw" --quiet', 'The helper behind Play in Steam, when the installer finishes',
                  None, None, None, 1, 'INSTALLDIR'),
                 ('InstalledWindow', 'INSTALLDIR', 'X4INST|' + INSTALLED_WINDOW, install.component, pythonw,
-                 INSTALLED_ARGUMENTS, 'The window that says X4 Online is installed, when the installer finishes',
+                 INSTALLED_ARGUMENTS, 'The window that says the mod is installed, when the installer finishes',
                  None, None, None, 1, 'INSTALLDIR')])
         if (kit / 'second.pyw').is_file():   # a second player on the same PC (Steam starts only one X4)
             msilib.add_data(db, 'Shortcut', [
@@ -739,7 +773,7 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
 
 
 def add_icon(msilib, db):
-    """Our own picture on every shortcut that opens X4 Online, and in Windows' list of installed apps (until 1 Jan 2027 they
+    """Our own picture on every shortcut that opens the mod, and in Windows' list of installed apps (until 1 Jan 2027 they
     showed Python's, for pythonw.exe is what they start). Windows Installer keeps the picture beside the product's own
     files and writes the shortcuts anew on an upgrade, so one of an older version gets it too. "Remove ..." keeps the
     picture of Windows Installer, which it starts."""
@@ -817,7 +851,7 @@ def build(kit, out, name=None, version=None):
     feature.set_current()
     root = msilib.Directory(db, cab, None, str(kit), 'TARGETDIR', 'SourceDir')
     local = msilib.Directory(db, cab, root, '', 'LocalAppDataFolder', 'LocalAppDataFolder')
-    install = msilib.Directory(db, cab, local, '', 'INSTALLDIR', f'{product.short_name}|{product.name}')
+    install = msilib.Directory(db, cab, local, '', 'INSTALLDIR', f'{product.short_name}|{product.folder}')
     files = 0
     folders = []   # (directory, relative path, holds .py files)
 
@@ -861,9 +895,10 @@ def main(argv=None):
     p.add_argument('--kit', required=True,
                    help='a kit folder: make_playtest_kit.py (best with --server and --python-embed) or make_release_kit.py')
     p.add_argument('--out', required=True, metavar='FILE.msi')
-    p.add_argument('--name', help=f'the folder and shortcut name (default "{NAME}", a release kit "{RELEASE_NAME}")')
+    p.add_argument('--name', help=f'the folder and shortcut name of a test\'s own copy (default "{NAME}"; a release kit '
+                                  f'"{RELEASE_NAME}", in the folder "{RELEASE_FOLDER}")')
     p.add_argument('--version', metavar='X.Y.Z[.W]',
-                   help='the version number of a release, shown in Apps (X4 Online counts 0.<release line>.<patch>, '
+                   help='the version number of a release, shown in Apps (the mod counts 0.<release line>.<patch>, '
                         'a hotfix 0.<release line>.<patch>.<hotfix>; the GitHub tag is v<version>); default: the build '
                         'time of the kit')
     args = p.parse_args(argv)

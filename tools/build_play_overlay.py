@@ -14,7 +14,7 @@ Then: python tools/x4ls.py play --overlay DIR --snapshot SAVE (docs/PLAYTEST.md)
 The plans (--set native_gate_ui_replay_script=...): every canonical op (a fixture, K.CANONICAL) must be in every client's
 plan at the same tick with the same arguments, or nothing is built (tools/dev/native_gate_ui_replay_plans.py).
 
-Periodic saves default to 15 minutes. Use --save-every MINUTES to change the interval or 0 to disable them.
+Periodic saves default to 20 minutes. Use --save-every MINUTES to change the interval or 0 to disable them.
 Every client saves the world at the same tick boundaries and plays on (native_gate_save_every,
 session/periodic_save.h). x4ls play collects the files in RUN/saves so a desync can be reproduced from a recent save.
 Mixed-platform sessions disable these saves because the save itself changes the world and only Windows clients would
@@ -59,7 +59,7 @@ TICK_MAX = 8388607    # pilot window bound (players/input/pilot_inputs.h PILOT_T
 # (native_gate_milestones). LoadGame: a load of one client is no part of a session (said once in game).
 PLAY_LUA_BLOCK = ('Pause', 'Unpause', 'SaveGame', 'LoadGame')
 # Every client waits for the slowest save. Space out those pauses in new Windows sessions without open slots.
-SAVE_EVERY_MINUTES = 15
+SAVE_EVERY_MINUTES = 20   # autosavechoice.DEFAULT
 # Play mode keeps the world hash in every digest (desyncs are still found) but writes no per-object world pages: a capture
 # is about 120 MB of WORLD_OBJECT rows per client (smoke 8 Nov: 238 of 280 MB after 2 minutes). x4ls triage asks for
 # pages of its window again (native_gate_world_pages_window).
@@ -977,7 +977,8 @@ def main(argv=None):
               'lua_block': args.lua_block, 'set': list(args.set), 'open': opened, 'rejoin': rejoined, 'join_mode': args.join_mode,
               'window': [WINDOW_START, end], 'gate_dll_sha': sha256(primary_out),
               'snapshot_sha': snap_sha, 'session': session_data, 'mixed_platform': mixed_platform,
-              'save_every': save_ticks / (60 * TICK_HZ)}
+              'save_every': save_ticks / (60 * TICK_HZ),
+              'save_every_known': True}   # autosavechoice.MARK: these minutes are this game's own, no older release's default
     if (out / 'native/libx4lan_gate_64.so').is_file():
         recipe['gate_so_sha'] = sha256(out / 'native/libx4lan_gate_64.so')
     if rule:

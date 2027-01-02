@@ -17,7 +17,7 @@ Everybody goes through one save and one load, so it is not done for each friend 
   read it: NOW_S.
 
 A Door decides that and says it to three readers: the host's X4 (view: 'say' is the number of the chat line, 'press' the number
-of the press, which is the host's own Resync: native_gate_chat.lua M.room_news), the host's page (view), and the friends in the
+of the press, which goes by a Resync's own steps: native_gate_chat.lua M.room_news; on the screen it is a Hotjoin, joinwords.py), the host's page (view), and the friends in the
 room (WaitRoom.say). Whoever is taken is told by the last word before the room goes (WaitRoom.take): the others in the room wait
 for the next one.
 
@@ -26,7 +26,7 @@ himself again: the first friend who is ready goes straight into the running game
 reload before he plays or is gone."""
 import time
 
-from . import failedjoin
+from . import failedjoin, joinwords
 
 SAY_S = 15            # the chat line stands this long before the save
 PAUSE_S = 300         # this long after a reload that did not hold there is no other one by itself
@@ -42,13 +42,6 @@ TOLD_S = 60           # a line stands this long in the state: this X4 reads it e
 OUT_TOLD_S = 10       # one who is kept out for a while has so long to hear it before he is sent away (netplay.LOBBY_CROWDED_S)
 OUT_S = 60            # whom the host removed from the running game does not come back by himself at once
 REST = ('play', 'off', 'failed', 'cancelled', 'flagged')   # rejoin.Watch.phase while no resync is under way
-
-
-def names_of(friends):
-    names = [one['name'] or 'a friend' for one in friends]
-    if len(names) > 2:
-        return f'{len(names)} friends'
-    return ' and '.join(names)
 
 
 class Door:
@@ -120,7 +113,7 @@ class Door:
         self.no = True
         self.log('waiting room: this game cannot be saved while it runs: nobody is let in by itself')
         if self.said:
-            self.tell(self.clock() if now is None else now, 'cannot let anybody in: this game makes no saves while it runs.')
+            self.tell(self.clock() if now is None else now, 'Hotjoin: not possible, this game makes no saves while it runs.')
         self.start_over(0.0)
 
     def plays_here(self, keys):
@@ -134,6 +127,10 @@ class Door:
     def waits(self):
         """Whether somebody is ready who may come in: a press now is for him too (rejoin.Watch.join_possible)."""
         return not self.no and not self.alone and any(self.may(one) for one in self.friends)
+
+    def names(self):
+        """The names of those a reload now takes along (joinwords.begins); None: nobody."""
+        return [one['name'] for one in self.friends if self.may(one)] or None
 
     # ---- the session's loop ----
     def look(self, phase, playing):
@@ -161,7 +158,7 @@ class Door:
             pass
         elif not coming or self.alone:
             if self.said:
-                self.tell(now, 'does not reload the game: nobody has to wait for it any more.')
+                self.tell(now, 'Hotjoin: called off, the game goes on.')
             self.start_over(self.not_before)
         else:
             self.wait(now, coming, playing)
@@ -216,8 +213,7 @@ class Door:
         if not self.said and self.due - now <= SAY_S:
             self.said = True
             left = max(1, round(self.due - now))
-            self.tell(now, f'lets {names_of(coming)} in: ' + (f'in {left} s' if left > NOW_S else 'now')
-                      + ' the game is saved and loaded again for everybody, about 2 minutes.')
+            self.tell(now, joinwords.line(one['name'] for one in coming)[:-1] + (f' in {left} s.' if left > NOW_S else ' now.'))
         if self.pressed is not None:
             if now - self.pressed > PRESS_WAIT_S:
                 self.log(f'waiting room: this X4 did not begin the resync: asked again in {PRESS_AGAIN_S} s')

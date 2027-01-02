@@ -1,5 +1,5 @@
 #!/bin/bash
-# X4 Online server on a Mac, in the CrossOver bottle that holds X4. NOBODY HAS RUN THIS ON A MAC YET.
+# Silver's Multiplayer Mod: a server on a Mac, in the CrossOver bottle that holds X4. NOBODY HAS RUN THIS ON A MAC YET.
 #   bash server-mac.command [start|stop|fresh|settings|new] [--bottle NAME] [--crossover /path/CrossOver.app]
 # It copies the server into the bottle (C:\X4-Online-Server) and starts it there. Our stand-in for the graphics driver is used by
 # the server's X4 alone: MoltenVK is not needed. CrossOver, the bottle's settings and X4's files stay as they are.

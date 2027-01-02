@@ -152,9 +152,31 @@ function M.drawn(k,name)
  if S and S.shown then return S.shown(k,name) end
  return name or S and S.name_of(k) or K.default_name(k)
 end
+-- The host's line before everybody reloads because a friend joins (letin.py; the owner, 2 Jan 2027: not Resync, Hotjoin). Every
+-- player's chat hears it at the same step, and that tells this PC what the reload behind it is for (M.join_said): the relay's
+-- word for both is the same. Its launcher is told by the RESYNC_WORD row (joinwords.py), without the name.
+M.JOIN_HEAD='Hotjoin: '
+M.JOIN_LINE='^Hotjoin: (.+) joining, the game reloads for everybody'   -- 'Tom is', 'Tom and Ann are' (joinwords.line)
+M.JOIN_SAID_S=600   -- the save may wait for it that long: player 1 in the suit, a call (letin.SUIT_S, PRESS_WAIT_S)
+function M.is_join_line(e)
+ if e.kind~='me' or type(e.text)~='string' or e.text:sub(1,#M.JOIN_HEAD)~=M.JOIN_HEAD then return false end
+ local rs=X4LAN_RESYNC_UI
+ local ok,s=pcall(function() return rs.state() end)
+ return not (ok and type(s)=='table' and tonumber(s.slot) and tonumber(s.slot)~=tonumber(e.slot))   -- (the host's alone)
+end
+function M.join_line(e)
+ local who=e.text:match(M.JOIN_LINE)
+ if who or not e.text:find('the game waits until',1,true) then M.join_who,M.join_at=who,who and M.now() or nil end   -- (called off: nobody)
+ log('JOIN_LINE slot='..tostring(e.slot)..' on='..tostring(who~=nil)..' tick='..tostring(e.tick))
+end
+function M.join_said()
+ local at,now=M.join_at,M.now()
+ return at and now>=at and now-at<M.JOIN_SAID_S and M.join_who or nil
+end
 local function line_of(e)
  local name={M.drawn(e.slot,e.name),slot_color(e.slot)}
  if e.kind=='say' then return {segments={name,{': '..e.text,'text_normal'}},color='text_normal'} end
+ if M.is_join_line(e) then return {segments={{e.text,'text_warning'}},color='text_warning'} end   -- (the game's word, not the host's)
  if e.kind=='me' then return {segments={{'* ','text_normal'},name,{' '..e.text,'text_normal'}},color='text_normal'} end
  if e.kind=='name' and K and e.text==K.default_name(e.slot) then   -- a player's name told at the start (M.start)
   return {segments={{e.name,name[2]},{' is player '..tostring(e.slot)..'.','text_lowlight'}},color='text_lowlight'}
@@ -229,6 +251,7 @@ function M.on_entry(e,restored)
  if e.kind=='home' then return M.seat_home(e) end
  if not restored then
   if e.kind=='me' and type(e.text)=='string' and e.text:sub(1,#M.RESTART_ME)==M.RESTART_ME then M.restart_line(e) end
+  if M.is_join_line(e) then M.join_line(e) end
   if e.kind=='respawn' and M.gate and type(M.gate.pilot_death_respawn)=='function' and type(e.tick)=='number' then
    local ok,res=pcall(M.gate.pilot_death_respawn,e.slot,e.tick+1)
    log('CHAT_RESPAWN tick='..tostring(e.tick)..' slot='..tostring(e.slot)..' ok='..tostring(ok)..' accepted='..tostring(res))
@@ -366,7 +389,9 @@ function M.tell_color()
  if not M.codes then return end
  local saved=X4LAN_CHAT_SAVED
  local had=M.cfg.native_gate_chat_again==true and K.color_named(M.SLOT_COLORS,saved.color_now) and '+'..saved.color_now
- local ask=had or K.color_named(M.SLOT_COLORS,saved.color) and '?'..saved.color or nil
+ -- the settings page's word comes before an earlier /color of this profile (chatlook.py)
+ local own=K.color_named(M.SLOT_COLORS,M.cfg.native_gate_chat_color) and M.cfg.native_gate_chat_color or saved.color
+ local ask=had or K.color_named(M.SLOT_COLORS,own) and '?'..own or nil
  if not had then saved.color_now=M.color_of(M.slot).name end
  local told,why
  if ask then told,why=M.section.say('color',ask,M.name) end
@@ -405,7 +430,9 @@ end
 -- resync.text, e.g. 'this X4 is leaving the game for its start menu (40 s so far)'), else the short answer.
 function M.under_way(s)
  local text=type(s)=='table' and type(s.text)=='string' and s.text or ''
- return text~='' and ('A resync is under way already. '..text) or 'A resync is under way already.'
+ local now='A resync is under way already.'
+ if type(X4LAN_JOIN_SAYS)=='function' then now=X4LAN_JOIN_SAYS(now) end
+ return text~='' and (now..' '..text) or now
 end
 -- A headless server hosts this game (the session's recipe names its slot, the same on every PC) and this is a player's PC.
 function M.at_server()
@@ -1815,8 +1842,8 @@ function M.poll_lobby()
  M.save_told=words~=nil
 end
 -- The safe way to join (letin.py; only the host's launcher sets state.room): its friends wait in the waiting room. say: a
--- number new for every line, which every player reads as the host's /me; press: a number new for every ask, the host's own
--- Resync (the friends load with everybody in its next round); it stands there until the resync began. Player 1 out in the suit
+-- number new for every line, which every player reads (M.is_join_line); press: a number new for every ask, which goes by a
+-- Resync's steps (the friends load with everybody in its next round); it stands there until the resync began. Player 1 out in the suit
 -- (a Resync gives him a new ship after a minute): for a friend's sake the press waits for him until the launcher says that it was
 -- long enough (suit_over: letin.SUIT_S by the PC's clock, over every press for these friends). X4's own clock counted it before
 -- 31 Dec: it falls behind in long frames, the launcher pressed anew before the 180 s were over, and the wait began again for
@@ -1831,7 +1858,7 @@ function M.room_news(state)
  if say and say~=M.room_seen.say and type(w.text)=='string' and w.text~='' then
   M.room_seen.say=say
   local ok=M.started and M.section and not M.ended and M.section.say('me',w.text,M.name)
-  if not ok then M.notice('Waiting room: the host '..w.text,'text_warning') end
+  if not ok then M.notice(w.text,'text_warning',nil,nil,'Hotjoin: the chat is not ready, said to this player alone') end
   log('ROOM_SAID all='..tostring(ok and true or false))
  end
  if press and press~=M.room_seen.press then
@@ -1844,11 +1871,11 @@ function M.room_news(state)
    if not suit then
     M.room_seen.suit={press=press,since=M.now()}
     log('ROOM_PRESS waits why=player1_in_suit')
-    if M.section then M.section.say('me','waits until player 1 is back in a ship from the spacesuit, 3 minutes at most: then the game is saved.',M.name) end
+    if M.section then M.section.say('me',M.JOIN_HEAD..'the game waits until player 1 is back in a ship from the spacesuit, 3 minutes at most.',M.name) end
    end
    return
   end
-  local ok,done,why=pcall(function() return rs.start() end)
+  local ok,done,why=pcall(function() return rs.start('join') end)
   if ok and why=='running' then return end   -- (asked again at the next look, while the press stands)
   M.room_seen.press=press
   -- suit=over: player 1 was still out; x4_s: how long this press waited by X4's clock
@@ -1864,7 +1891,7 @@ function M.resync_news(state)
  local news=r and type(r.news)=='string' and r.news or nil
  if news and news~='' and not M.resync_told[news] then
   M.resync_told[news]=true
-  M.notice(news,r.phase=='back' and 'text_positive' or 'text_warning','resync')
+  M.notice(news,r.phase=='back' and 'text_positive' or 'text_warning','resync')   -- (the launcher's words name nobody here)
  end
  -- (19 Dec) the hold check's verdict after a resync (resynchold.py: state.resync_hold, its words in .text), once per
  -- round: 'held' in the chat; 'split' in the log only (12 Dec rule: after going out of sync ONE chat line, the probe's)

@@ -30,6 +30,7 @@ use x4::{Address, Cell, Row, gate, image, lockstep, net, os};
 
 use super::events::count;
 use super::in_order::{self, Contact, line_up, number_of, signs_last, so_far};
+use super::seen_lists::{self, Sums};
 use super::{Decides, attention, decides, leave, local, radars};
 use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::perf::step_breakdown::{qpc_freq, qpc_to_us};
@@ -129,7 +130,7 @@ fn put(own: Address, runtime: u64) {
     // X4's own way to a radar: its group's lock, then its own.
     let lined = X4Lock::at(group).plain(|| radars::with_news(all, runtime, in_list)).flatten();
     let is_all = || decides(local::sector_key(own.value())) == Decides::Everyone;
-    let Some(lined) = lined.filter(|own| own.others > 1 && is_all()) else { return };
+    let Some((lined, sums)) = lined.filter(|own| own.0.others > 1 && is_all()) else { return };
     count(&LISTS);
     let whose = leave::key_by_all(runtime).unwrap_or(0);
     let add = |to: &AtomicU64, what: u64| {
@@ -139,10 +140,11 @@ fn put(own: Address, runtime: u64) {
     add(&WAS, lined.was);
     TURNED.fetch_add((lined.is != lined.was).into(), Relaxed);
     NAMELESS.fetch_add(lined.nameless, Relaxed);
+    seen_lists::tell(seen_lists::HEARD, whose, sums);
 }
 
 /// X4's `list` of runtime IDs {begin, end} is put in order; None: there is nothing to do, or no room.
-fn in_list(list: Address) -> Option<Lined> {
+fn in_list(list: Address) -> Option<(Lined, Sums)> {
     let [from, to] = list.load_plain::<[usize; 2]>();
     let many = to.wrapping_sub(from) / size_of::<u64>();
     if many < 2 {
@@ -153,7 +155,10 @@ fn in_list(list: Address) -> Option<Lined> {
         return None;
     }
     let all = slice_mut(from as *mut u64, many);
-    ROOM.with_mut(|room| line(all, room, leave::key_by_all, routes_resolve::was_for_looks))
+    ROOM.with_mut(|room| {
+        let lined = line(all, room, leave::key_by_all, routes_resolve::was_for_looks)?;
+        Some((lined, seen_lists::sums(room[..lined.others].iter().map(|own| own.key))))
+    })
 }
 
 /// Another session begins.

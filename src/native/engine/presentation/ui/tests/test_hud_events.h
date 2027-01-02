@@ -135,6 +135,96 @@ static void test_hud_mission(void) {
     thudev_own = 2;
 }
 /* The radar, off and on: X4's own function of the controller's slot 77, stood in for here; no event goes into the queue. */
+/* Another player's new objective (hud_events/c_kept_news.h): X4's two Dispatch functions as patched, called as
+ * X4's event source calls them, with a listener of the test's, its stack arguments included. */
+static unsigned thudev_news_taken;
+static unsigned char thudev_news_entries[2][UIMIS_MISSION_SIZE];
+static void thudev_news_listener(void *listener, void *source, double time, uint64_t fourth, int fifth,
+                                 int sixth) {
+    (void)fourth;
+    assert(listener && source == thudev_manager && time == 12.5 && fifth == 5 && sixth == 6);
+    ++thudev_news_taken;
+}
+typedef void (*thudev_dispatch)(void *event, void *listener, void *source, double time, int fifth, int sixth);
+static unsigned thudev_news_slot(void) {
+    return (unsigned)thudev_own;
+}
+/* One event to the listener; 1 it got it. `active`: the mission that stands in X4's manager. */
+static int thudev_news(unsigned rva, unsigned scope, uint64_t active) {
+    static void *table[0x760 / 8];
+    void *listener[1] = {table};
+    const unsigned before = thudev_news_taken;
+    table[0x750 / 8] = table[0x758 / 8] = NULL;
+    table[(rva == HUDEV_NEWS_INFO ? 0x758 : 0x750) / 8] = (void *)thudev_news_listener;
+    memcpy(thudev_manager + MPP_MGR_ACTIVE, &active, 8);
+    pstk_scope_slot = scope;
+    ((thudev_dispatch)(void *)X4P(rva))(thudev_event, listener, thudev_manager, 12.5, 5, 6);
+    pstk_scope_slot = 0;
+    return (int)(thudev_news_taken - before);
+}
+static void test_hud_news(void) {
+    const uint64_t first = 0x51, mine = 0x62;
+    unsigned char *const entries = thudev_news_entries[0], *const end = entries + sizeof(thudev_news_entries);
+    unsigned char *const objective = thudev_news_entries[1] + 0x20;
+    unsigned char before[2][8];
+    const int armed = mpp_armed, own = thudev_own, a1 = mpp_a1_known;
+    const unsigned scope = pstk_scope_slot;
+    const uint64_t active1 = mpp_active[1], active2 = mpp_active[2];
+    char row[1024];
+    memset(thudev_news_entries, 0, sizeof(thudev_news_entries));
+    memcpy(entries, &first, 8);
+    memcpy(entries + UIMIS_MISSION_SIZE, &mine, 8);
+    memcpy(thudev_manager + UIMIS_MISSIONS, &entries, 8);
+    memcpy(thudev_manager + UIMIS_MISSIONS + 8, &end, 8);
+    memcpy(before[0], X4P(HUDEV_NEWS_INFO), 8);
+    memcpy(before[1], X4P(HUDEV_NEWS_BAR), 8);
+    hudev_news.manager_test = thudev_manager;
+    mpp_local_slot_test = thudev_news_slot;
+    mpp_armed = 1;
+    mpp_a1_known = 1;
+    mpp_active[1] = first;
+    mpp_active[2] = mine;
+    thudev_own = 2;
+    assert(hudev_news_install() && X4P(HUDEV_NEWS_INFO)[0] == 0xe9 && X4P(HUDEV_NEWS_BAR)[0] == 0xe9);
+    /* the very first of a session is player 1's */
+    assert(!thudev_news(HUDEV_NEWS_INFO, 0, first) && hudev_news.held == 1);
+    pres_open = 1; /* the gate's own post at the window's start */
+    assert(thudev_news(HUDEV_NEWS_INFO, 0, mine));
+    pres_open = 0;
+    /* player 1's, then player 3's */
+    assert(!thudev_news(HUDEV_NEWS_INFO, 0, first) && !thudev_news(HUDEV_NEWS_BAR, 0, first));
+    assert(!thudev_news(HUDEV_NEWS_INFO, 3, 0x73) && hudev_news.held == 4);
+    *objective = 7; /* player 2's own mission changed and nobody said so: another player's event brings it */
+    assert(thudev_news(HUDEV_NEWS_INFO, 3, 0x73) && !thudev_news(HUDEV_NEWS_INFO, 3, 0x73));
+    assert(hudev_news.changed == 1);
+    *objective = 8; /* the own objective, in the own scripts */
+    assert(thudev_news(HUDEV_NEWS_INFO, 2, mine) && thudev_news(HUDEV_NEWS_BAR, 2, mine));
+    assert(thudev_news(HUDEV_NEWS_INFO, 2, mine)); /* the own one again: as X4 has it */
+    assert(!thudev_news(HUDEV_NEWS_BAR, 0, first) && hudev_news.held == 6 && hudev_news.passed == 4);
+    mpp_a1_open = mpp_a1_guidance = 1; /* the own plotted course */
+    assert(thudev_news(HUDEV_NEWS_INFO, 0, mine));
+    mpp_a1_open = mpp_a1_guidance = 0;
+    assert(hudev_news_status(row, sizeof(row)) > 0 && strstr(row, " waypoint="));
+    assert(strstr(row, " news=1/5/6/1/-"));
+    thudev_own = 1; /* player 1's client: the same the other way round */
+    assert(thudev_news(HUDEV_NEWS_INFO, 0, first) && !thudev_news(HUDEV_NEWS_INFO, 2, mine));
+    mpp_armed = 0; /* missions not per player: X4's own rule */
+    assert(thudev_news(HUDEV_NEWS_INFO, 2, mine) && hudev_news.passed == 6 && hudev_news.held == 7);
+    mpp_armed = 1;
+    hudev_news_restore();
+    assert(!memcmp(before[0], X4P(HUDEV_NEWS_INFO), 8) && !memcmp(before[1], X4P(HUDEV_NEWS_BAR), 8));
+    assert(thudev_news(HUDEV_NEWS_INFO, 2, mine) && hudev_news.passed == 6 && !strcmp(hudev_news.why, "off"));
+    mpp_armed = armed;
+    mpp_a1_known = a1;
+    mpp_active[1] = active1;
+    mpp_active[2] = active2;
+    mpp_local_slot_test = NULL;
+    hudev_news.manager_test = NULL;
+    pstk_scope_slot = scope;
+    thudev_own = own;
+    printf("HUD events: another player's new objective is not announced, the own one is; tests PASS\n");
+}
+
 static unsigned thudev_radar_calls;
 static unsigned char thudev_radar_on[2];
 static void thudev_radar(void *controller, unsigned char on) {
@@ -293,6 +383,7 @@ static void test_hud_events_native_image(const char *path) {
     assert(hudev_refused == refused && hudev_status(status, sizeof(status)) > 0 &&
            strstr(status, "weapons=3 ship=3 radar=4 mission=0:0 refused=11 why=ui"));
     test_hud_mission();
+    test_hud_news();
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;
     pnat_base = prior_base;

@@ -263,9 +263,9 @@ HELPER = '''"""The helper behind "Play in Steam, then Multiplayer" (repo/src/loc
 
 Run without a window (pythonw). --quiet: start the helper; it shows nothing unless there is a problem. No argument: a
 release opens X4, as --play does (a click of the player's); a playtest kit starts the helper.
---stop: end a running helper. --remove: end it and take the menu extension out of X4 again. --play: the X4 Online icon
+--stop: end a running helper. --remove: end it and take the menu extension out of X4 again. --play: the icon
 (X4 on the Multiplayer page, with the launcher's status window from the click on). --installed VERSION: the installer's
-last step (the window that says X4 Online is installed, with "Start X4 Online now")."""
+last step (the window that says the mod is installed, with a button that starts it)."""
 import os
 import sys
 import time
@@ -275,7 +275,7 @@ KIT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(KIT / 'repo' / 'src'))
 ARGS = sys.argv[1:]
-# the X4 Online icon: its window at once, before the rest of the launcher loads
+# the icon: its window at once, before the rest of the launcher loads
 if '--play' in ARGS or not ARGS and (KIT / 'release.json').is_file():
     try:
         from lockstep.launcher import progress

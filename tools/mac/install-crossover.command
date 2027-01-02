@@ -1,5 +1,5 @@
 #!/bin/bash
-# X4 Online for a Mac: installs the Windows X4 Online into the CrossOver bottle that holds Steam and X4.
+# Silver's Multiplayer Mod for a Mac: installs the Windows version into the CrossOver bottle that holds Steam and X4.
 #
 # Open Terminal, drag this file into it, press Return (or: bash install-crossover.command). Double-clicking it works
 # too once macOS allows it (System Settings, Privacy & Security, "Open Anyway"). docs/MAC-CROSSOVER.md says it all.
@@ -12,8 +12,8 @@
 #   2. finds the bottle whose Steam has X4: Foundations (steamapps/common/X4 Foundations/X4.exe)
 #   3. checks the installer beside this script against the SHA-256 below
 #   4. runs the installer in that bottle (msiexec, for this bottle's user, no administrator rights)
-#   5. runs X4 Online's own Wine check in the bottle (wineplat selftest) and shows its lines
-#   6. puts "X4 Online.command" on the Desktop: it starts X4 Online in the bottle
+#   5. runs the mod's own Wine check in the bottle (wineplat selftest) and shows its lines
+#   6. puts "Silver's Multiplayer Mod.command" on the Desktop: it starts the mod in the bottle
 # It changes nothing in CrossOver itself, in Steam's files or in X4's. uninstall-crossover.command takes it out again.
 # Exit codes: 0 done; 2 usage; 10 no CrossOver; 11 no bottles; 12 no bottle with X4; 13 several (choose one);
 # 14 installer missing or not the expected file; 15 the installer failed; 17 installed, but the Wine check failed.
@@ -23,11 +23,12 @@ MSI_NAME='@MSI_NAME@'
 MSI_SHA256='@MSI_SHA256@'
 X4_SHA256S='@X4_SHA256S@'   # the X4.exe builds this release plays (space separated)
 
-APP_NAME='X4 Online'
+MOD_NAME="Silver's Multiplayer Mod"   # what the player reads, and the launcher on the Desktop
+FOLDER='X4 Online'   # the kit's folder in the bottle and the folders in ~/Library: what an earlier install left is found there
 SETUP_DIR='x4online-setup'   # C:\x4online-setup in the bottle: the installer copy (needed for the removal) and its log
 
 say() { printf '%s\n' "$*"; }
-fail() { code=$1; shift; say ''; say "X4 Online was NOT installed: $*"; exit "$code"; }
+fail() { code=$1; shift; say ''; say "$MOD_NAME was NOT installed: $*"; exit "$code"; }
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 bottle_name=''
@@ -49,7 +50,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-say "X4 Online $VERSION for CrossOver on a Mac"
+say "$MOD_NAME $VERSION for CrossOver on a Mac"
 say ''
 
 # --- 1. CrossOver ---
@@ -154,9 +155,9 @@ else
 fi
 x4_sha=$(sha "$game/X4.exe")
 case " $X4_SHA256S " in
-    *" $x4_sha "*) say "X4.exe:     a build X4 Online plays" ;;
-    *) say "X4.exe:     NOT a build this X4 Online plays (sha256 $x4_sha). Let Steam update X4 (or wait for the
-            X4 Online release for this X4 build); X4 Online will refuse to start until then." ;;
+    *" $x4_sha "*) say "X4.exe:     a build the mod plays" ;;
+    *) say "X4.exe:     NOT a build this version of the mod plays (sha256 $x4_sha). Let Steam update X4 (or wait for the
+            version of the mod for this X4 build); the mod will refuse to start until then." ;;
 esac
 
 # --- 3. the installer ---
@@ -185,7 +186,7 @@ limited() {
 
 # The installed kit: <bottle>/drive_c/users/<user>/AppData/Local/X4 Online (the bottle's user, never Public).
 installed_kit() {
-    for kit in "$bottle"/drive_c/users/*/AppData/Local/"$APP_NAME"; do
+    for kit in "$bottle"/drive_c/users/*/AppData/Local/"$FOLDER"; do
         case "$kit" in */users/Public/*) continue ;; esac
         if [ -f "$kit/helper.pyw" ]; then printf '%s\n' "$kit"; return 0; fi
     done
@@ -196,7 +197,7 @@ installed_kit() {
 old=$(installed_kit)
 if [ -n "$old" ]; then
     say ''
-    say "An X4 Online is installed in this bottle: stopping it before the update ..."
+    say "The mod is installed in this bottle already: stopping it before the update ..."
     limited 60 in_bottle "$(win_path "$bottle" "$old")\\python\\pythonw.exe" "$(win_path "$bottle" "$old")\\helper.pyw" --stop
 fi
 mkdir -p "$bottle/drive_c/$SETUP_DIR" || fail 15 "cannot write into the bottle ($bottle/drive_c)"
@@ -220,17 +221,17 @@ if [ "$result" -ne 0 ] || [ -z "$kit" ]; then
         say "The installer's log ($log), its last lines:"
         tail -n 25 "$log" | tr -d '\000'
     fi
-    fail 15 "the installer ended with code $result$([ -z "$kit" ] && printf ' and X4 Online is not in the bottle')"
+    fail 15 "the installer ended with code $result$([ -z "$kit" ] && printf ' and the mod is not in the bottle')"
 fi
 kit_win=$(win_path "$bottle" "$kit")
 say "Installed:  $kit_win"
 
-# --- 5. X4 Online's own Wine check ---
+# --- 5. the mod's own Wine check ---
 status=0
 if [ "$selftest" -eq 1 ]; then
     say ''
-    say "Checking what X4 Online needs from this Wine ..."
-    logs="$HOME/Library/Logs/X4 Online"
+    say "Checking what the mod needs from this Wine ..."
+    logs="$HOME/Library/Logs/$FOLDER"
     mkdir -p "$logs"
     in_bottle "$kit_win\\python\\python.exe" -c 'from lockstep.launcher import wineplat; raise SystemExit(wineplat.main())' \
         selftest 2>&1 | tr -d '\r' | tee "$logs/selftest.txt"
@@ -241,15 +242,20 @@ if [ "$selftest" -eq 1 ]; then
 fi
 
 # --- 6. the launcher on the Desktop ---
-mkdir -p "$HOME/Library/Application Support/$APP_NAME" "$HOME/Library/Logs/$APP_NAME"
+record="$HOME/Library/Application Support/$FOLDER/installed.txt"
+mkdir -p "$HOME/Library/Application Support/$FOLDER" "$HOME/Library/Logs/$FOLDER"
+# The launcher an earlier version put there under another name: the new one takes its place, never two. Only the one in our
+# record, and only when it is ours (the same test as uninstall-crossover.command's); one the player took away stays away.
+old_launcher=''
+if [ -f "$record" ]; then old_launcher=$(sed -n 's/^launcher=//p' "$record" | head -n 1); fi
 target=''
 if [ "$launcher" -eq 1 ]; then
     mkdir -p "$HOME/Desktop"
-    target="$HOME/Desktop/$APP_NAME.command"
+    target="$HOME/Desktop/$MOD_NAME.command"
     steam_exe="$(win_path "$bottle" "$steam")\\steam.exe"
     {
         printf '#!/bin/bash\n'
-        printf '# X4 Online in the CrossOver bottle "%s" (made by install-crossover.command, X4 Online %s)\n' "$name" "$VERSION"
+        printf '# %s in the CrossOver bottle "%s" (made by install-crossover.command, version %s)\n' "$MOD_NAME" "$name" "$VERSION"
         printf 'WINE=%q\nBOTTLE=%q\nKIT=%q\nKIT_WIN=%q\nSTEAM_EXE=%q\n' "$wine" "$name" "$kit" "$kit_win" "$steam_exe"
         cat <<'LAUNCHER'
 LOGS="$HOME/Library/Logs/X4 Online"
@@ -257,37 +263,42 @@ mkdir -p "$LOGS"
 LOG="$LOGS/x4-online-$(date +%Y%m%d-%H%M%S).log"
 export WINEDEBUG="${WINEDEBUG:-fixme-all}"
 if [ ! -x "$WINE" ] || [ ! -f "$KIT/helper.pyw" ]; then
-    echo "X4 Online or CrossOver is gone (run install-crossover.command again)."; exit 1
+    echo "The mod or CrossOver is gone (run install-crossover.command again)."; exit 1
 fi
 if ! pgrep -f -i 'steam\.exe' >/dev/null 2>&1; then
-    echo "Starting Steam in the bottle \"$BOTTLE\": sign in if it asks, then wait for X4 Online ..."
+    echo "Starting Steam in the bottle \"$BOTTLE\": sign in if it asks, then wait for the mod ..."
     "$WINE" --bottle "$BOTTLE" "$STEAM_EXE" >>"$LOG" 2>&1 &
     sleep "${X4ONLINE_STEAM_WAIT:-30}"
 fi
-echo "X4 Online is starting X4 on its Multiplayer page (the first start of X4 can take minutes)."
+echo "Silver's Multiplayer Mod is starting X4 on its Multiplayer page (the first start of X4 can take minutes)."
 echo "Keep this window open while you play. Log: $LOG"
 cd "$KIT" || exit 1
 "$WINE" --bottle "$BOTTLE" "$KIT_WIN\\python\\pythonw.exe" "$KIT_WIN\\helper.pyw" --play >>"$LOG" 2>&1
 status=$?
-echo "X4 Online ended (code $status). Log: $LOG"
+echo "Silver's Multiplayer Mod ended (code $status). Log: $LOG"
 exit $status
 LAUNCHER
     } >"$target"
     chmod +x "$target"
+    if [ -n "$old_launcher" ] && [ "$old_launcher" != "$target" ] && [ -f "$old_launcher" ] \
+            && grep -q 'install-crossover.command' "$old_launcher"; then
+        rm -f "$old_launcher"
+        say "The launcher on your Desktop is now called \"$MOD_NAME\" (before: \"$(basename "$old_launcher" .command)\")."
+    fi
 fi
 
 {
     printf 'version=%s\nbottle=%s\nbottle_dir=%s\nwine=%s\nkit=%s\nmsi=%s\nlauncher=%s\n' \
         "$VERSION" "$name" "$bottle" "$wine" "$kit" "C:\\$SETUP_DIR\\$MSI_NAME" "$target"
-} >"$HOME/Library/Application Support/$APP_NAME/installed.txt"
+} >"$record"
 
 say ''
-if [ -n "$target" ]; then say "Start X4 Online with \"$APP_NAME\" on your Desktop (Steam in the bottle signed in)."; fi
-say "Logs for a report: ~/Library/Logs/X4 Online (and the X4 Online folder's repo/.local in the bottle)."
+if [ -n "$target" ]; then say "Start the mod with \"$MOD_NAME\" on your Desktop (Steam in the bottle signed in)."; fi
+say "Logs for a report: ~/Library/Logs/$FOLDER (and repo/.local in the mod's folder in the bottle)."
 if [ "$status" -eq 17 ]; then
     say ''
-    say "WARNING: the Wine check above has FAIL lines: X4 Online may not work in this CrossOver."
-    say "Please send ~/Library/Logs/X4 Online/selftest.txt with your report (docs/MAC-CROSSOVER.md, 'Reporting')."
+    say "WARNING: the Wine check above has FAIL lines: the mod may not work in this CrossOver."
+    say "Please send ~/Library/Logs/$FOLDER/selftest.txt with your report (docs/MAC-CROSSOVER.md, 'Reporting')."
     exit 17
 fi
 say "Done."

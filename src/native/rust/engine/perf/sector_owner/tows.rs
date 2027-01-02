@@ -35,6 +35,13 @@
 //! is then, across the way and along it, as the bits of two numbers. What it was: 1 it began from its tug in a step, 2 it changed its
 //! space, 3 it was put and waits for its tug, 4 it was put and flies on from there; with 10 its clock was 0 before, with 20 its tug is
 //! near a player, with 40 it was due to begin. Along the way is 0 to 1: a larger number there is a place of the sector. Each PC's own.
+//! A SHIP WHOSE LOAD ANOTHER ONE TOOK KEPT ITS OLD ROPE HERE, and X4 sends the thing on a ship's first rope after it (row 646; what it is
+//! and what was measured stands in session/own_snap/tows_of.h). `sown_tow_old`, each PC's own: old ropes that went, above 0 THAT CASE
+//! CAME AND THE CURE STANDS; `_last`: step, ship, load and how of the last four (0 a second ship's rope ended the first one's, 1 it was
+//! cut, 2 X4 did not cut it); `_stay`: that kind alone, goal 0. `_left`, goal 0, too, and 3 in `_last`: how often the owner wrote
+//! a ship's record and left a rope that moves nothing, for it may be a good one (share-audit); the others cut that one. Is it above 0,
+//! X4 gives a load another mover while it is on its rope. `X4MP_TOW_OLD=0`: as before. Not covered: an old rope out of a
+//! save in a sector that never gets an owner: there every PC has it, and the ship drags along what it let go of.
 //! Not covered: a script broken off also takes back that its ship has claimed a wreck, and no turn tells who claims one.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -89,6 +96,18 @@ static PUT_LAST: Lasts<3, 4> = Lasts::new();
 static WAYS: AtomicU64 = AtomicU64::new(0);
 /// and the last of it.
 static WAY_LAST: Lasts<5, 6> = Lasts::new();
+/// Old ropes that went here, see the head,
+static OLD: AtomicU64 = AtomicU64::new(0);
+/// those X4 did not cut,
+static OLD_STAY: AtomicU64 = AtomicU64::new(0);
+/// how often the owner left one that moves nothing,
+static OLD_LEFT: AtomicU64 = AtomicU64::new(0);
+/// and the last of all: the step, the ship, what was on it, and how.
+static OLD_LAST: Lasts<4, 4> = Lasts::new();
+/// `own_snap/tows_of.h` OWN_SNAP_TOW_OLD_STAYS
+const STAYS: u32 = 2;
+/// and OWN_SNAP_TOW_OLD_LEFT.
+const LEFT: u32 = 3;
 /// In thousandths of a radian a second: no ship that is steered turned so fast in 517 rows.
 const TURNS: u32 = 400;
 
@@ -108,6 +127,20 @@ pub(super) fn forget() {
     PUT_LAST.clear();
     WAYS.store(0, Relaxed);
     WAY_LAST.clear();
+    OLD.store(0, Relaxed);
+    OLD_STAY.store(0, Relaxed);
+    OLD_LEFT.store(0, Relaxed);
+    OLD_LAST.clear();
+}
+
+/// In step `tick` the ship with the key `ship` lost or kept an old rope, on which `thing` was; `what`: how, see the head.
+pub(super) fn old(tick: u64, ship: u64, thing: u64, what: u32) {
+    count(match what {
+        STAYS => &OLD_STAY,
+        LEFT => &OLD_LEFT,
+        _ => &OLD,
+    });
+    OLD_LAST.add([tick, ship, thing, what.into()]);
 }
 
 /// C, on any thread: the load `named` (the step and its key) on a highway was put to a place by `what`, see the head.
@@ -237,6 +270,9 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
 pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_tow_put", PUT.load(Relaxed)).u64("sown_tow_put_spin", PUT_SPIN.load(Relaxed));
     PUT_LAST.field(row, "sown_tow_put_last");
+    row.u64("sown_tow_old", OLD.load(Relaxed)).u64("sown_tow_old_stay", OLD_STAY.load(Relaxed));
+    row.u64("sown_tow_old_left", OLD_LEFT.load(Relaxed));
+    OLD_LAST.field(row, "sown_tow_old_last");
 }
 
 /// The part of the `PERF_NEXT` row.
@@ -253,6 +289,9 @@ mod to_c {
     use crate::determinism::creation::world_identity;
 
     x4::c_api_function! { [] x4sown tow_begins(spin: u32) = super::begins(spin) }
+    x4::c_api_function! {
+        [] x4sown tow_old(ship: u64, thing: u64, what: u32) = super::old(gate::tick(), ship, thing, what)
+    }
     x4::c_api_function! {
         [] x4sown tow_put(load: Address, spin: u32) =
             {

@@ -192,7 +192,7 @@ class ContinueWithANewPlayerTests(Base):
         chosen) and the page's Continue a game with a third player went through netkit.milestone_session, which looked
         for X4 again and refused ("this PC's game data could not be read")."""
         x4 = make_x4(self.root / 'Games/X4')
-        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions')
+        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions', kind='checkout')
         kit.gate_dll.write_bytes(b'dll')
         backend = netlobby.LobbyBackend(types.SimpleNamespace(), kit, types.SimpleNamespace(install=x4), None,
                                         lambda *_: None)
@@ -230,7 +230,7 @@ class PassedDownTests(Base):
         self.assertEqual(seen['game'], Path('D:/X4'))
 
     def test_milestone_session_passes_the_folder_and_keeps_the_help(self):
-        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions')
+        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions', kind='checkout')
         kit.gate_dll.write_bytes(b'dll')
         save = self.root / 's.xml.gz'
         save.write_bytes(b'save')
@@ -256,7 +256,7 @@ class PassedDownTests(Base):
         folder.mkdir(parents=True)
         save = folder / 'evening-c1-t367944.xml.gz'
         save.write_bytes(b'save')
-        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions')
+        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions', kind='checkout')
         kit.gate_dll.write_bytes(b'dll')
         why = 'its first pool was not read (not a whole save?)'
 

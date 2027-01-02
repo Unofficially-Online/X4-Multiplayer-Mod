@@ -13,9 +13,17 @@
 //! Not covered: a list X4 made before, which it carries along until the radar's next look; the second list (0x10acb00).
 //!
 //! In `PERF_NEXT`, of ships every PC works out with such a thing in their list: `sown_gp_lists`, and `sown_gp_sum`, made of who they
-//! are and those of these things that have a key, in order: the same on every PC. Each PC's own: `sown_gp_was`, made of the places X4
-//! had them at: unlike on two PCs, THE CASE HAS COME; `sown_gp_moved`, lists that were changed (above 0: this did something);
-//! `sown_gp_over`, lists with more than `MOST` such things, left as they were, to be 0.
+//! are and those of these things that have a key, in order. These two go apart in nearly every long game (MEASURED, row 618,
+//! r60on-server4-0595w28-1: 12,799 lists on two PCs, 12,520 on the third), for one of two reasons, and can not say which: a thing
+//! has a number of its own on one PC and a shared one on another, which parts nobody, for the steering goes by the keys (READING,
+//! `around`); or one PC has a thing in a list that another has not, which can, if it is near enough to be given way to.
+//! Each PC's own: `sown_gp_was`, made of the places X4 had them at: unlike on two PCs, THE CASE HAS COME; `sown_gp_moved`, lists
+//! that were changed (above 0: this did something); `sown_gp_over`, lists with more than `MOST` such things, left as they were, to
+//! be 0.
+//! In `PERF_FRESH`, a witness for row 618, of every list of such a ship, whatever is in it: `sown_gp_all`, how many, and
+//! `sown_gp_keys`, made of the step, whose each is and the keys of all that is in it, in no order. The same on every PC: it is
+//! the first reason. Unlike: other things were in a list, or it was made in another step. `sown_gp_nameless`, things in them
+//! without a key, which `sown_gp_keys` leaves out: to be 0.
 //! `X4MP_GIVES_ORDER=0`: as before, for the red twin of a test; the same on every PC.
 use core::cmp::Reverse;
 use core::ffi::CStr;
@@ -42,6 +50,12 @@ static SUM: AtomicU64 = AtomicU64::new(0);
 static WAS: AtomicU64 = AtomicU64::new(0);
 /// and how many were changed.
 static MOVED: AtomicU64 = AtomicU64::new(0);
+/// Lists of ships every PC works out, whatever is in them,
+static ALL: AtomicU64 = AtomicU64::new(0);
+/// one number made of the keys of everything in them,
+static KEYS: AtomicU64 = AtomicU64::new(0);
+/// and the things in them that have none.
+static NAMELESS: AtomicU64 = AtomicU64::new(0);
 /// Lists there was no room for.
 static OVER: AtomicU64 = AtomicU64::new(0);
 
@@ -93,12 +107,34 @@ pub(super) fn line(all: &mut [usize], key_of: impl Fn(usize) -> Option<u64>) -> 
     Ok(Some(Put { is, was, is_moved }))
 }
 
+/// One number of the keys of everything in `all`, in whatever order it stands there, and how many things have none.
+pub(super) fn everything(all: &[usize], key_of: impl Fn(usize) -> Option<u64>) -> (u64, u64) {
+    all.iter().fold((0, 0), |(keys, nameless), &thing| match key_of(thing) {
+        Some(key) => (keys.wrapping_add(lockstep::mix(key)), nameless),
+        None => (keys, nameless + 1),
+    })
+}
+
 /// Any thread of a pass: X4 has copied what the ship with the runtime ID `ship` is to give way to, `many` things from `from` on.
 pub(crate) fn put(ship: u64, from: Address, many: usize) {
     if many == 0 || !super::may_decide() || !IS_ON.load(Relaxed) {
         return;
     }
     let all = slice_mut(from.value() as *mut usize, many);
+    let add = |to: &AtomicU64, whose: u64, what: u64| {
+        to.fetch_add(lockstep::mix(lockstep::mix(gate::tick() ^ whose) ^ what), Relaxed);
+    };
+    // None: it is not a ship every PC works out.
+    let whose = registry::find(ship)
+        .is_some_and(|own| everybodys::has(Address::of(own)))
+        .then(|| leave::key_by_all(ship).unwrap_or(0));
+    if let Some(whose) = whose {
+        let key_of = |thing: usize| leave::key_by_all(attention::runtime_of(Address::new(thing)));
+        let (keys, nameless) = everything(all, key_of);
+        ALL.fetch_add(1, Relaxed);
+        NAMELESS.fetch_add(nameless, Relaxed);
+        add(&KEYS, whose, keys);
+    }
     let key_of = |thing: usize| {
         let runtime = attention::runtime_of(Address::new(thing));
         is_own(runtime).then(|| leave::key_by_all(runtime).unwrap_or(0))
@@ -112,21 +148,16 @@ pub(crate) fn put(ship: u64, from: Address, many: usize) {
         }
     };
     MOVED.fetch_add(put.is_moved.into(), Relaxed);
-    if !registry::find(ship).is_some_and(|own| everybodys::has(Address::of(own))) {
-        return;
-    }
+    let Some(whose) = whose else { return };
     LISTS.fetch_add(1, Relaxed);
-    let whose = leave::key_by_all(ship).unwrap_or(0);
-    let add = |to: &AtomicU64, what: u64| {
-        to.fetch_add(lockstep::mix(lockstep::mix(gate::tick() ^ whose) ^ what), Relaxed);
-    };
-    add(&SUM, put.is);
-    add(&WAS, put.was);
+    add(&SUM, whose, put.is);
+    add(&WAS, whose, put.was);
 }
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&LISTS, &SUM, &WAS, &MOVED, &OVER].into_iter().for_each(|own| own.store(0, Relaxed));
+    let counts = [&LISTS, &SUM, &WAS, &MOVED, &OVER, &ALL, &KEYS, &NAMELESS];
+    counts.into_iter().for_each(|own| own.store(0, Relaxed));
     let mut text = [0u8; 4];
     IS_ON.store(net::environment_variable(SWITCH, &mut text) == 0 || text[0] != b'0', Relaxed);
 }
@@ -136,4 +167,10 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_gp_lists", LISTS.load(Relaxed)).hex_u64("sown_gp_sum", SUM.load(Relaxed));
     row.u64("sown_gp_moved", MOVED.load(Relaxed)).hex_u64("sown_gp_was", WAS.load(Relaxed));
     row.u64("sown_gp_over", OVER.load(Relaxed));
+}
+
+/// The part of the `PERF_FRESH` row: the witness of row 618.
+pub(super) fn fresh_fields(row: &mut Row<'_>) {
+    row.u64("sown_gp_all", ALL.load(Relaxed)).hex_u64("sown_gp_keys", KEYS.load(Relaxed));
+    row.u64("sown_gp_nameless", NAMELESS.load(Relaxed));
 }

@@ -87,5 +87,6 @@ static int mpp_arm(void) {
     memset(mpp_place_scripts_denied, 0, sizeof(mpp_place_scripts_denied));
     memset(mpp_place_scripts_allowed, 0, sizeof(mpp_place_scripts_allowed));
     mpp_armed = 1;
+    (void)hudev_news_install();
     return 1;
 }

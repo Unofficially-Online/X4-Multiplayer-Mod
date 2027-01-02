@@ -107,6 +107,20 @@ class ReasonTest(unittest.TestCase):
         self.assertTrue(exitwhy.reason(0xC0000005, FILTER + rows).endswith('; its last fault row: at 3dbb36 in step 27561'))
         self.assertNotIn('fault row', exitwhy.reason(0xC0000409, FILTER + rows))   # another fault ended it
 
+    def test_windows_own_number_for_an_unhandled_exception(self):
+        """1 Jan 2027: both X4s of a game fell at one place and ended with code 574; the launcher said 'ended from outside
+        without a fault'. With a row or without one it is a crash, also on the way to the start menu."""
+        row = '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=45751 code=c0000005 at=13c4e70 access=1 data=80 thread=frame\r\n'
+        self.assertEqual(exitwhy.reason(574, FILTER + row), 'X4 crashed with an access violation nobody handled (exit code 574); '
+                                                            'its last fault row: at 13c4e70 in step 45751')
+        self.assertEqual(exitwhy.reason(574, FILTER), 'X4 crashed with an exception nobody handled (exit code 574); the crash '
+                                                      'note has no row of it')
+        self.assertIn('exception cce17002 nobody handled', exitwhy.reason(574, FILTER + row.replace('c0000005', 'cce17002')))
+        self.assertIn('X4 crashed', exitwhy.reason(574, FILTER + SAMPLE.format(n=1, ms=0) + row))
+        self.assertIn('inside its own frame generation', exitwhy.reason(574, FILTER + row.replace(
+            ' thread=', ' chain=1a>1771cfc>1773c4a thread=')))
+        self.assertIn('ended from outside without a fault', exitwhy.reason(575, FILTER + row))
+
     def test_exception_codes_without_a_row(self):
         """A fail-fast ends with its code and runs no filter; Python gives a negative returncode on some builds."""
         self.assertIn('a fail-fast', exitwhy.reason(0xC0000409, FILTER))

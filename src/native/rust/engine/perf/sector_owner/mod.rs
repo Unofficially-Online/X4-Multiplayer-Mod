@@ -668,6 +668,7 @@ mod lets_go_tests;
 mod level;
 #[cfg(test)]
 mod level_tests;
+mod list_missiles;
 mod listed;
 #[cfg(test)]
 mod listed_tests;
@@ -1062,6 +1063,9 @@ mod seated_tests;
 mod seats;
 #[cfg(test)]
 mod seats_tests;
+mod seen_lists;
+#[cfg(test)]
+mod seen_lists_tests;
 mod sent;
 mod sent_out;
 #[cfg(test)]
@@ -1309,6 +1313,9 @@ mod values;
 #[cfg(test)]
 mod values_tests;
 pub(crate) mod views_apart;
+mod waited;
+#[cfg(test)]
+mod waited_tests;
 mod waits;
 mod waits_first;
 #[cfg(test)]
@@ -1637,6 +1644,7 @@ fn read() -> u32 {
     lead_on::forget();
     in_order::forget();
     heard_order::forget();
+    seen_lists::forget();
     gives_order::forget();
     throttles::forget();
     goals::forget();
@@ -1818,6 +1826,7 @@ fn read() -> u32 {
     unbegun::forget();
     underway::forget();
     bends::forget();
+    list_missiles::forget();
     solvers::forget();
     glides::forget();
     fronts::forget();
@@ -2958,6 +2967,7 @@ pub(crate) fn fresh_fields(row: &mut Row<'_>) {
     loops::fresh_fields(row);
     stages::fresh_fields(row);
     inert::fresh_fields(row);
+    gives_order::fresh_fields(row);
     zones::young_fields(row);
     no_way::fields(row);
     pursuits::fields(row);
@@ -2973,6 +2983,7 @@ pub(crate) fn fresh_fields(row: &mut Row<'_>) {
 /// Those since: the `PERF_SINCE` row, ahead of the guns' numbers, which take up to 2,000 bytes. New ones go into `next_fields`.
 pub(crate) fn since_fields(row: &mut Row<'_>) {
     doorways::since_fields(row);
+    returning::since_fields(row);
     hand_models::since_fields(row);
     bends::since_fields(row);
     dies_docked::since_fields(row);
@@ -3016,6 +3027,7 @@ pub(crate) fn since_fields(row: &mut Row<'_>) {
     tows::since_fields(row);
     on_ropes::since_fields(row);
     with_a_drone::since_fields(row);
+    list_missiles::since_fields(row);
 }
 
 /// What came after `PERF_NOW` was nearly full (MEASURED, tunnel466b-0595t, step 6,300: 3,516 of 4,096 bytes): the `PERF_NEXT` row.
@@ -3030,8 +3042,11 @@ pub(crate) fn next_fields(row: &mut Row<'_>) {
     home_hears::next_fields(row);
     waits_first::next_fields(row);
     who_asks::next_fields(row);
+    waited::next_fields(row);
     handed_near::next_fields(row);
     views_apart::next_fields(row);
+    crate::perf::shape_aboard::next_fields(row);
+    happened::next_fields(row);
     crate::perf::oos_stride::given_back::next_fields(row);
     glides::next_fields(row);
     touched::since_fields(row);
@@ -3041,6 +3056,7 @@ pub(crate) fn next_fields(row: &mut Row<'_>) {
     orders::now_fields(row);
     trade::refits::fields(row);
     supplied::next_fields(row);
+    choices::next_fields(row);
     mounts::fields(row);
     broken_ore::now_fields(row);
     in_fields::now_fields(row);
@@ -3098,10 +3114,12 @@ pub(crate) fn next_fields(row: &mut Row<'_>) {
     lone::next_fields(row);
     no_name_yet::next_fields(row);
     takers::next_fields(row);
+    adrift::next_fields(row);
 }
 
 /// The newest before those: the `PERF_NOW` row, and behind them what `PERF_SINCE` had no room for.
 pub(crate) fn now_fields(row: &mut Row<'_>) {
+    back::now_fields(row);
     crate::determinism::random::noise_word::fields(row);
     crate::determinism::random::tunnel_word::fields(row);
     local::now_fields(row);

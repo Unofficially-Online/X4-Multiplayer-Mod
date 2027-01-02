@@ -14,6 +14,7 @@ import sys
 import time
 
 from . import lobby, shop, steam, wineplat
+from .modname import MOD_NAME
 
 BOX = 'X4 - Startup error'
 CRASHED = 'X4 - Error'   # X4's own question whether its crash may go to Egosoft: it can come behind the OK in that box
@@ -29,10 +30,10 @@ def refused(level, always, then):
     """What to do when Windows does not open Steam for X4. level: Steam's, as far as it is known; always: steam.always_admin.
     Nobody reads that he started Steam as administrator: the first player of this said he never does (28 Dec)."""
     if level == USER:
-        return ('Windows does not let X4 look at Steam, though Steam has no more rights than X4 Online here: another program, a '
+        return (f'Windows does not let X4 look at Steam, though Steam has no more rights than {MOD_NAME} here: another program, a '
                 f'virus scanner for example, may guard it. {CLOSE}start it again, then {then}. If it says the same again, please '
                 'send us a report.')
-    higher = 'Steam has more rights than X4 Online on this PC, so X4 cannot reach it. '
+    higher = f'Steam has more rights than {MOD_NAME} on this PC, so X4 cannot reach it. '
     if always:
         return (f"{higher}Windows starts Steam as administrator each time: right-click Steam's icon, Properties, Compatibility"
                 f"{', Change settings for all users' if always == 'all' else ''}, and take out the tick at 'Run this program as "
@@ -185,8 +186,8 @@ def words(text, seen):
     if seen.get('desktop') is False and seen.get('user') is not True:
         return other
     if ours == ADMIN and level == USER:   # a second X4 of this launcher would run at the same level
-        return LEFT, ("X4 Online runs as administrator and Steam does not: X4 cannot reach it then. Press OK in X4's message, "
-                      "then start X4 Online with its icon, without 'Run as administrator'."), False
+        return LEFT, (f"{MOD_NAME} runs as administrator and Steam does not: X4 cannot reach it then. Press OK in X4's message, "
+                      "then start the mod with its icon, without 'Run as administrator'."), False
     if ours == USER and (level in (ADMIN, CLOSED) or seen.get('answers') == steam.REFUSED):
         return LEFT, refused(level, seen.get('always'), 'start X4 again'), True
     if seen.get('user') is False:

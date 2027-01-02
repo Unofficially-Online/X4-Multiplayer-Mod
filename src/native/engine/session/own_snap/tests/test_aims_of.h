@@ -487,6 +487,26 @@ static void test_own_snap_aims(void) {
     own_snap_aim_lists_put(holder, &full);
     memcpy(&lists, holder + OWN_SNAP_AIM_LISTS_AT, 8);
     assert(!memcmp(lists + OWN_SNAP_AIM_FIRST + 8 * 1, &gun, 8));
+    /* THE FAULT (row 584): a missile of its owner's alone stays in such a list. It goes, and what else is in there stays. */
+    assert(!own_snap_aim_lists_clear(holder) && !own_snap_aim_lists_clear(NULL));
+    const uintptr_t missile = (uintptr_t)X4P(X4_RVA_MISSILE_VTABLE);
+    const unsigned listed = test_aim.listed;
+    uintptr_t no_missile = 0;
+    memcpy(&no_missile, zone, 8);
+    memcpy(zone, &missile, 8);
+    assert(own_snap_aim_lists_clear(holder) == 1 && test_aim.listed == listed + 1);
+    assert(!own_snap_aim_lists_clear(holder) && test_aim.listed == listed + 1);
+    memcpy(zone, &no_missile, 8);
+    own_snap_aim_lists_of(holder, &mine);
+    assert(mine.n == 2 + 3 && mine.words[2] == (1 | 1u << 8) && mine.words[3] == 0x41 && mine.words[4] == 0x41);
+    /* the last one: an empty list, and nobody before all others */
+    memcpy(&no_missile, gun, 8);
+    memcpy(gun, &missile, 8);
+    assert(own_snap_aim_lists_clear(holder) == 1);
+    memcpy(gun, &no_missile, 8);
+    own_snap_aim_lists_of(holder, &mine);
+    assert(mine.n == 2 && !memcmp(lists + OWN_SNAP_AIM_FIRST + 8 * 1, &none, 8));
+    own_snap_aim_lists_put(holder, &full);
     own_snap_aim_lists_put(holder, &empty);
     assert(join_world_find == finds);
 

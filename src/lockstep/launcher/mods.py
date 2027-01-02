@@ -34,6 +34,8 @@ from pathlib import Path
 import re
 import threading
 
+from .modname import MOD_NAME
+
 ENV = 'X4LS_GAME_MODS'
 BORROWED_ENV = 'X4LS_GAME_MODS_BORROWED'   # '1': what their menus keep is the game's, not this player's (modoptions.py)
 APP_ID = '392160'
@@ -477,7 +479,7 @@ def where(mod):
     return "the host's source (ask the host)"
 
 
-GET_HINT = "press Get this game's mods (Steam subscribes you; X4 fetches Workshop mods itself when it starts)"
+GET_HINT = "join again and say yes to the game's mods (Steam subscribes you; X4 fetches Workshop mods itself when it starts)"
 
 
 def missing_line(mod, stubs=None):
@@ -488,14 +490,13 @@ def missing_line(mod, stubs=None):
         return f"{prefix}This game uses the mod {name}, which this PC does not have: get it from {where(mod)}, then join again."
     code = (stubs or {}).get(mod['workshop'])
     if code is not None:
-        return f"{prefix}This game uses the mod {name}: {stub_text(code)}. To get it: {GET_HINT}, then join again."
-    return (f"{prefix}This game uses the mod {name}, which this PC does not have ({where(mod)}): {GET_HINT}, then join "
-            "again.")
+        return f"{prefix}This game uses the mod {name}: {stub_text(code)}. To get it: {GET_HINT}."
+    return (f"{prefix}This game uses the mod {name}, which this PC does not have ({where(mod)}): {GET_HINT}.")
 
 
 def update_hint(mod):
     """For a Workshop mod: X4 updates it at its next start (its sync compares Steam's update time)."""
-    return "; X4 updates Workshop mods itself when it starts: Get this game's mods" if mod.get('workshop') else ''
+    return '; X4 updates Workshop mods itself when it starts' if mod.get('workshop') else ''
 
 
 VERSION = re.compile(r'\d{1,9}(\.\d{1,9})?')
@@ -570,6 +571,30 @@ def compare(game_mods, local, cache=None, stubs=None, saved=False):
             continue
         entries.append(dict(mine, folder=mod['folder'], sha256=sha, link=mod.get('link', '')))
     return problems, (entries if not problems else [])
+
+
+def ask_rows(game_mods, problems, local, steam=True):
+    """The game's mods as a joiner reads them before "Accept and join" (docs/MODS.md): {name, version, have, state, item} each, in
+    the game's order. item: its Workshop number ('' without one), for its page in Steam: the name is the host's word. have: this PC's version, '' without one. state: 'on' (here, gets turned on), 'get' (missing, Steam's
+    Workshop has it), 'update' (this PC's copy is the older one or has other files), 'host' (the host's copy is the older one)
+    or 'hand' (nothing X4 Online can fetch: no Workshop item, or this X4 is not Steam's)."""
+    wrong = {problem['mod']['folder']: problem for problem in problems}
+    items, rows = by_item(local), []
+    for mod in game_mods:
+        mine = items.get(mod['workshop']) if mod.get('workshop') else local.get(mod['folder'])
+        problem = wrong.get(mod['folder'])
+        if problem is None:
+            state = 'on'
+        elif problem.get('older') == 'host':
+            state = 'host'
+        elif not (mod.get('workshop') and steam):
+            state = 'hand'
+        else:
+            state = 'get' if problem['kind'] == 'missing' else 'update'
+        rows.append({'name': str(mod.get('name') or mod.get('folder')), 'version': str(mod.get('version') or ''),
+                     'have': str((mine or {}).get('version') or ''), 'state': state,
+                     'item': str(mod['workshop']) if mod.get('workshop') and WORKSHOP_ID.fullmatch(str(mod['workshop'])) else ''})
+    return rows
 
 
 def compare_records(host_mods, joiner_mods):
@@ -878,7 +903,7 @@ def unread_lines(apart, player=0):
         for who, file in ((here, mine), ("The host's PC", theirs)):
             if file:
                 lines.append(f'{who} cannot read the scripts of the mod {label(mod)}: {file}.')
-    return lines[:3] + ['Every PC of a game must read them: close the program that holds the file, or allow X4 Online to read '
+    return lines[:3] + [f'Every PC of a game must read them: close the program that holds the file, or allow {MOD_NAME} to read '
                         'the mod\'s folder, then host or join again.']
 
 

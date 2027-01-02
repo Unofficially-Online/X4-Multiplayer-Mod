@@ -12,3 +12,5 @@ mod state;
 mod types;
 mod walkers_find;
 mod x4_needs;
+
+pub(crate) use walkers_find::walker;

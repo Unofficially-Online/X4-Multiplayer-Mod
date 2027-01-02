@@ -1189,12 +1189,53 @@ class ByItselfTests(unittest.TestCase):
         self.after(w, 10)
         told = self.shown[-1]
         self.assertEqual((told['phase'], told['by_itself']), ('flagged', 5))
-        self.assertIn('will not come back together. The game resyncs by itself after 5 minutes, or now when you press Resync. The game is '
-                      'then saved', told['text'])
+        self.assertIn('differ and are being compared. Some differences put themselves right within half a minute. The game resyncs by '
+                      'itself after 5 minutes, or now when you press Resync. The game is then saved', told['text'])
+        self.assertNotIn('will not come back', told['text'])
         said = ' '.join(self.lines)
         self.assertIn('the host can press Resync; out of sync for 5 minutes it resyncs by itself', said)
         self.assertNotIn('no automatic restart', said)
         self.assertNotRegex(said, r'about \d minutes')                      # nobody measured one that holds for every world
+
+    def test_the_hard_word_comes_only_after_a_minute(self):
+        """1 Jan 2027, the owner's game: 'will not come back together' for 13 s, then the games were equal again."""
+        for own_relay in (True, False):
+            with self.subTest(own_relay=own_relay):
+                self.shown.clear()
+                w = self.watch(own_relay)
+                self.parts(w)
+                began, says = self.clock.now, self.steps(w)
+                each = None if own_relay else lambda _seconds: says(self.clock.now - began)
+                self.after(w, rejoin.SURE_S - 10, each)
+                self.assertFalse([told for told in self.shown if 'will not come back' in told['text']])
+                self.after(w, 30, each)
+                self.assertIn('differ and will not come back together. The game resyncs by itself after 5 minutes', self.shown[-1]['text'])
+                self.assertEqual((self.shown[-1]['phase'], self.shown[-1]['by_itself']), ('flagged', 5))
+                told = len(self.shown)
+                self.after(w, 30, each)
+                self.assertEqual(len(self.shown), told)                 # said once
+
+    def test_the_fourth_split_within_half_an_hour_is_told_at_once(self):
+        for gap in (60, 700):
+            with self.subTest(gap=gap):
+                w = self.watch(own_relay=False)
+                for n in range(4):
+                    start = 4300 + 10000 * n
+                    self.shown.clear()
+                    self.parts(w, start)
+                    w.poll()
+                    self.assertEqual('will not come back together' in self.shown[-1]['text'], n == 3 and gap == 60)
+                    w.client_line(1, f'[X4LAN] SYNCVIEW_SPLIT kind=back start={start} last={start + 90} steps=91')
+                    w.poll()
+                    self.assertEqual((self.shown[-1]['phase'], w.unlike_at), ('healed', None))
+                    self.clock.now += gap
+
+    def test_an_unlike_world_is_told_at_once(self):
+        w = self.watch()
+        w.census_stride = 1800
+        w.relay_line('NATIVE_GATE DESYNC tick=3600 slots=2 first=3600 mismatches=1')
+        w.poll()
+        self.assertIn('will not come back together', self.shown[-1]['text'])
 
     def test_the_log_says_what_the_page_says(self):
         for stays, words in ((True, 'X4 stays open and loads the game again by itself'), (False, 'X4 closes and comes back by itself')):
@@ -2678,14 +2719,14 @@ class PlayRestartTests(PlayResyncTests):
         any_save(self.run, 'milestones', 'story-M2', 12000, kind='milestone')
         w = rejoin.play_watch(self.run, self.control, 0, self.said.append, clock=self.clock)
         w.tell_clients('play')
-        self.assertIn('save={label="Autosave",tick=18000,hhmm="16:12"', self.state())   # every page names it
+        self.assertIn('save={label="Autosave",tick=18000,hhmm="4:12 PM"', self.state())   # every page names it
         hook = rejoin.play_hook(w)
         hook(1, '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=stop reason=155 tick=19610 text=This game stopped')
         hook(2, '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause=stop reason=155 tick=19610 text=This game stopped')
         hook(1, '[=ERROR=] 6800.1 [X4LAN] LOBBY REQUEST RESTART')
         # the session cannot save any more: the newest save there is, and the notice says so
         self.assertIn('phase="restarting",text="The game cannot be saved any more: the host restarts it from the save of '
-                      '16:12 (step 18000, 10 minutes ago): X4 closes and comes back by itself."', self.state())
+                      '4:12 PM (step 18000, 10 minutes ago): X4 closes and comes back by itself."', self.state())
         w.poll()
         self.assertEqual((w.phase, self.words()), ('ending', ['2:-:-:-']))   # no wait for a relay that is gone
         hook(1, '[=ERROR=] 6801.1 [X4LAN] LOBBY REQUEST RESTART')            # a double trigger: ignored
@@ -3042,7 +3083,7 @@ class RestartNowAndBackTests(unittest.TestCase):
         self.assertEqual(self.ticks(named.saves()), self.ticks(w.saves()))
         w.tell_clients('play')
         state = (self.run / rejoin.PLAY_STATE).read_text(encoding='utf-8')
-        self.assertIn('saves={{label="Autosave",tick=600,hhmm="18:58"', state)
+        self.assertIn('saves={{label="Autosave",tick=600,hhmm="6:58 PM"', state)
         self.assertIn('count=6}', state)
 
     def test_a_later_games_save_of_that_name_is_not_the_continued_one(self):
@@ -3063,12 +3104,12 @@ class RestartNowAndBackTests(unittest.TestCase):
         hook = rejoin.play_hook(w)
         hook(1, '[=ERROR=] 9.1 [X4LAN] LOBBY REQUEST RESTART|back=9')   # only 6: nothing happens, the host is told
         self.assertEqual((w.phase, self.words(), w.restarting), ('play', [], False))
-        self.assertIn('text="Only 6 saves of this game: /restart -1 .. -6 (-1: 18:58 (step 600, ', (self.run / rejoin.PLAY_STATE)
+        self.assertIn('text="Only 6 saves of this game: /restart -1 .. -6 (-1: 6:58 PM (step 600, ', (self.run / rejoin.PLAY_STATE)
                       .read_text(encoding='utf-8'))
         self.assertFalse(rejoin.Watch('join', self.run, 0, self.said.append, clock=self.clock).restart(2))   # host only
         hook(1, '[=ERROR=] 9.2 [X4LAN] LOBBY REQUEST RESTART|back=3')   # back into the first game: its resync save
         self.assertEqual((w.saved['save'].name, w.saved['tick'], w.phase), ('desync-t900.xml.gz', 900, 'restart'))
-        self.assertIn('text="The host restarts the game from the save of 18:45 (step 900, ', (self.run / rejoin.PLAY_STATE)
+        self.assertIn('text="The host restarts the game from the save of 6:45 PM (step 900, ', (self.run / rejoin.PLAY_STATE)
                       .read_text(encoding='utf-8'))
         self.clock.now += rejoin.RESTART_TELL_S
         w.poll()
@@ -3254,7 +3295,7 @@ class RequestTests(unittest.TestCase):
         got = []
 
         class W:
-            def request(self, on, restart=False):
+            def request(self, on, restart=False, joining=False):
                 got.append(on if not restart else 'restart')
 
             def take_offer(self):
@@ -3339,10 +3380,13 @@ class RetagAndStaleRejoinRegressionTests(unittest.TestCase):
         flow.handover = None
         flow.handover_before = None
         flow.copy_text = ''
-        flow.state = type('S', (), {'phase': 'error'})()
+        flow.state = netplay.State()
+        flow.state.set('error', ['it ended'])
+        flow.state.stick(mods_ask={'key': 'k'})
         flow.idle = lambda *a: None
         flow.log = lambda _: None
         flow.cancel()
+        self.assertNotIn('mods_ask', flow.state.fields)   # nobody asks about the mods of a game that was left
         self.assertIsNone(cfg.rejoin)
         self.assertFalse(cfg.auto_start)
         self.assertEqual(cfg.start_after, 0)

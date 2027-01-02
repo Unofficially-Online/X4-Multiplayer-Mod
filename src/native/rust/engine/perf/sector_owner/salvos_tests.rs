@@ -97,7 +97,7 @@ fn a_player_who_crosses_keeps_what_is_theirs() {
         own.0[MISSILES[1] / 8] = 0x1_1519_05f0;
         let before = own.0;
         crossed(own.at(), 7);
-        (own.0 == before, own.0[MISSILES[1] / 8])
+        (own.0 == before, own.at().offset(MISSILES[1]).load_plain::<u64>())
     };
     assert_eq!(crosses(is_a_player, 0x13_1552), (true, 0x1_1519_05f0));
     assert_eq!(crosses(is_a_ship, 0), (false, 0x000f_0000_4cd5_3063));

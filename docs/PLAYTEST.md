@@ -370,14 +370,13 @@ the other client's tint and sounds left out).
 
 Type `/` or `\` to open chat, on any keyboard layout: the chat asks Windows which key types the character on
 your layout and takes the Shift or AltGr it needs there (German `/` = Shift+7, `\` = AltGr+ß; French `/` = Shift+`:`,
-`\` = AltGr+8). **F11** opens it too (the same key on every keyboard; X4 binds it only to a debug action). With the
-mouse: **Esc** menu > **Multiplayer session** > **Open chat**. Press **Enter** to send a line or **Esc** to close the box.
+`\` = AltGr+8). **F11** opens it too (the same key on every keyboard; X4 binds it only to a debug action). Press **Enter** to send a line or **Esc** to close the box.
 (18 Dec: before this, the defaults were the US keys of `/` and `\` by position, so on German, French, Nordic and
 other layouts typing `/` or `\` did nothing, and any key needing AltGr was refused. A gate DLL from before 18 Dec
 keeps that: the US keys by position.)
 
 Use `/chatkey` to see your chat keys, `/chatkey ] F7` to choose two, or `/chatkey default` to reset them.
-You can also set **Chat key** on the Multiplayer page or pass `--chat-key` to `x4ls lobby`.
+You can also set **Chat key** in X4's Settings under **Multiplayer** or pass `--chat-key` to `x4ls lobby`.
 If your controls already use a chat key, the launcher skips it and chat tells you which key to use instead.
 
 Every player sees each line a moment later with the sender's
@@ -597,7 +596,7 @@ python tools/make_playtest_msi.py --kit <kit> --out <file.msi>
   current user into `%LOCALAPPDATA%\X4 Multiplayer Playtest` with Desktop and Start menu shortcuts to `PLAY.cmd`.
   No administrator rights, a progress bar and no pages; a newer installer replaces an older one. It is not signed,
   so Windows may warn about an unknown publisher. A release kit (`tools/make_release_kit.py`, no session) becomes
-  the product "X4 Online" instead (docs/NETPLAY.md, "Release notes").
+  the product "Silver's Multiplayer Mod" instead (docs/NETPLAY.md, "Release notes").
 - The player count is the overlay's (`build_play_overlay.py --players N`): the game starts when N have joined.
 
 ### Play in Steam, then Multiplayer (built 9 Nov)

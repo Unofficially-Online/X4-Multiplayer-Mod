@@ -1,5 +1,5 @@
 #!/bin/sh
-# X4 Online for Native Linux (ELF64 X4 + libx4lan_gate_64.so + LD_PRELOAD portable math).
+# Silver's Multiplayer Mod for Native Linux (ELF64 X4 + libx4lan_gate_64.so + LD_PRELOAD portable math).
 # Installs for this user only: no root, no system packages, nothing downloaded.
 #
 #   ./install-native.sh [--data DIR] [--game-dir DIR] [--skip-game-check]
@@ -12,6 +12,7 @@
 # 10 no native Linux X4 found; 11 unsupported X4 ELF64 Build ID; 12 Windows X4.exe found instead of native X4; 64 usage.
 set -eu
 
+MOD_NAME="Silver's Multiplayer Mod (native Linux)"   # what the player reads; folders, commands and files keep the old name
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 kit="$here/kit"
 data=''
@@ -24,7 +25,7 @@ skip_game_check=0
 SUPPORTED_BUILD_IDS='77cf7ac0ff32d88ffd3db7eb6ea2e025aecb711d 74509410c996918796e0c57d629a517553f09c3e'
 
 say() { printf '%s\n' "$*"; }
-fail() { code=$1; shift; printf 'X4 Online (native Linux): %s\n' "$*" >&2; exit "$code"; }
+fail() { code=$1; shift; printf '%s: %s\n' "$MOD_NAME" "$*" >&2; exit "$code"; }
 usage() { sed -n '5,10p' "$here/install-native.sh" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ "$(id -u)" -ne 0 ] || fail 1 'do not run this as root or with sudo: X4 Online installs for your own user only.'
+[ "$(id -u)" -ne 0 ] || fail 1 'do not run this as root or with sudo: the mod installs for your own user only.'
 if [ ! -f "$kit/release.json" ] || [ ! -f "$kit/kit-manifest.json" ] || [ ! -f "$here/VERSION" ] || [ ! -f "$here/x4-online-native" ]; then
   fail 1 'this package is incomplete: download it again and unpack the whole file.'
 fi
@@ -53,9 +54,9 @@ PYTHON=${X4ONLINE_PYTHON:-python3}
 command -v "$PYTHON" >/dev/null 2>&1 ||
   fail 2 'python3 was not found. Install Python 3.10+ with your system package manager, then run this again.'
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' ||
-  fail 2 "X4 Online needs Python 3.10 or newer; this PC has $("$PYTHON" -V 2>&1)."
+  fail 2 "the mod needs Python 3.10 or newer; this PC has $("$PYTHON" -V 2>&1)."
 
-say "X4 Online $version for Native Linux (ELF64)"
+say "$MOD_NAME $version (ELF64)"
 
 if [ "$skip_game_check" -eq 0 ]; then
   say 'Checking native Linux X4 ELF64 binary and GNU Build ID:'
@@ -122,19 +123,19 @@ for d in candidates:
 
 if found_dir is None:
     if found_win is not None:
-        print(f'X4 Online (native Linux): found Windows X4.exe in {found_win}, not native Linux X4. '
+        print(f'Found Windows X4.exe in {found_win}, not native Linux X4. '
               'Use the linux-proton installer or disable Steam Play compatibility for X4.', file=sys.stderr)
         sys.exit(12)
-    print('X4 Online (native Linux): native Linux X4 executable not found. Pass --game-dir DIR pointing to X4 Foundations.',
+    print('Native Linux X4 executable not found. Pass --game-dir DIR pointing to X4 Foundations.',
           file=sys.stderr)
     sys.exit(10)
 
 bid, state = read_build_id(found_dir / 'X4')
 if state != 'ok' or not bid:
-    print(f'X4 Online (native Linux): {found_dir / "X4"} is not a valid x86-64 ELF64 binary ({state}).', file=sys.stderr)
+    print(f'{found_dir / "X4"} is not a valid x86-64 ELF64 binary ({state}).', file=sys.stderr)
     sys.exit(11)
 if bid not in supported:
-    print(f'X4 Online (native Linux): unsupported X4 ELF64 Build ID {bid} (supported: {", ".join(sorted(supported))}).',
+    print(f'Unsupported X4 ELF64 Build ID {bid} (supported: {", ".join(sorted(supported))}).',
           file=sys.stderr)
     sys.exit(11)
 print(f'  found native Linux X4: {found_dir / "X4"} (Build ID {bid})')
@@ -252,7 +253,7 @@ desktop="$apps/x4-online-native.desktop"
 cat > "$desktop.new" <<EOF
 [Desktop Entry]
 Type=Application
-Name=X4 Online (Native Linux)
+Name=$MOD_NAME
 Comment=Native Linux ELF64 multiplayer for X4: Foundations (an unofficial fan project)
 Exec="$exec_path"
 Icon=applications-games
@@ -272,6 +273,6 @@ fi
 mv -f "$data/installed.txt.new" "$data/installed.txt"
 
 say ''
-say "X4 Online $version (native Linux) is installed in $data."
+say "$MOD_NAME $version is installed in $data."
 say "Command: $bin/x4-online-native"
 say "Remove it: $data/uninstall-native.sh"

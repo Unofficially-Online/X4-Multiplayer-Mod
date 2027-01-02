@@ -48,7 +48,7 @@ fn rooms(row: &mut Row) {
     row.key("travel_rest").append_i64(rests[0]);
     row.append_text("/").append_i64(rests[1]);
     row.append_text("/").append_i64(rests[2]);
-    let mut doors = [0i64; 5];
+    let mut doors = [0i64; 6];
     let installed = c_api::doors_installed();
     c_api::doors_counts(&mut doors);
     row.key("doors").append_int(installed);

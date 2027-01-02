@@ -425,11 +425,12 @@ class OverlayTests(unittest.TestCase):
             players = dict(calls)['players']
             return [players[i + 1] for i, a in enumerate(players) if a == '--set'], build_play_overlay.read_recipe(Path(d) / 'ov')
 
-    def test_a_play_overlay_saves_every_fifteen_minutes_by_default(self):
+    def test_a_play_overlay_saves_every_twenty_minutes_by_default(self):
         sets, recipe = self.build()
-        self.assertIn('native_gate_save_every=27000', sets)
+        self.assertIn('native_gate_save_every=36000', sets)
         self.assertIn('native_gate_save_keep=3', sets)
-        self.assertEqual(recipe['save_every'], 15)
+        self.assertEqual(recipe['save_every'], 20)
+        self.assertIs(recipe['save_every_known'], True)
 
     def test_the_interval_is_set_in_minutes_and_zero_is_none(self):
         sets, recipe = self.build('--save-every', '2.5', '--save-keep', '5')
@@ -443,9 +444,9 @@ class OverlayTests(unittest.TestCase):
     def test_a_game_with_open_slots_saves_like_any_other(self):
         # 27 Dec: off there from 16 Nov on, so a host who left places open had no autosave at all.
         sets, recipe = self.build('--players', '3', '--open', '3')
-        self.assertIn('native_gate_save_every=27000', sets)
+        self.assertIn('native_gate_save_every=36000', sets)
         self.assertIn('native_gate_save_keep=3', sets)
-        self.assertEqual((recipe['open'], recipe['save_every']), ([3], 15))
+        self.assertEqual((recipe['open'], recipe['save_every']), ([3], 20))
         sets, recipe = self.build('--players', '3', '--open', '3', '--save-every', '0')     # off stays off
         self.assertFalse(any(s.startswith('native_gate_save_') for s in sets))
         self.assertEqual(recipe['save_every'], 0)

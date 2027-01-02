@@ -33,9 +33,9 @@ use super::reached::{Place, reached};
 use super::values::{self, Maker, Reader, VALUE, Writer};
 use super::{
     Decides, afoot, aimed, answers, asks, at_once, attention, bails, boarding_waits, budgets, builders,
-    clicks, crossed, decides, expands, handed_near, hired, hulls, hurt, last_near, late, leave, local, looks,
-    persons, picked, region_things, remains, script_ends, sent, sights, spoken, theirs, touched, tunnel_ends,
-    turns, underway, wrote, zones,
+    clicks, crossed, decides, expands, handed_near, happened, hired, hulls, hurt, last_near, late, leave,
+    local, looks, persons, picked, region_things, remains, script_ends, sent, sights, spoken, theirs,
+    touched, tunnel_ends, turns, underway, waited, wrote, zones,
 };
 use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::determinism::creation::world_created::CREATED_BIT;
@@ -214,6 +214,7 @@ pub(super) fn forget() {
     ROCKS_SUM.store(0, Relaxed);
     ROCK_LAST.iter().chain(&LACK_LAST).chain([&LACKS, &LACKS_SUM]).for_each(|own| own.store(0, Relaxed));
     LISTS.clear();
+    waited::forget();
 }
 
 /// How often each of some kinds came.
@@ -823,6 +824,11 @@ fn keyword_of(own: &[Cell<u32>]) -> u32 {
     own[3].get()
 }
 
+/// The step the event `own` happened in.
+fn step_of(own: &[Cell<u32>]) -> u32 {
+    own[4].get()
+}
+
 /// Write the events kept back from the sectors `of` names into `out`, as they came, and keep the others; the bytes, None
 /// when `out` is too small.
 pub(super) fn take(out: &mut [u8], of: impl Fn(u64) -> bool) -> Option<usize> {
@@ -854,6 +860,19 @@ pub(super) fn take_some(out: &mut [u8], which: impl Fn(u64, u32, usize) -> bool)
     take_from(used, out, |own| own.as_ptr() < end && goes(own)).unwrap_or(0)
 }
 
+/// The oldest one `which` names (`take_some`), and how many words it has before its scripts, and how many of those.
+pub(super) fn first(which: impl Fn(u64, u32, usize) -> bool) -> Option<(&'static [Cell<u32>], usize, usize)> {
+    let goes = |own: &&[Cell<u32>]| which(from(own), keyword_of(own), cut(own).0.len() - 1);
+    let own = each(&KEPT[..settled()]).find(goes)?;
+    let (event, scripts) = whole(own, &LISTS);
+    Some((own, event.len() - 1, scripts.len() / HEARER))
+}
+
+/// The event `own`, as `first` gave it, alone. The bytes.
+pub(super) fn take_this(out: &mut [u8], own: &[Cell<u32>]) -> usize {
+    take_from(USED.load(Relaxed), out, |other| other.as_ptr() == own.as_ptr()).unwrap_or(0)
+}
+
 /// Of the events in `kept` those `goes` names have room in `room` bytes, each with its scripts behind it, up to this word.
 pub(super) fn have_room<const N: usize>(
     kept: &[Cell<u32>],
@@ -878,6 +897,13 @@ pub(super) fn have_room<const N: usize>(
 
 /// Of the `used` words those events that `goes` names go into `out`; the bytes, None when it is too small.
 fn take_from(used: usize, out: &mut [u8], goes: impl Fn(&[Cell<u32>]) -> bool) -> Option<usize> {
+    let tell_wait = |own: &[Cell<u32>]| {
+        let (event, scripts) = whole(own, &LISTS);
+        if happened::goes(keyword_of(own), event.len() - 1) {
+            waited::add(step_of(own), gate::tick() as u32, keyword_of(own), scripts.len() / HEARER);
+        }
+    };
+    each(&KEPT[..used]).filter(|&own| goes(own)).for_each(tell_wait);
     let (left, bytes) = split(&KEPT[..used], &LISTS, out, goes)?;
     USED.store(left, Relaxed);
     WIDE.store(WIDE.load(Relaxed).saturating_sub(bytes / size_of::<u32>()), Relaxed);

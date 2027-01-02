@@ -376,52 +376,54 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
-class NativeLobbyVersionHeaderCardTests(view_tests.Views):
+class NativeLobbyVersionTests(view_tests.Views):
+    """This version and a newer one: in the settings of this PC; a newer one also as the page's one line."""
+    SHOWS = 'settings'
+
     def _state(self, uc=None, **extra):
         row = {'name': 'update_card', 'phase': 'idle', 'lines': ['Ready.'], **extra}
         if uc is not None:
             row['update_check'] = uc
         return view_tests.state_of(row, stamp=1)
 
-    def test_checking_state_header_card(self):
+    def test_checking(self):
         lua, g = self.start()
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'checking', 'latest': '', 'url': '', 'checked_at': 0}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
-        head, games, forms = drawn.tables
-        self.assertEqual(head.properties.width, 1130)   # full-width spanning Games + Forms
-        texts = drawn.texts(1)
-        self.assertEqual(texts[0], 'Multiplayer')
-        self.assertEqual(texts[1], 'X4 Online v0.29.0')
-        self.assertIn('Checking for updates...', texts)
+        self.assertIn('Version 0.29.0', drawn.texts())
+        self.assertTrue(any(t.startswith('Checking for updates.') for t in drawn.texts()))
+        self.assertEqual(self.show(lua, g, self._state(uc), 'page').texts(2), [])     # nothing of it on the page
 
-    def test_up_to_date_state_header_card_green_badge(self):
+    def test_up_to_date_state_is_green(self):
         lua, g = self.start()
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'up_to_date', 'latest': '0.29.0',
               'url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.0', 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
-        texts = drawn.texts(1)
-        self.assertIn('X4 Online v0.29.0', texts)
+        texts = drawn.texts()
+        self.assertIn('Version 0.29.0', texts)
         self.assertIn('Up to date', texts)
-        badge = next(c for c in drawn.cells(1) if c.type == 'text' and c.text == 'Up to date')
+        badge = next(c for c in drawn.cells() if c.type == 'text' and c.text == 'Up to date')
         self.assertEqual(g.props_of(badge.properties).color.name, 'text_positive')
 
-    def test_update_available_header_card_and_download_button(self):
+    def test_a_newer_version_can_be_fetched_from_the_page_and_the_settings(self):
         lua, g = self.start()
         url = 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1'
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'update_available', 'latest': '0.29.1',
               'url': url, 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
-        texts = drawn.texts(1)
-        self.assertIn('X4 Online v0.29.0', texts)
-        self.assertIn('New version available: v0.29.1', texts)
-        notice = next(c for c in drawn.cells(1) if c.type == 'text' and c.text == 'New version available: v0.29.1')
-        self.assertEqual(g.props_of(notice.properties).color.name, 'text_warning')
-        self.assertIn('Download v0.29.1', drawn.buttons(1))
-        drawn.press('Download v0.29.1', 1)
-        self.assertEqual(self.requests(g)[-1], 'OPENUPDATE')
+        texts = drawn.texts()
+        self.assertIn('Version 0.29.0', texts)
+        drawn.press('Download v0.29.1')
+        page = self.show(lua, g, self._state(uc), 'page')
+        self.clean(g)
+        self.assertEqual(page.texts(2), ['Version 0.29.1 is out.'])
+        line = next(c for c in page.cells(2) if c.type == 'text')
+        self.assertEqual(g.props_of(line.properties).color.name, 'text_warning')
+        page.press('Download v0.29.1')
+        self.assertEqual(self.requests(g), ['OPENUPDATE', 'OPENUPDATE'])
 
     def test_experimental_channel_formatting(self):
         lua, g = self.start()
@@ -430,10 +432,9 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
               'latest': '0.29.1', 'url': url, 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
-        texts = drawn.texts(1)
-        self.assertIn('X4 Online v0.29.0.1 (Experimental)', texts)
-        self.assertIn('New version available: v0.29.1', texts)
-        drawn.press('Download v0.29.1', 1)
+        texts = drawn.texts()
+        self.assertIn('Version 0.29.0.1 (Experimental)', texts)
+        drawn.press('Download v0.29.1')
         self.assertEqual(self.requests(g)[-1], 'OPENUPDATE')
 
     def test_unknown_state_offers_check_for_updates_button(self):
@@ -441,9 +442,9 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'unknown', 'latest': '', 'url': '', 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
-        self.assertIn('X4 Online v0.29.0', drawn.texts(1))
-        self.assertIn('Check for updates', drawn.buttons(1))
-        drawn.press('Check for updates', 1)
+        self.assertIn('Version 0.29.0', drawn.texts())
+        self.assertIn('Check for updates', drawn.buttons())
+        drawn.press('Check for updates')
         self.assertEqual(self.requests(g)[-1], 'CHECKUPDATE')
 
     def test_native_gate_lobby_top_level_locals_within_luajit_limit(self):
@@ -465,7 +466,7 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
 
 
 for _name in [n for n in dir(view_tests.Views) if n.startswith('test_')]:
-    setattr(NativeLobbyVersionHeaderCardTests, _name, None)
+    setattr(NativeLobbyVersionTests, _name, None)
 
 
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
@@ -477,7 +478,7 @@ class FallbackRowsUpdateTests(page_tests.Page):
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', ['Ready.'], update_check=uc) + ' end)()')
         self.open(g)
         row = self.row(g, 'x4lan_lobby_update')
-        self.assertIn('X4 Online v0.29.0', row.name)
+        self.assertIn('Version 0.29.0', row.name)
         self.assertIn('New version available: v0.29.1', row.name)
         self.assertEqual(row.value, 'Download v0.29.1')
         row.callback()

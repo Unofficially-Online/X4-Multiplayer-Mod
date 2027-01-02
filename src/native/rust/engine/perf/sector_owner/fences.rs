@@ -545,7 +545,7 @@ pub(super) fn now() -> f64 {
 }
 
 /// People walk to the ship in `bay`.
-fn is_walked(bay: Address) -> bool {
+pub(super) fn is_walked(bay: Address) -> bool {
     let its = function::<KindFn>(KIND)(bay.offset(MACRO).load_plain::<u64>());
     !its.is_null() && its.offset(WALKED).load_plain::<u8>() != 0
 }

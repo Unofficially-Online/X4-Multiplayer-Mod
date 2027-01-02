@@ -99,7 +99,7 @@
      </do_if>
      <do_else>
       <!-- Plan names only ("Player N"): never a machine-local player name. -->
-      <set_faction_identity faction="$f" name="$a.$name" shortname="$a.$short" prefixname="$a.$name" description="'Lockstep player slot (X4 LAN Lab): %s'.[$a.$name]"/>
+      <set_faction_identity faction="$f" name="$a.$name" shortname="$a.$short" prefixname="$a.$name" description="'The company of %s.'.[$a.$name]"/>
       <set_faction_known faction="$f" known="true"/>
       <set_faction_active faction="$f" active="true"/>
       <!-- Stay docked (native_gate_player_staydocked.xml): this company's ships wait at a pad as the player faction's. -->

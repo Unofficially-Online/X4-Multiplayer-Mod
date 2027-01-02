@@ -336,7 +336,7 @@ x4::c_api! {
         fn locks_updates() -> i64 = "pflock_updates";
         fn locks_changed() -> i64 = "pflock_changed";
         fn locks_faults() -> i64 = "pflock_faults";
-        fn doors_counts(out: &mut [i64; 5]) = "(void)((*out)[0] = pfdoor_asks, (*out)[1] = pfdoor_slot_asks, (*out)[2] = pfdoor_opened, (*out)[3] = pfdoor_other_room, (*out)[4] = pfdoor_far)";
+        fn doors_counts(out: &mut [i64; 6]) = "(void)((*out)[0] = pfdoor_asks, (*out)[1] = pfdoor_slot_asks, (*out)[2] = pfdoor_opened, (*out)[3] = pfdoor_other_room, (*out)[4] = pfdoor_far, (*out)[5] = pfdoor_early)";
         fn agent_installed() -> c_int = "pfagent_installed";
         fn agent_counts(out: &mut [i64; 7]) = "(void)((*out)[0] = pfagent_checks, (*out)[1] = pfagent_kept, (*out)[2] = pfagent_stale, (*out)[3] = pfagent_foreign, (*out)[4] = pfagent_removed, (*out)[5] = pfagent_none, (*out)[6] = pfagent_faults)";
         fn people_installed() -> c_int = "pfppl_installed";

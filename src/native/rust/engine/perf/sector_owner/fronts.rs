@@ -29,6 +29,12 @@
 //! GOAL IS 0: one of them came while the sector had an owner, and what its ship did was told to nobody since. `sown_hf_unread`
 //! must be 0, or `begins` did not see all ships. `X4MP_FREE_FRONTS=0`, the same on every PC, for the red game: they stay, and the
 //! numbers say how many would have gone.
+//!
+//! WHERE SUCH A SHIP IS. The step check asks the controller in front, which says nothing of a place: a ship in the tunnel of a
+//! highway somebody flies through is in its sum by its zone alone (diagnostics/motion_digest.h). What the one behind says is in
+//! `sown_hf_seen_sum`, of all such ships the check has read (`sown_hf_seen`): both the same on every PC, or such a ship is at
+//! another place on one of them, long before the check can say so. Nothing stops by it. `sown_hf_bare`: those of them that hung
+//! in no tunnel. MUST STAY AS IT IS from the plan's first step on.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -66,6 +72,13 @@ static LATE: AtomicU64 = AtomicU64::new(0);
 /// Walks over the world's ships that did not come to an end.
 static UNREAD: AtomicU64 = AtomicU64::new(0);
 
+/// Ships with one in front that the step check has read,
+static SEEN: AtomicU64 = AtomicU64::new(0);
+/// what the one behind said of them,
+static SEEN_SUM: AtomicU64 = AtomicU64::new(0);
+/// and those of them that hung in no scene.
+static BARE: AtomicU64 = AtomicU64::new(0);
+
 /// When one goes that every PC has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum When {
@@ -99,7 +112,9 @@ pub(super) fn forget() {
     ENDED.store(0, Relaxed);
     LAST_OFF.clear();
     LAST_NOT.clear();
-    [&FREE, &FREE_SUM, &LATE, &UNREAD].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&FREE, &FREE_SUM, &LATE, &UNREAD, &SEEN, &SEEN_SUM, &BARE]
+        .into_iter()
+        .for_each(|own| own.store(0, Relaxed));
     LAST_FREE.clear();
     STAY.store(turns::number(SWITCH) == Some(0), Relaxed);
 }
@@ -197,6 +212,13 @@ pub(super) fn is_not(step: u64, key: u64, [front, behind, why]: [u32; 3]) {
     LAST_NOT.add([step, key, front.into(), behind.into(), why.into()]);
 }
 
+/// On any of the step check's threads: it has read a ship with such a controller in front, of which the one behind says `hash`.
+fn seen(hash: u64, is_bare: bool) {
+    SEEN.fetch_add(1, Relaxed);
+    SEEN_SUM.fetch_add(lockstep::mix(hash), Relaxed);
+    BARE.fetch_add(is_bare.into(), Relaxed);
+}
+
 /// The counters and the last ship of the first two kinds, for a test.
 #[cfg(test)]
 pub(super) fn all() -> ([u64; 3], Option<[u64; 4]>, Option<[u64; 5]>) {
@@ -221,6 +243,9 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     LAST_FREE.field(row, "sown_hf_free_last");
     row.u64("sown_hf_late", LATE.load(Relaxed));
     row.u64("sown_hf_unread", UNREAD.load(Relaxed));
+    row.u64("sown_hf_seen", SEEN.load(Relaxed));
+    row.hex_u64("sown_hf_seen_sum", SEEN_SUM.load(Relaxed));
+    row.u64("sown_hf_bare", BARE.load(Relaxed));
 }
 
 /// For one ship whose state is taken in.
@@ -237,6 +262,7 @@ mod to_c {
             super::is_not(gate::tick(), key, [front, behind, why]);
         }
     }
+    x4::c_api_function! { [] x4sown front_seen(hash: u64, is_bare: i32) = super::seen(hash, is_bare != 0) }
     x4::c_api_function! { [] x4sown fronts_by(doors: *const super::Doors) =
     super::DOORS.set(x4::c::slice(doors, 1).first().copied()) }
 }

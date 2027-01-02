@@ -23,7 +23,7 @@
 /* Switches and status (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_pilot_foot_bodies   on by default; this part is installed with its room change
  *   No stop reason: a door that cannot be asked about stays as X4 has it.
- *   Status: doors=installed/asks/slot_asks/opened/other_room/far in the bodies' row (pfbody_status); opened
+ *   Status: doors=installed/asks/slot_asks/opened/other_room/far/early in the bodies' row (pfbody_status); opened
  *   counts a trigger nobody else stood at, held by a slot's player. door_nobody= and door_place= stand in the
  *   why row. */
 
@@ -89,6 +89,7 @@ static int pfdoor_in_cylinder(const float place[3], const float box[14]) {
 static int pfwhy_replace(int valid, uint64_t previous, uint64_t window, float best, float excess) {
     return !valid || previous != window || excess < best;
 }
+#include "players/on_foot/pilot_foot_doors/ahead.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_why.h"
 /* X4's test for a walking slot's player: 1 when it stands at the trigger. */
 static int pfdoor_slot_near(unsigned char *player, void *component, void *trigger) {
@@ -132,6 +133,11 @@ static int pfdoor_slot_near(unsigned char *player, void *component, void *trigge
         }
         return 0;
     }
+    if (pfdoor_ahead.on && pfdoor_ahead.asking &&
+        pfdoor_comes(pfdoor_ahead.tracks[pfdoor_ahead.asking], component, now, m, b) && !in) {
+        InterlockedIncrement64(&pfdoor_early);
+        in = 1;
+    }
     if (!in) {
         InterlockedIncrement64(&pfdoor_far);
     }
@@ -165,15 +171,17 @@ static int pfdoor_slots_at(void *unused, void *component, void *trigger) {
         return pfdoor_last.present;
     }
     int present = 0;
-    for (unsigned k = 2; k <= PILOT_SLOTS && !present; k++) {
-        unsigned char *player = pfdoor_walker_of(k);
+    for (unsigned k = 1; k <= PILOT_SLOTS && !present; k++) {
+        unsigned char *player = k == 1 ? pfdoor_first() : pfdoor_walker_of(k);
         if (!player) {
             continue;
         }
         InterlockedIncrement64(&pfdoor_slot_asks);
+        pfdoor_ahead.asking = k;
         if (pfdoor_slot_at(player, component, trigger)) {
             present = 1;
         }
+        pfdoor_ahead.asking = 0;
     }
     pfdoor_last.component = component;
     pfdoor_last.trigger = trigger;
@@ -266,6 +274,8 @@ static void pfdoor_install(int on) {
         pfdoor_walker_of = pfdoor_walker;
         memset(&pfdoor_last, 0, sizeof(pfdoor_last));
         pfdoor_asks = pfdoor_slot_asks = pfdoor_opened = pfdoor_other_room = pfdoor_far = 0;
+        pfdoor_early = 0;
+        pfdoor_ahead_arm();
         pfwhy_reset();
         pfentry_arm();
         rel = (int32_t)((intptr_t)(pslot_page + PFDOOR_STUB) -

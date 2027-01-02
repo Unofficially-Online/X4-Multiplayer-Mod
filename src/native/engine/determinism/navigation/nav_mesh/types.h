@@ -32,6 +32,13 @@ static nmesh_exists_fn nmesh_is_there;
 /* And whether it lies in a sector one PC works out for all, and in one of those that is about to be everybody's; whether a plan of
  * everybody's waits, or, if not `only_everybodys`, one of such a sector (owned.h). */
 static nmesh_exists_fn nmesh_is_owned, nmesh_is_shared;
+/* The same by the sector alone, which a build that comes out is asked for (join.h): to nmesh_is_owned what has ended is each PC's own
+ * too, and an ended object is in that map for longer on one PC than on another. NULL: as nmesh_is_owned. */
+static nmesh_exists_fn nmesh_lies_owned;
+static int nmesh_comes_out_owned(uint64_t id) {
+    const nmesh_exists_fn lies = nmesh_lies_owned ? nmesh_lies_owned : nmesh_is_owned;
+    return lies && lies(id);
+}
 static int (*nmesh_common_waits)(unsigned char *cache, int only_everybodys);
 /* Some sector has an owner in the step running now: the same on every PC (in_turn.h; NULL: none ever has). */
 static int32_t (*nmesh_has_owner)(void);

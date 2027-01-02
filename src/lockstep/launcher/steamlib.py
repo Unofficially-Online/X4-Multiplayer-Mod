@@ -1,13 +1,16 @@
-"""X4 Online in the player's Steam: an "X4 Online" entry in the library (a non-Steam game shortcut that starts the
-zero-restart path, helper.pyw --play) and, when the player turns it on, X4's own Play starting X4 Online (X4's launch
+"""The mod in the player's Steam: an entry with its name in the library (a non-Steam game shortcut that starts the
+zero-restart path, helper.pyw --play) and, when the player turns it on, X4's own Play starting the mod (X4's launch
 options, app 392160). Nothing of X4's game files is touched.
 
 Steam keeps both per Steam user in its userdata folder: config/shortcuts.vdf (binary KeyValues) and
 config/localconfig.vdf (text KeyValues). Steam reads them at its start and writes them again while it runs and when it
 exits, so they are written here only while Steam is closed (the helper waits for such a moment, or the player lets it
-restart Steam). Every write is whole-file and atomic, and a copy of the file as it was before X4 Online first changed it
-is kept beside it (<name>.x4online-backup). What X4 Online adds is recorded (state.json of the kit) so that it is taken out
+restart Steam). Every write is whole-file and atomic, and a copy of the file as it was before the mod first changed it
+is kept beside it (<name>.x4online-backup). What the mod adds is recorded (state.json of the kit) so that it is taken out
 again exactly: the shortcut by its name and program, the launch options back to what they were before (or none).
+
+The entry of a version that had another name (modname.OLD_NAMES) is ours too: it gets today's name in its place, with the id
+it has, and is taken out as today's is. Never two.
 
 Tests use copies of these files, never the player's."""
 import copy
@@ -20,9 +23,10 @@ import zlib
 from pathlib import Path
 
 from . import wineplat
+from .modname import MOD_NAME, OLD_NAMES
 
 APP_ID = '392160'
-SHORTCUT_NAME = 'X4 Online'
+SHORTCUT_NAME = MOD_NAME
 BACKUP_SUFFIX = '.x4online-backup'
 HIDDEN = 0x08000000
 
@@ -120,11 +124,23 @@ def shortcut_appid(exe, name):
     return value - (1 << 32)
 
 
+def names_of(name):
+    """The names an entry may have in Steam's file: for ours today's and those of older versions, else its own."""
+    return (name, *OLD_NAMES) if name == SHORTCUT_NAME else (name,)
+
+
+def id_name(name):
+    """The name an entry's id is counted with. Ours keeps the first one it ever had: on the id hang the player's own pictures
+    and collections, and a new name of the mod must not take them away. (A controller layout hangs on the name, so a new
+    name may take it along; those files of Steam are not ours to write.)"""
+    return names_of(name)[-1]
+
+
 def shortcut_entry(name, exe, start_dir, launch_options, icon=''):
     """One shortcut as Steam writes it (its fields in Steam's order). exe and start_dir in quotes, as Steam keeps them."""
     quoted_exe = f'"{exe}"'
     return {
-        'appid': int32(shortcut_appid(quoted_exe, name)),
+        'appid': int32(shortcut_appid(quoted_exe, id_name(name))),
         'AppName': (STRING, name),
         'Exe': (STRING, quoted_exe),
         'StartDir': (STRING, f'"{start_dir}"'),
@@ -153,30 +169,33 @@ def is_helper_shortcut(fields):
 
 def ours(entry, name, exe):
     fields = entry[1] if entry[0] == MAP else {}
-    if fields.get('AppName', (None, ''))[1] != name:
+    if fields.get('AppName', (None, ''))[1] not in names_of(name):
         return False
     return fields.get('Exe', (None, ''))[1].strip('"').lower() == str(exe).lower() or is_helper_shortcut(fields)
 
 
 def with_shortcut(root, name, exe, start_dir, launch_options, icon=''):
-    """root with the shortcut added or brought up to date (the same name and program: ours); (root, changed)."""
+    """root with the shortcut added or brought up to date (ours: one of our names and our program); (root, changed). Two of
+    ours become one: who goes back to a version with the old name gets a second entry from it, and here it goes again."""
     shortcuts = root.get('shortcuts', (MAP, {}))[1]
     wanted = shortcut_entry(name, exe, start_dir, launch_options, icon)
-    for key, entry in shortcuts.items():
-        if ours(entry, name, exe):
-            fields = dict(entry[1])
-            changed = False
-            for field in ('Exe', 'StartDir', 'LaunchOptions', 'AllowOverlay', 'appid'):
-                if fields.get(field) != wanted[field]:
-                    fields[field] = wanted[field]
-                    changed = True
-            if icon and fields.get('icon') != wanted['icon']:
-                fields['icon'] = wanted['icon']
+    found = [key for key, entry in shortcuts.items() if ours(entry, name, exe)]
+    if found:
+        fields = dict(shortcuts[found[0]][1])
+        changed = len(found) > 1
+        for field in ('AppName', 'Exe', 'StartDir', 'LaunchOptions', 'AllowOverlay', 'appid'):
+            if fields.get(field) != wanted[field]:
+                fields[field] = wanted[field]
                 changed = True
-            if not changed:
-                return root, False
-            shortcuts = dict(shortcuts, **{key: (MAP, fields)})
-            return dict(root, shortcuts=(MAP, shortcuts)), True
+        if icon and fields.get('icon') != wanted['icon']:
+            fields['icon'] = wanted['icon']
+            changed = True
+        if not changed:
+            return root, False
+        shortcuts = dict(shortcuts, **{found[0]: (MAP, fields)})
+        if len(found) > 1:
+            shortcuts = numbered(entry for key, entry in shortcuts.items() if key not in found[1:])
+        return dict(root, shortcuts=(MAP, shortcuts)), True
     index = 0
     while str(index) in shortcuts:
         index += 1
@@ -184,13 +203,18 @@ def with_shortcut(root, name, exe, start_dir, launch_options, icon=''):
     return dict(root, shortcuts=(MAP, shortcuts)), True
 
 
+def numbered(entries):
+    """The entries as Steam numbers them: 0..n-1 in their order."""
+    return {str(index): entry for index, entry in enumerate(entries)}
+
+
 def without_shortcut(root, name, exe):
-    """root without our shortcut, the others renumbered 0..n-1 in their order (as Steam numbers them); (root, changed)."""
+    """root without our shortcut, the others renumbered in their order; (root, changed)."""
     shortcuts = root.get('shortcuts', (MAP, {}))[1]
     kept = [entry for entry in shortcuts.values() if not ours(entry, name, exe)]
     if len(kept) == len(shortcuts):
         return root, False
-    return dict(root, shortcuts=(MAP, {str(index): entry for index, entry in enumerate(kept)})), True
+    return dict(root, shortcuts=(MAP, numbered(kept))), True
 
 
 # ---- text KeyValues (localconfig.vdf) ----
@@ -395,6 +419,13 @@ def add_shortcut(config, name, exe, start_dir, launch_options, icon=''):
     return changed
 
 
+def shortcut_names(config, name, exe):
+    """What our entries in config/shortcuts.vdf are called ([]: there is none)."""
+    path = Path(config) / 'shortcuts.vdf'
+    root = read_binary(path.read_bytes()) if path.is_file() else {}
+    return [entry[1]['AppName'][1] for entry in root.get('shortcuts', (MAP, {}))[1].values() if ours(entry, name, exe)]
+
+
 def remove_shortcut(config, name, exe):
     path = Path(config) / 'shortcuts.vdf'
     if not path.is_file():
@@ -413,29 +444,32 @@ def under(path, folder):
     return path.startswith(folder)
 
 
+def of_kit(entry, name, kit):
+    """True for a shortcut named name (ours: an older version's name too) whose program lies in the kit folder (or runs
+    helper.pyw --play)."""
+    return (entry[0] == MAP and entry[1].get('AppName', (None, ''))[1] in names_of(name)
+            and (under(entry[1].get('Exe', (None, ''))[1], kit) or is_helper_shortcut(entry[1])))
+
+
 def kit_shortcuts(config, name, kit):
-    """The shortcuts in config/shortcuts.vdf named name whose program lies in the kit folder (or runs helper.pyw --play)."""
+    """The programs of the kit's shortcuts in config/shortcuts.vdf (of_kit)."""
     path = Path(config) / 'shortcuts.vdf'
     if not path.is_file():
         return []
     root, _ = read_binary_tail(path.read_bytes())
-    return [entry[1]['Exe'][1] for entry in root.get('shortcuts', (MAP, {}))[1].values()
-            if entry[0] == MAP and entry[1].get('AppName', (None, ''))[1] == name
-            and (under(entry[1].get('Exe', (None, ''))[1], kit) or is_helper_shortcut(entry[1]))]
+    return [entry[1]['Exe'][1] for entry in root.get('shortcuts', (MAP, {}))[1].values() if of_kit(entry, name, kit)]
 
 
 def remove_kit_shortcuts(config, name, kit):
-    """Every shortcut named name whose program lies in the kit folder (or runs helper.pyw --play) taken out; True when changed."""
+    """Every shortcut of the kit (of_kit) taken out; True when changed."""
     path = Path(config) / 'shortcuts.vdf'
     if not path.is_file():
         return False
     root, tail = read_binary_tail(path.read_bytes())
     shortcuts = root.get('shortcuts', (MAP, {}))[1]
-    kept = [entry for entry in shortcuts.values()
-            if not (entry[0] == MAP and entry[1].get('AppName', (None, ''))[1] == name
-                    and (under(entry[1].get('Exe', (None, ''))[1], kit) or is_helper_shortcut(entry[1])))]
+    kept = [entry for entry in shortcuts.values() if not of_kit(entry, name, kit)]
     changed = len(kept) != len(shortcuts)
-    root = dict(root, shortcuts=(MAP, {str(index): entry for index, entry in enumerate(kept)}))
+    root = dict(root, shortcuts=(MAP, numbered(kept)))
     if changed:
         write_atomic(path, write_binary(root, tail))
     return changed
@@ -530,7 +564,7 @@ class SteamSetup:
             key = str(config)
             try:
                 if add_shortcut(config, SHORTCUT_NAME, exe, str(self.kit), self.shortcut_options(), icon):
-                    self.log(f'steam: "{SHORTCUT_NAME}" is in the library of Steam user {Path(config).parent.name}')
+                    self.log(f'steam: "X4 Online" is in the library of Steam user {Path(config).parent.name}')
                 shortcuts[key] = exe
                 if data.get('play_wanted') and key not in play:
                     before, _ = set_launch_options(config, self.play_options())
@@ -566,8 +600,8 @@ class SteamSetup:
         return changed
 
     def leftovers(self):
-        """What of X4 Online is still in Steam: [(config, 'play' or 'shortcut')] for every Steam user: launch options
-        that start an X4 Online helper, library entries "X4 Online" whose program lies in this kit folder."""
+        """What of the mod is still in Steam: [(config, 'play' or 'shortcut')] for every Steam user: launch options
+        that start a helper of it, library entries with its name, or the one it had, whose program lies in this kit folder."""
         found = []
         data = self.read()
         configs = {str(config) for config in self.configs()} | set(data.get('shortcut') or {}) | set(data.get('play') or {})
@@ -603,7 +637,7 @@ class SteamSetup:
             try:
                 if what == 'shortcut':
                     if remove_kit_shortcuts(key, SHORTCUT_NAME, self.kit):
-                        self.log(f'steam: "{SHORTCUT_NAME}" left the library of Steam user {Path(key).parent.name}')
+                        self.log(f'steam: "X4 Online" left the library of Steam user {Path(key).parent.name}')
                 else:
                     self.restore_play(key, records.get(key))
             except (OSError, VdfError, UnicodeDecodeError) as error:

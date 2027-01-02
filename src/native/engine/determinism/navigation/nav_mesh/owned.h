@@ -31,7 +31,9 @@
  * for it. MEASURED (kit 0519): docks19-walk stood 13.1 and 12.5 seconds in step 902 for one both PCs had taken in 891, docks19-own1
  * 6.7 in 2,061 and docks19-start1 6.1 in 2,072, and in none of them was the next plan taken in that step. READING: X4 keeps a plan
  * in its set until it is built, so as its sector opened it counted there as one of everybody's that waited behind itself.
- * One that hurries still has the join of its opening wait: the others have it already, and their people walk by it.
+ * One that hurries still would have the join of its opening wait: the others have it already, and their people walk by it. READING:
+ * no join of a game ever waited so, for what had an owner was no one's here once it was open, and none does now that it is
+ * everybody's (`is_late`): a sector opens when none of those is left, or after its patience, and then a step would stand for it.
  * THIS PC'S OWN IS LEFT OFF WHERE EVERYBODY'S COME BEHIND IT. In the step of a hand-over the plans of that sector wait behind the
  * one this PC has in hand, and are to be taken in that step on every PC: the join waited for the one in hand. MEASURED (507 games
  * of kits 0560 to 0594): in four it was a big station's, 338 or 390 tiles and 22 to 45 s of work, and the step stood 12.0 to 32.3
@@ -44,6 +46,9 @@
  * NOT COVERED: a plan one PC has and another asks for only when the sector is everybody's again: with 'agreed' it waits for its
  * cap there (capped=), with 'apart' it does not.
  * With 'apart' the second number of owned=, plans a join waited for, should stay 0 but for those that hurry.
+ * plans_took= counts everybody's plans as they are taken, those of them in a sector that had an owner, and sums up whose they were
+ * and the step: where the three are not the same on every PC a floor was begun in another step on one of them, and X4's scripts
+ * may ask for it in between.
  * The Rust half of this module, which is not built, lacks this file: it needs it before it is chosen. */
 
 /* Waiting at most: MEASURED 2 to 22 at one time, in one battle 124, and 345 as a player came to a place full of stations. With room
@@ -64,6 +69,7 @@
 extern int32_t x4sown_object_owned(uintptr_t object);
 extern int32_t x4sown_object_shared(uintptr_t object);
 extern int32_t x4sown_plan_apart(uintptr_t object);
+extern int32_t x4sown_plan_ended(uintptr_t object);
 extern int32_t x4sown_has_owner(void);
 extern uint64_t x4sown_plan_sector(uintptr_t object);
 extern int32_t x4sown_plans_rest(void);
@@ -78,8 +84,8 @@ typedef struct {
 } nmesh_plan_doors;
 extern void x4sown_plans_by(const nmesh_plan_doors *doors);
 #endif
-/* The object is there, and its plan is one PC's own: it is in a sector that has an owner, or came out of one. */
-static int nmesh_is_owned_native(uint64_t id) {
+/* The object is there still, in a sector that has an owner, or came out of one: its plan is one PC's own. */
+static int nmesh_lies_owned_native(uint64_t id) {
     const void *object = join_object(id);
 #ifdef X4_RUST_BRIDGE
     return object && (x4sown_object_owned((uintptr_t)object) || x4sown_plan_apart((uintptr_t)object));
@@ -87,6 +93,17 @@ static int nmesh_is_owned_native(uint64_t id) {
     (void)object;
     return 0;
 #endif
+}
+/* Or it has ended, and no plan is to wait for it (in_turn.h). */
+static int nmesh_is_owned_native(uint64_t id) {
+#ifdef X4_RUST_BRIDGE
+    const void *object = join_object(id);
+    if (object && !nmesh_ended_off && x4sown_plan_ended((uintptr_t)object)) {
+        InterlockedIncrement64(&nmesh_plans_over);
+        return 1;
+    }
+#endif
+    return nmesh_lies_owned_native(id);
 }
 #ifdef X4_RUST_BRIDGE
 /* The key of the sector the object lies in; 0: it is not there, or in none. */
@@ -111,7 +128,7 @@ static int nmesh_shared_now(uint64_t id) {
 /* What a plan's interior is to the PCs. */
 enum {
     NMESH_GONE, /* X4 does not have it any longer */
-    NMESH_COMMON, /* it is in no sector anybody owns: every PC asks for its plan */
+    NMESH_COMMON, /* it is in no sector anybody owns now, whether one had an owner or not: every PC asks for its plan */
     NMESH_HANDED, /* its sector was handed over and is not open yet: most PCs ask for it */
     NMESH_OWN, /* one PC works it out: nobody else asks */
     NMESH_HURRIES, /* as NMESH_HANDED, but not every PC has it, or has it so (nmesh_turn_of) */
@@ -120,7 +137,9 @@ static unsigned nmesh_kind_of(uint64_t id) {
     if (nmesh_is_owned && nmesh_is_owned(id)) {
         return nmesh_shared_now(id) ? NMESH_HANDED : NMESH_OWN;
     }
-    return !nmesh_exists || nmesh_exists(id) ? NMESH_COMMON : NMESH_GONE;
+    /* What the receipt leaves out because its sector had an owner is there all the same (in_turn.h). */
+    const nmesh_exists_fn is_there = nmesh_is_there && !nmesh_reopened_off ? nmesh_is_there : nmesh_exists;
+    return !is_there || is_there(id) ? NMESH_COMMON : NMESH_GONE;
 }
 /* Those of a sector on its way to everybody that no other PC has under way as this one does. The main thread's. */
 static uint64_t nmesh_hurried[NMESH_IDS];
@@ -223,10 +242,13 @@ static int nmesh_common_waits_native(unsigned char *cache, int only_everybodys) 
     unsigned kind;
     const unsigned n = nmesh_waiting(cache, ids, where, NMESH_IDS);
     const uint64_t in_hand = nmesh_in_hand(&kind);
+    const int has_gate = !nmesh_has_owner || nmesh_has_owner();
     for (unsigned i = 0; i < n; i++) {
         const unsigned what =
                 nmesh_is_in_hand(ids, where, i, in_hand, kind) ? NMESH_GONE : nmesh_turn_of(ids[i]);
-        if (what == NMESH_COMMON || (what == NMESH_HANDED && !only_everybodys)) {
+        /* While nobody has a sector, as before a join or a resync, no step stands for what lies in one that had an owner. */
+        const int is_common = what == NMESH_COMMON && (has_gate || !nmesh_exists || nmesh_exists(ids[i]));
+        if (is_common || (what == NMESH_HANDED && !only_everybodys)) {
             return 1;
         }
     }
@@ -270,11 +292,19 @@ static nmesh_asked nmesh_ask(unsigned char *cache) {
     }
     /* Its sector is open: every PC has it in hand or had it before, and where nothing says that they release it in one step this
      * PC does so in this one. */
-    const int is_late = what == NMESH_COMMON && (!is_shared || nmesh_is_hurried(id));
+    const int is_late = what == NMESH_COMMON && (!is_shared || nmesh_is_hurried(id)) &&
+                        (!nmesh_exists || nmesh_exists(id));
     /* One of a sector that is about to be everybody's holds up no other of that kind: they are taken one behind the other. */
     own.waits = is_late || (nmesh_common_waits && nmesh_common_waits(cache, what == NMESH_HANDED));
     own.leaves = own.waits && !is_shared && what != NMESH_HANDED && what != NMESH_COMMON && nmesh_ask_call;
     return own;
+}
+/* Under the lock: the plan in flight is one of everybody's, and was taken in its step. */
+static void nmesh_note_taken_locked(void) {
+    ++nmesh_took;
+    nmesh_took_reopened += !nmesh_b.here;
+    const uint64_t key = nmesh_b.klass == WORLD_KEY_NONE ? 0 : nmesh_b.key;
+    nmesh_took_sum += nmesh_fnv(nmesh_fnv(nmesh_fnv(1, key), nmesh_b.klass), nmesh_b.take);
 }
 /* Under the lock, in the join of step `tick`, with what it has `asked` just before: a plan of an owned sector is released now when
  * it is built and no other PC has asked for it, or when one of everybody's has to go first. 1: the join has to look once more. */
@@ -289,6 +319,7 @@ static int nmesh_owned_locked(uint64_t tick, const nmesh_asked *asked) {
         nmesh_b.judged = 1;
         nmesh_b.owned = asked->is_owned;
         if (!nmesh_b.owned) {
+            nmesh_note_taken_locked();
             return 0;
         }
         ++nmesh_owned_builds;

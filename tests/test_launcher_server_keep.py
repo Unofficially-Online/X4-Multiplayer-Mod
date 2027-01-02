@@ -877,7 +877,7 @@ class NextStartTests(KeepCase):
     def test_a_line_that_is_gone_uses_up_no_start(self):
         desync_save(self.run_dir)
         rounds, waits = [], []
-        answers = ['unreachable'] * 10 + [{}]   # five minutes, then a router that is back
+        answers = [{}] + ['unreachable'] * 10 + [{}]   # there at first; then five minutes, and a router that is back
 
         def lobby_run(o):
             rounds.append(o.request.split('|')[0])
@@ -894,6 +894,23 @@ class NextStartTests(KeepCase):
         self.assertEqual((len(rounds), result['outcome'], self.keep.again), (6, 'played', []))
         self.assertEqual(waits.count(serverkeep.LINE_LOOK_S), 14)
         self.assertEqual(sum('cannot be reached' in s for s in self.lines), 5)   # once each time, not at every look
+
+    def test_the_first_round_waits_for_the_line_too(self):
+        """Begun without the lobby server its game has no join code to its end, and nobody is there to read that."""
+        rounds, waits = [], []
+
+        def lobby_run(o):
+            rounds.append(len(waits))
+            return {'outcome': 'played', 'ended': 'Ctrl+C'}
+        with mock.patch.object(masterclient, 'MasterClient', return_value=self.line(['unreachable'] * 3 + [{}])):
+            serverkeep.run(self.options(), self.keep, lobby_run=lobby_run, sleep=waits.append)
+        self.assertEqual((rounds, waits), ([3], [serverkeep.LINE_LOOK_S] * 3))
+
+        def stop(_s):
+            serverkeep.ask(self.state, 1, 'STOP')
+        with mock.patch.object(masterclient, 'MasterClient', return_value=self.line(['unreachable'] * 3)):
+            result = serverkeep.run(self.options(), self.new_keep(), lobby_run=self.fail, sleep=stop)
+        self.assertEqual((result['outcome'], result['ended']), ('closed', 'stopped'))
 
     def test_an_answer_of_any_kind_is_a_line(self):
         self.assertFalse(serverkeep.wait_for_line(self.keep, self.line(['rate_limited']), sleep=self.fail))
@@ -912,7 +929,7 @@ class NextStartTests(KeepCase):
         desync_save(self.run_dir)
         self.session()
         seen = []
-        result = serverkeep.run(self.options(), self.new_keep(), first=False, tell=None,
+        result = serverkeep.run(self.options(), self.new_keep(), first=False, tell=None, line=lambda *a, **k: False,
                                 lobby_run=lambda o: seen.append(o.request) or {'outcome': 'played', 'ended': 'Ctrl+C'})
         self.assertEqual((seen, result['ended']), (['HOST|0|1+1|Friday'], 'Ctrl+C'))
 

@@ -307,16 +307,19 @@ class Page(unittest.TestCase):
         g.scripts.onUpdate()
         row = views.preview('idle-host-starts')
         lua.execute('X4LAN_LOBBY.state = ' + views.state_of(dict(row, loading=loading) if loading else row))
-        g.menu.submenuHandler('x4lan_lobby')
+        lua.execute('X4LAN_LOBBY.form.more_open = true')
+        g.menu.submenuHandler('x4lan_lobby_host')
         drawn = fake.Drawn(lua, g)
         self.assertEqual(fake.lua_list(g.widget_errors), [])
-        boxes = [box for box in drawn.of_type('dropdown') if [o.text for o in fake.lua_list(box.options)] == ['On', 'Off']]
+        # (Direct connections is On / Off, too: told apart by its own mouse-over)
+        boxes = [box for box in drawn.of_type('dropdown') if [o.text for o in fake.lua_list(box.options)] == ['On', 'Off']
+                 and str(g.props_of(box.properties).mouseOverText or '') != str(g.X4LAN_LOBBY.P2P_TIP)]
         prefix = '[X4LAN] LOBBY REQUEST '
         return g, drawn, boxes, lambda: [t[len(prefix):] for t in fake.lua_list(g.logs) if t.startswith(prefix)]
 
     def test_the_form(self):
         g, drawn, boxes, requests = self.view({'on': True, 'fixed': ''})
-        self.assertIn('Dynamic Sector Loading', drawn.texts())
+        self.assertIn('Dynamic sectors', drawn.texts())
         self.assertEqual(len(boxes), 1)
         self.assertEqual(g.props_of(boxes[0].properties).startOption, 'on')
         self.assertTrue(any(t.startswith('Faster while players are in different sectors.') and 'Resync' in t for t in drawn.texts()))
@@ -357,7 +360,7 @@ class Page(unittest.TestCase):
         self.assertEqual(lobby.network_line(off), "Connection: through the server's relay, dynamic sectors off")
         self.assertEqual(lobby.network_line(on), "Connection: through the server's relay")
         text, tip = ui.connection(off)[:2]
-        self.assertEqual(text, 'Through the X4 Online server, dynamic sectors off')
+        self.assertEqual(text, 'Through the lobby server, dynamic sectors off')
         self.assertTrue(tip.endswith(' Dynamic sectors are off here: the lobby server is too old for them.'), tip)
         self.assertNotIn('ynamic', ''.join(ui.connection(on)[:2]))
 
@@ -379,7 +382,7 @@ class Page(unittest.TestCase):
     def test_an_older_launcher_has_no_row(self):
         _, drawn, boxes, _ = self.view(None)
         self.assertEqual(boxes, [])
-        self.assertNotIn('Dynamic Sector Loading', drawn.texts())
+        self.assertNotIn('Dynamic sectors', drawn.texts())
 
     def test_the_plain_rows(self):
         import test_native_gate_lobby_page as pages

@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import background, chatlog, closehang, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, relayask, profile, savetext, steam, timelines, wineplat
+from . import background, chatlog, closehang, dlcs, exitwhy, extension, fardrive, game, hangstacks, hostswitches, instance, modoptions, modscripts, ownsettings, perflog, priority, relayask, profile, savetext, steam, timelines, wineplat
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -1726,6 +1726,7 @@ def run(o: Options, log=print):
             full_speed(proc)
             clients.append((k, profile_id, proc))
             state['pids'].append(proc.pid)
+            fardrive.check(view, proc, log)
             save_state(o, state)
             log(f'client {k}: pid {proc.pid}, profile {profile_id}, view {view} (started {clock()})')
             return proc
@@ -1978,6 +1979,7 @@ def join(o: JoinOptions, log=print):
         state['pids'].append(proc.pid)
         started.append((o.slot, profile_id, proc))
         save_state(o, state)
+        fardrive.check(view, proc, log)
         log(f'client {o.slot}: pid {proc.pid}, profile {profile_id}, relay {host}:{port}, '
             + (f'loads in {round(o.arm_at - time.time())} s' if o.arm_at is not None else
                'waits in its start menu for the join files' if o.early else 'loads the join save at the start menu'))
@@ -2301,6 +2303,7 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
         proc = subprocess.Popen(args, cwd=view, env=steam.client_environment(), startupinfo=None if focus else no_activate_startup())
         state['pids'].append(proc.pid)
         save_state(o, state)
+        fardrive.check(view, proc, log)
         log(f'capture client pid {proc.pid}: ' + (f'loading {Path(from_save).name}' if from_save else f'starting {gamestart}') +
             ', waiting for the fixture save')
         started, outcome, said, stands = time.time(), 'timeout', 0, None

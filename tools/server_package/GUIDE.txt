@@ -1,5 +1,5 @@
-X4 ONLINE SERVER, @LABEL@, for X4 Online @VERSION@
-A PC that holds your game while nobody plays on it. Your friends come and go with the ordinary X4 Online @VERSION@:
+SILVER'S MULTIPLAYER MOD: A SERVER, @LABEL@, for version @VERSION@
+A PC that holds your game while nobody plays on it. Your friends come and go with the ordinary mod, version @VERSION@:
 they install nothing new. The server is an X4 that shows nothing, so it needs no graphics card. This is a TEST version.
 
 YOU NEED
@@ -31,8 +31,8 @@ GOOD TO KNOW
 - The world goes on while nobody is there: factions fight, stations trade, missions run out. The ship you sat in cannot be
   destroyed while you are away, but only from the next common load on. Your other ships and stations are not protected.
 - While the server runs, this PC does not go to sleep by itself (closing a lid still does it; X4MP_SERVER_AWAKE=0 leaves it out).
-- It saves every 15 minutes. After a crash of X4 or a lost line it goes on by itself; after one of Windows press START SERVER.
-- A join makes everybody load together once: 2 to 5 minutes. A dead line holds all up 30 seconds, while loading 3 minutes.
+- It saves every 20 minutes. After a crash of X4 or a lost line it goes on by itself; after one of Windows press START SERVER.
+- A join ("Hotjoin") makes everybody load together once: 2 to 5 minutes. A dead line holds all up 30 seconds, while loading 3 minutes.
 - A friend's place stays theirs, known by their name: under a new one they begin anew until they take the old one back.
   New friends get places nobody has played, seven people in all; then let one go in SETTINGS. That gives it away: its ship, or its whole company, is the next new friend's from then on.
 - Mods: into X4's extensions folder there before NEW GAME; every friend needs the same files. Best are mods that add ships or

@@ -4,7 +4,7 @@ The host picks the mods of a game; every player runs exactly those, the same fil
 mod is missing and where to get it, before X4 starts. With no mod picked, nothing changes.
 
 ## What counts as a mod
-Any extension that is not an official DLC and not X4 Online's own (`x4_lan_lab`, `x4online_menu`):
+Any extension that is not an official DLC and not our own (`x4_lan_lab`, `x4online_menu`):
 
 - a folder in X4's `extensions\`: a download from a mod site unpacked there, or a Steam Workshop item.
 
@@ -45,11 +45,11 @@ every mod installed for this PC's X4 (at most 20 rows at a time; **Find a mod** 
 **Done** closes the list). Each change is one request (`MOD|<folder>|on` or `off`: short, whatever the number of mods
 On; `MODS|<folder>,...` still sets the whole list). The choice is kept in `launcher-settings.json` (`host_mods`) for the
 next games. Hosting makes them the game's mods: every game view links
-them, the profile enables them, X4 Online's extension loads after them (optional dependencies, so our patches apply on
+them, the profile enables them, our extension loads after them (optional dependencies, so our patches apply on
 top of a mod's patches of the same files), the start list reads their game starts, and the session is made with them
 (kept apart from sessions without mods).
 
-A mod is listed when its folder name is one X4 Online can link safely (letters, digits, `_`, `.`, `-`, space); its id
+A mod is listed when its folder name is one Silver's Multiplayer Mod can link safely (letters, digits, `_`, `.`, `-`, space); its id
 and name may hold any character (written escaped, as UTF-8).
 
 A mod that needs another one (`<dependency id="...">` without `optional="true"` in its `content.xml`) brings it along: a
@@ -116,12 +116,12 @@ that the mod was tested.
 
 The list is `src/lockstep/launcher/known_mods.json`, read by `knownmods.py` (the entry's words are described there). Only what
 a finished game or a report with both players' logs has shown goes in. The line goes away by itself with the first version of
-the mod that we have played without the problem (`fixed`), or with the first X4 Online that copes with the mod (`from`); a
+the mod that we have played without the problem (`fixed`), or with the first version of Silver's Multiplayer Mod that copes with the mod (`from`); a
 version newer than the one that showed it is said to be newer and not tried. Each PC reads its own list. It is text only and no
 part of a session, so players with different lists play the same game. The launcher's log says once a game which of its mods are
 listed.
 
-The list comes with X4 Online. When the launcher starts it also looks, at most once a day, whether our release page on GitHub has
+The list comes with Silver's Multiplayer Mod. When the launcher starts it also looks, at most once a day, whether our release page on GitHub has
 a newer one (`knownmodsnews.py`): the file `known_mods.json` of the release entry `mods-list`. Without an answer the newest list
 that is here counts. A list with a lower number never takes the place of a newer one, one that is malformed or dated in the
 future is not used, and the environment variable `X4MP_UPDATE_CHECK=0` turns the question off together with the one for a new
@@ -140,8 +140,41 @@ After the session files arrive and before X4 starts, the launcher compares the g
   another version the line says whose copy is the older one: this PC's (update it here, then join again) or the HOST's
   (the host updates it and opens the game again; nothing is to be done on this PC, so no button for that mod).
 
-For Workshop mods the page offers **Get this game's mods** ("Subscribes you to these Workshop items in Steam, then X4
-starts once so that its Workshop sync fetches them: ..."). The player's click, each time:
+### Accept and join
+A joiner whose mods do not fit reads the host's list and presses once (`netjoin.mods_accepted`). The join does not end for
+it: it waits with its place kept, Steam subscribes, X4 fetches, and the join goes on by itself from the look-up, for the host
+may have changed the list or started meanwhile (the lobby server gives the same launcher its place back). Nothing missing: no
+question. The page's state has it as `mods_ask`, only while the join waits or fetches, or with the error of a list that no press
+brings:
+
+- `rows`: each mod's `name`, `version`, `have` (this PC's version, '' without one), `item` (its Workshop number, '' without one)
+  and `state`: `on` (here, gets turned on), `get` (missing, comes from the Workshop), `update` (this PC's copy is the older one
+  or has other files), `host` (the host's copy is the older one: the host's turn), `hand` (not in the Workshop, or this X4 is not
+  Steam's);
+- `accept`: the button is there. False as soon as one row is `host` or `hand`: a press could not do it, and the join ends with the
+  lines below;
+- of each row also `source` (`workshop` or `host`), `program` (marked `!`: it has program code and is on no list of ours) and
+  `comes` (it comes by itself behind the yes);
+- `text`: what the press does; `warn`: the one sentence of warning, there when a row is marked; `busy`: pressed, no button any
+  more; `key`: this list's short name.
+
+One yes is for the whole list. What counts as program code is looked up on the player's own PC (`modyes.program_in`), never taken
+from the host, and whatever the look does not know or cannot read to its end counts: Lua, libraries, `ui/` and every `ui.xml`, packed
+files and shaders, a picture that is none, a script that writes a file or calls Lua, a catalogue with a line it cannot read.
+Into a mod that X4 has still to fetch nobody can look before, so it is marked, unless these very files are on our list (`checked` in
+`known_mods.json`, empty so far). The log names every mod that came with the yes (`MOD_YES`: item or folder, version, sum,
+source, program, name), and `mod-yes.json` in `.local/x4ls` keeps them: when X4's sync brings an update of such a mod, and it has
+program code, the list is asked about again. A mod the player put there himself is not asked about.
+
+The press is `GETMODS|<key>`: one for any other list is thrown away, and so is one that still lies there when a question begins (the
+second of a double click). `MODPAGE|<item>` shows one of the list's items in Steam, for the names are the host's word; `CANCEL` leaves
+at every moment. The press counts for the list that was shown: when the host has another one by then, or behind the fetch,
+that one is shown and asked for. Nobody waits longer for this player than for any other who is not ready. The host reads it beside
+the name: the step `lookup` with the reason `mods?` (reads the list) or `mods` (they are fetched); every lobby server passes
+it on, and an older host reads "Joining".
+
+### When the join ends for a mod
+Behind the yes, for the Workshop mods among them:
 
 1. A short child process loads the player's own `steam_api64.dll` from the X4 folder, starts the Steam API as X4 (app
    392160) and subscribes to each listed item ("Steam: subscribing you to ..."). Steam's answer to the call itself
@@ -151,17 +184,17 @@ starts once so that its Workshop sync fetches them: ..."). The player's click, e
 2. X4 fetches them: the page's X4 closes, and the launcher starts the player's own X4 from its folder, in the player's own
    profile (its Workshop sync runs), and watches X4's `extensions\` until that X4 stands in its start menu (its sync is
    over then; it writes the log `x4online-mods.log` for that; 20 minutes at most).
-   - X4 Online's icon and Steam's Play: the page says for 8 seconds what will happen (Cancel keeps X4). In its start menu
-     the own X4 is closed again, and X4 Online's X4 comes back on the Multiplayer page. An own X4 that never reaches its
+   - Our icon and Steam's Play: the page says for 8 seconds what will happen (Cancel keeps X4). In its start menu
+     the own X4 is closed again, and our X4 comes back on the Multiplayer page. An own X4 that never reaches its
      start menu stays open (on Linux the page's X4 waits until it ends). With the player's own X4 open already nothing is
      fetched: the page asks to close it first, for two X4s would fetch into one folder.
-   - The X4 Online helper (the page of a Steam-started X4): X4 quits after its notice, and the own X4 stays open; the page
+   - Our helper (the page of a Steam-started X4): X4 quits after its notice, and the own X4 stays open; the page
      goes on there.
-   With every item there in the host's version the page says that the mods are installed and offers **Try again**.
+   With every item there the join goes on from the look-up.
 
 What Steam refuses, or X4's sync does not bring, is one line with the mod's name and the reason, and a button **Open its
-Workshop page** (in Steam): press Subscribe there, then **Get this game's mods** again. A copy of X4 outside Steam gets no
-button. A version or file mismatch of a Workshop mod is offered the same button: X4's sync updates an item at its start.
+Workshop page** (in Steam): press Subscribe there, then **Try again**: the list is asked about once more. A version or file mismatch of
+a Workshop mod stands in the same list, for X4's sync updates an item at its start; a copy of X4 outside Steam can fetch none.
 
 ## The mod's own starts
 A game mod's own game starts (After the Fall's three: a carrier or a scrapper with a fleet, crews, stations, known space)
@@ -233,7 +266,7 @@ default b1c63e34b, the release base the mods were taken onto) and compares, byte
 extensions, the catalogs the start list reads, the start list, the session keys and the new-session command, with a mod
 installed but not picked; the recipe's code only adds its `mods` key when there are mods.
 
-## Continue, resync, hot join
+## Continue, Resync, Hotjoin
 A continued game uses the mods its save's sidecar names (compared like a join), else the extensions its save names.
 
 ### Adding mods to a saved game

@@ -33,7 +33,7 @@ from pathlib import Path
 import re
 import time
 
-from . import playername
+from . import failedjoin, playername
 
 KEEP_AUTOSAVES = 3
 START_LABEL = 'Before the update'   # what the page calls the autosave of another release that was gone on with (keep_start)
@@ -167,7 +167,7 @@ def entry(sidecar, save=None):
     recipe = data.get('recipe') if isinstance(data.get('recipe'), dict) else {}
     if not session.get('players'):
         return None
-    from . import milestone, saves as _saves
+    from . import autosavechoice, milestone, saves as _saves
     try:
         left_out = milestone.left_out_slots({'session': session, 'slots': data.get('slots') or {}}, recipe)
     except (TypeError, ValueError, AttributeError):
@@ -209,6 +209,7 @@ def entry(sidecar, save=None):
             'players': int(session['players']) - len(left_out), 'left_out': left_out, 'names': names, 'tick': int(data.get('tick') or 0),
             'own_slot': own if own and 1 <= own <= 8 else None, 'by': by,
             'mods': recipe.get('mods') if isinstance(recipe.get('mods'), list) else [],   # the game's mods (mods.py)
+            'autosave': autosavechoice.of_recipe(recipe),   # the minutes it was made with (None: from before the host chose them)
             'played_ticks': played, 'played_s': int(played / hz), 'saved_at': collected_time(data, sidecar)}
 
 
@@ -325,11 +326,11 @@ MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 
 
 
 def when_text(saved_at, now=None):
-    """When a save was made, as the page shows it beside a game and in its list: "Today 12:08", "Yesterday 19:33",
-    "1 Dec 19:33", "28 Nov 2025 19:33" (this PC's local time; English month names whatever the locale)."""
+    """When a save was made, as the page shows it beside a game and in its list: "Today 12:08 PM", "Yesterday 7:33 PM",
+    "1 Dec 7:33 PM", "28 Nov 2025 7:33 PM" (this PC's local time; English month names whatever the locale)."""
     day = datetime.date.fromtimestamp(saved_at)
     today = datetime.date.fromtimestamp(time.time() if now is None else now)
-    clock = time.strftime('%H:%M', time.localtime(saved_at))
+    clock = failedjoin.clock_time(saved_at)
     if day == today:
         return f'Today {clock}'
     if (today - day).days == 1:
@@ -380,7 +381,7 @@ def players_text(e):
 def save_row(e, own_name='', now=None):
     """One save as the page offers it in its game's list (and x4ls saved-games --all prints it): the id CONTINUE takes,
     its kind (periodic: an autosave, player: a named save, milestone), its name, its players, when it was saved (date:
-    2026-12-01 21:40; when: "Today 21:40", when_text), the game time played until it, and the note of match_note for
+    2026-12-01 21:40; when: "Today 9:40 PM", when_text), the game time played until it, and the note of match_note for
     this save's names. by: who saved it, for a save a player asked for ("Ana", "Player 2"; '' for the game's own saves)."""
     by = e.get('by')
     by_text = (playername.drawn(e['names'][by], by) if e['names'].get(by) else f'Player {by}') if type(by) is int else ''
@@ -394,7 +395,7 @@ def save_row(e, own_name='', now=None):
 def slot_table(saves, own_name='', now=None, host=True):
     """Who sat in which slot of a game (names-1, 10 Dec): [{slot, name, when, last, own}] for its slots 1..N (N: the
     newest save's players), from its saves (newest first): each slot's name in the newest save that names it, and when
-    that save was made (last: the time, when: "Today 22:40"; a player who was not there in a later session is not named in
+    that save was made (last: the time, when: "Today 10:40 PM"; a player who was not there in a later session is not named in
     its saves, so this is when the slot was last played as far as this PC's saves tell). own: this PC's player (its
     sidecar's own slot, else the slot of its name; host: else player 1, whom a Continue of this PC plays). A slot no save names: name '' and when '' (an older save, before
     names: "Player K (unknown)" on the page)."""
@@ -414,7 +415,7 @@ def slot_table(saves, own_name='', now=None, host=True):
 
 
 def slot_line(row):
-    """One slot as the Continue page says it: "Player 2: Bob, last played 10 Dec 22:40" (you: "Player 1: you (Alice),
+    """One slot as the Continue page says it: "Player 2: Bob, last played 10 Dec 10:40 PM" (you: "Player 1: you (Alice),
     ..."), "Player 3: unknown (an older save)"."""
     name = row.get('name') or ''
     who = (f'you ({name})' if name else 'you') if row.get('own') else (name or 'unknown (an older save)')
@@ -448,6 +449,9 @@ def page_rows(runs, own_name='', limit=ROWS_MAX, saves_limit=SAVES_MAX, now=None
         e = saves[0]
         row = shown(e)
         table = slot_table(game['saves'], own_name, now)
+        from . import autosavechoice
+        if autosavechoice.valid(e.get('autosave')):   # else the page shows the host's own choice
+            row['autosave'] = int(e['autosave'])
         row.update(name=clean(game['name']), game=game['id'], start=e['start'], mode=e['mode'], saves=len(game['saves']),
                    list=[shown(s) for s in saves[:saves_limit]],
                    slots=[{k: r[k] for k in ('slot', 'name', 'when', 'own')} for r in table])

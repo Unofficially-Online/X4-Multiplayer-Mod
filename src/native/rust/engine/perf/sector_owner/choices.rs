@@ -21,6 +21,11 @@
 //! script could not be told (`sown_ch_strangers`), and X4 never did it. READING: the ship was made while a sector had an owner, so it
 //! has a number of this PC's own list on every PC, and what lies in no sector counts as a stranger with that. It waited for
 //! ever. The script that found it runs on every PC, so all have it, by its key. Should one not, `sown_ch_apart` says so.
+//! WHICH ORDER COULD NOT BE TOLD (row 606). MEASURED (rslong-0595w22-1, player 1's PC): two between 16,340 and 16,400, and the log did not
+//! say what had no name, nor whether the ship was asked for again and told then: no third one came up to the end. So
+//! `sown_ch_strange_last` (`PERF_NEXT`, each PC's own) has the last four: the step, what had none (1 the ship, 2 whose it is to be,
+//! 4 the yard, added up), X4's type of what stands in the ship's place, and the runtime IDs of the ship and the yard here. An order
+//! that is counted and not named there was not a plain one (`EMPTY`).
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::{faction_tree_node, value};
@@ -30,6 +35,7 @@ use super::commands::{Runs, tells};
 use super::doings::{ActFn, Node, Place};
 use super::events::count;
 use super::gives::seen;
+use super::lasts::Lasts;
 use super::records::{self, Numbers};
 use super::trade::sites::{Site, original};
 use super::values::{self, Fresh, Maker};
@@ -82,6 +88,8 @@ static OF_YARDS: AtomicU64 = AtomicU64::new(0);
 static BY_ALL: AtomicU64 = AtomicU64::new(0);
 /// Orders done, with the ship, the yard and the task's number: the same on every PC.
 static SUM: AtomicU64 = AtomicU64::new(0);
+/// See the head of the file: the orders with something in them that has no name for all.
+static STRANGE: Lasts<5, 4> = Lasts::new();
 
 /// See `leave::lost`.
 pub(super) fn lost() -> u64 {
@@ -91,6 +99,7 @@ pub(super) fn lost() -> u64 {
 /// Another session begins.
 pub(super) fn forget() {
     ASKS.forget();
+    STRANGE.clear();
     [&LEFT, &OTHERS, &TWICE, &OF_YARDS, &BY_ALL, &SUM].iter().for_each(|own| own.store(0, Relaxed));
 }
 
@@ -164,7 +173,19 @@ fn order(own: Address, frame: usize) -> Option<[u64; 4]> {
     let price = own.offset(PRICE);
     let is_free = price.load_plain::<u32>() == 0;
     let price = if is_free { 0 } else { x4s::<NumberFn>(AS_NUMBER)(price, frame) };
-    Some([object(SHIP)?, faction?, object(YARD)?, price.cast_unsigned()])
+    let (ship, yard) = (object(SHIP), object(YARD));
+    let lacks = nameless([ship, faction, yard]);
+    if lacks != 0 {
+        let [(kind, ship), (_, yard)] =
+            [SHIP, YARD].map(|at| seen(own.offset(at), frame, |kind, held| (kind, held)));
+        STRANGE.add([gate::tick(), lacks, kind.into(), ship, yard]);
+    }
+    Some([ship?, faction?, yard?, price.cast_unsigned()])
+}
+
+/// Which of the ship, its faction and the yard have no name for all: a number with a bit for each.
+pub(super) fn nameless(names: [Option<u64>; 3]) -> u64 {
+    names.iter().enumerate().fold(0, |all, (at, name)| all | u64::from(name.is_none()) << at)
 }
 
 /// The faction whose name has this hash, as a script's value holds it.
@@ -203,6 +224,11 @@ pub(super) fn go(slot: u32, kind: u8, numbers: &Numbers) {
         OF_YARDS.fetch_add((is_ordered && numbers[BY_YARD] != 0).into(), Relaxed);
         is_ordered
     });
+}
+
+/// The part of the row with the youngest counters.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    STRANGE.field(row, "sown_ch_strange_last");
 }
 
 /// The part of the `PERF_LATEST` row.

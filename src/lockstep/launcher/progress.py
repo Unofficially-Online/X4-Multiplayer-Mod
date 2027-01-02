@@ -37,7 +37,8 @@ import sys
 import threading
 import time
 
-from . import loadtime, nothere, shop
+from . import joinwords, loadtime, nothere, shop
+from .modname import MOD_NAME, OLD_NAMES
 
 SWITCH = 'X4MP_PROGRESS'   # '0': no progress window
 VERSION = 1
@@ -47,7 +48,7 @@ LATE_TICK = 300            # ... even when the load's rows were not seen (a log 
 FAILED_KEEP_S = 900        # the window shows a failure this long at most (the player can close it at once)
 KEEP_UNTIL_CLOSED = 0      # keep_s: X4 Online's own start (the icon) ended short of X4: shown until the player closes it
 
-RESYNC_PAGE_LINE = re.compile(r'Resync: (.+) \(\d+ s since the Resync\)\.$')   # resyncline.line's form
+RESYNC_PAGE_LINE = re.compile(r'(?:Resync|Hotjoin): (.+) \(\d+ s (?:since the Resync|so far)\)\.$')   # resyncline.line's form
 TITLE_RESTART = 'The game went out of sync. It has been saved and is restarting for everyone.'
 SUB_RESTART = 'X4 closes and comes back by itself, straight into the game where you were. There is nothing to click.'
 
@@ -56,7 +57,7 @@ SUB_RESTART = 'X4 closes and comes back by itself, straight into the game where 
 STEPS = {
     # X4 Online's own start (the X4 Online icon: helper.pyw --play, then x4ls lobby): measured 9 Dec on the owner's PC,
     # the lobby's first line to X4's menu 28 s (X4 pid 2 s after the lobby's start, its menu 26 s later)
-    'opening': ('Opening X4 Online', 2, 'Still opening: Windows is slow to start programs right now.'),
+    'opening': (f'Opening {MOD_NAME}', 2, 'Still opening: Windows is slow to start programs right now.'),
     'checking': ('Checking Steam, X4 and the installed files', 6, 'Still checking: Windows is slow to answer right now.'),
     'setup': ("Setting up X4's multiplayer profile", 4, 'Still setting up: the first start after an install takes longer.'),
     'menu': ("X4 opens its main menu", 24, 'X4 is still loading its menu: the first start after an update takes longer.'),
@@ -88,31 +89,31 @@ KINDS = {
                      'expected': {'closing': 5, 'x4': 20, 'players': 10},
                      'starts': 'X4 closes and opens {n}, straight into the game.'},
     'host': {'title': 'Starting your multiplayer game', 'restart': False,
-             'sub': 'X4 Online prepares the game and starts X4 with it by itself.',
+             'sub': f'{MOD_NAME} prepares the game and starts X4 with it by itself.',
              'steps': ('preparing', 'x4', 'players', 'loading', 'back'),
              'labels': {'preparing': 'Preparing the game', 'players': 'Players join, you press Start'},
              'expected': {'preparing': 120, 'x4': 30},
              'starts': 'X4 may close and open {n} more to load the game: that is expected.'},
     'continue': {'title': 'Continuing your saved game', 'restart': False,
-                 'sub': 'X4 Online prepares the saved game and starts X4 with it by itself.',
+                 'sub': f'{MOD_NAME} prepares the saved game and starts X4 with it by itself.',
                  'steps': ('preparing', 'x4', 'players', 'loading', 'back'),
                  'labels': {'players': 'Players join, you press Start'}, 'expected': {'x4': 30},
                  'starts': 'X4 may close and open {n} more to load the saved game: that is expected.'},
     'join': {'title': 'Joining the game', 'restart': False,
-             'sub': 'X4 Online gets the game from the host and starts X4 with it by itself.',
+             'sub': f'{MOD_NAME} gets the game from the host and starts X4 with it by itself.',
              'steps': ('joining', 'x4', 'players', 'loading', 'back'),
              'labels': {'players': 'Waiting for the host to start'}, 'expected': {'joining': 30, 'x4': 20, 'players': 30},
              'starts': 'X4 may close and open {n} more to load the game: that is expected.'},
     # the X4 Online icon (helper.pyw --play: the first stage, then x4ls lobby): until X4's menu is up
-    'launch': {'title': 'Starting X4 Online', 'restart': False, 'until_menu': True,
-               'sub': 'X4 Online gets X4 ready for multiplayer and opens it on the Multiplayer page.',
+    'launch': {'title': f'Starting {MOD_NAME}', 'restart': False, 'until_menu': True,
+               'sub': f'{MOD_NAME} gets X4 ready for multiplayer and opens it on the Multiplayer page.',
                'steps': ('opening', 'checking', 'setup', 'x4', 'menu', 'back'),
                'labels': {'back': 'The Multiplayer page'}, 'expected': {'x4': 6},
                'starts': 'X4 starts {n} now.',
                'later': 'When you host, continue or join a game, X4 may close and open {n} more to load it.'},
     # a game is over and its player chose the Multiplayer page again: X4 starts again on the page
     'page': {'title': 'Back to the Multiplayer page', 'restart': False, 'until_menu': True,
-             'sub': 'X4 Online opens X4 again on its Multiplayer page.',
+             'sub': f'{MOD_NAME} opens X4 again on its Multiplayer page.',
              'steps': ('setup', 'x4', 'menu', 'back'),
              'labels': {'back': 'The Multiplayer page'}, 'expected': {'x4': 6},
              'starts': 'X4 opens {n} more.'},
@@ -129,6 +130,7 @@ NO_WORD = 'Waiting for word'   # the time left when the player everyone waits fo
 TITLE_AGAIN = 'The game has been saved and loads again for everyone.'   # a restart of a game that was not out of sync
 SHORT_OUT = 'Out of sync: the game is restarting for everyone'
 SHORT_AGAIN = 'The game loads again for everyone'
+SHORT_JOIN = 'Hotjoin: the game reloads for everybody'   # for a friend who joins (joinwords.py; the title is its sentence)
 
 # step: (what the window waits for, what the player can do) when a step has had no event for STUCK_FACTOR times its
 # measured length (at least STUCK_MIN_S): the window never waits without saying so
@@ -140,25 +142,25 @@ LOAD_HANGS = {'left': 'X4 does not answer',
                       'start it again: it then loads the same game. If the others play already, you come back at the '
                       "host's next Resync.",
               'ask': {'label': 'Start X4 again', 'act': 'x4_again'}}
-ICON_AGAIN = 'Close this window and click the X4 Online icon again.'
+ICON_AGAIN = f'Close this window and click the "{MOD_NAME}" icon again.'
 STUCK = {
-    'opening': ('X4 Online to start', ICON_AGAIN + ' If it happens again, restart Windows.'),
+    'opening': ('its own start', ICON_AGAIN + ' If it happens again, restart Windows.'),
     'checking': ('the check of Steam and X4', 'Make sure Steam is running and you are signed in, then ' + ICON_AGAIN[0].lower()
                  + ICON_AGAIN[1:]),
     'setup': ("X4's multiplayer profile to be set up", ICON_AGAIN),
     'x4': ('X4 to start', 'Look for an X4 window or a Steam message on the taskbar. If there is none, make sure Steam '
-                          'is running and click the X4 Online icon again.'),
+                          f'is running and click the "{MOD_NAME}" icon again.'),
     'menu': ("X4's main menu", 'X4 is open but has not reached its menu: look at its window, a message from X4 or Steam '
-                               'may be waiting there. If X4 shows nothing, close it and click the X4 Online icon again.'),
+                               f'may be waiting there. If X4 shows nothing, close it and click the "{MOD_NAME}" icon again.'),
     'saving': ('the save', 'Wait a little more: X4 saves when a call or a cutscene is over.'),
-    'closing': ('X4 to close', 'If X4 is still open, close it: X4 Online goes on by itself then.'),
+    'closing': ('X4 to close', f'If X4 is still open, close it: {MOD_NAME} goes on by itself then.'),
     'preparing': ('the game to be prepared', 'If nothing moves for several minutes, close X4 if it is open and start '
-                                             'X4 Online again with its icon.'),
+                                             f'{MOD_NAME} again with its icon.'),
     'host_wait': ("the host's game", 'Ask the host whether their X4 came back. If not, the host continues the game '
                                      'again and you join it with its code.'),
     'joining': ('the game from the host', 'Check your internet connection. If nothing moves, close X4 and join again.'),
     'loading': ('the load of the save', 'Large saves take longer. If nothing moves for several minutes, close X4 and '
-                                        'start X4 Online again with its icon.'),
+                                        f'start {MOD_NAME} again with its icon.'),
 }
 COUNT_WORDS = {1: 'once', 2: 'twice'}
 
@@ -186,18 +188,17 @@ def starts_text(kind):
 
 HELP = {
     'restart_host': ('Your game was saved before the restart: nothing is lost.',
-                     'Open X4 Online again (Play in Steam, then Multiplayer) and choose "Continue a game": its desync '
+                     f'Open {MOD_NAME} again (Play in Steam, then Multiplayer) and choose "Continue a game": its desync '
                      'save is at the top. The others join it again with the game\'s code.'),
     'restart_join': ('The host\'s game was saved before the restart: nothing is lost.',
-                     'Open X4 Online again (Play in Steam, then Multiplayer). Once the host has continued the game '
+                     f'Open {MOD_NAME} again (Play in Steam, then Multiplayer). Once the host has continued the game '
                      '("Continue a game"), join it again with the game\'s code.'),
-    'host': ('Open X4 Online again (Play in Steam, then Multiplayer) and host the game again.',),
-    'continue': ('Open X4 Online again (Play in Steam, then Multiplayer) and choose "Continue a game" again.',),
-    'join': ('Open X4 Online again (Play in Steam, then Multiplayer) and join the game again.',),
-    'launch': ('Make sure Steam is running and you are signed in, then click the X4 Online icon again (on the desktop, '
-               'or "X4 Online (play)" in the Start menu).',),
-    'page': ('Click the X4 Online icon again (on the desktop, or "X4 Online (play)" in the Start menu): X4 opens on the '
-             'Multiplayer page.',),
+    'host': (f'Open {MOD_NAME} again (Play in Steam, then Multiplayer) and host the game again.',),
+    'continue': (f'Open {MOD_NAME} again (Play in Steam, then Multiplayer) and choose "Continue a game" again.',),
+    'join': (f'Open {MOD_NAME} again (Play in Steam, then Multiplayer) and join the game again.',),
+    'launch': (f'Make sure Steam is running and you are signed in, then click the "{MOD_NAME}" icon again (on the desktop or '
+               'in the Start menu).',),
+    'page': (f'Click the "{MOD_NAME}" icon again (on the desktop or in the Start menu): X4 opens on the Multiplayer page.',),
 }
 
 # the continued session's own log lines (netkit.milestone_session and its parts, in this order): the step's real progress
@@ -310,6 +311,7 @@ class Tracker:
         self.silent = set()   # ... and whose launchers went silent
         self.stays = False         # a restart in an X4 that stays open
         self.again = False         # a restart of a game that was not out of sync (the host's Resync)
+        self.joining = ''          # ... and that is for a friend who joins: its one sentence
         self.kind = kind
         self.spec = KINDS[kind]
         self.clock = clock
@@ -773,8 +775,8 @@ class Tracker:
         step = self.step
         slow = self.slow(now)
         title, sub, starts = self.spec['title'], self.spec['sub'], starts_text(self.kind)
-        if self.again:
-            title = TITLE_AGAIN
+        if self.again or self.joining:
+            title = self.joining or TITLE_AGAIN
         if self.stays:
             sub, starts = STAYS_SUB, ''
         out = {'kind': self.kind, 'state': self.state, 'title': title, 'sub': sub,
@@ -786,7 +788,7 @@ class Tracker:
                'players': [{'name': self.name(slot), 'state': state, 'you': slot == self.own_slot}
                            for slot, state in sorted(self.players.items())] if len(self.players) > 1 else []}
         if self.spec['restart']:
-            out['short'] = SHORT_AGAIN if self.again else SHORT_OUT
+            out['short'] = SHORT_JOIN if self.joining else SHORT_AGAIN if self.again else SHORT_OUT
         if self.state == 'active':
             out['left'] = 'Taking longer than usual' if slow and not self.told(now) else left_text(self.left_s(now))
             out['rest'] = NO_WORD if self.no_word(now) else out['left']   # beside the rows, which say who is waited for
@@ -808,13 +810,13 @@ class Tracker:
                 out.update(LOAD_HANGS, stuck=True)
             elif stuck:
                 out['left'] = 'This is taking too long'
-                out['note'] = f'This is taking too long: X4 Online is waiting for {stuck[0]}. {stuck[1]}'
+                out['note'] = f'This is taking too long: the mod is waiting for {stuck[0]}. {stuck[1]}'
                 out['stuck'] = True
         if self.failure:
             out['failure'] = self.failure
             if self.failure.get('tone') != 'info':
                 out['title'] = ('The restart did not finish on this PC.' if self.spec['restart']
-                                else 'X4 Online could not start X4.' if self.kind in ('launch', 'page')
+                                else f'{MOD_NAME} could not start X4.' if self.kind in ('launch', 'page')
                                 else 'This did not work.')
             out['sub'] = ''
             out['starts'] = ''
@@ -920,7 +922,7 @@ class Feed:
             if self.launch:
                 try:
                     from . import discord_rpc
-                    rpc_phase = ('resyncing' if restart else 'lobby' if kind in ('launch', 'page')
+                    rpc_phase = (joinwords.presence() if restart else 'lobby' if kind in ('launch', 'page')
                                  else 'joining' if kind == 'join' else 'preparing')
                     rpc_role = 'join' if kind in ('join', 'restart_join') else 'host'
                     discord_rpc.notify(rpc_phase, role=rpc_role, max_players=info.get('players') or 0)
@@ -952,7 +954,7 @@ class Feed:
             if t.spec['restart'] and t.visible():
                 t.fail([f'The launcher stopped: {ended_text}.' if ended else 'The launcher stopped.'])
             elif t.spec.get('until_menu') or error:   # X4 never reached its menu, or the launcher failed: say why
-                t.fail([plain_reason(ended) if ended else 'X4 Online stopped before X4 was ready.'])
+                t.fail([plain_reason(ended) if ended else f'{MOD_NAME} stopped before X4 was ready.'])
             else:   # a first game's wait: the player closed X4 or left the page (the page said any failure)
                 t.close()
             if self.launch:
@@ -1063,6 +1065,7 @@ class Feed:
                 info = info if isinstance(info, dict) else {}
                 self.begin('restart_host' if role == 'host' else 'restart_join',
                            {'names': info.get('names'), 'players': info.get('players'), 'slot': info.get('slot')})
+                self.tracker.joining = joinwords.of(joinwords.SAVED) if joinwords.hot() else ''
                 self.tracker.detail('saving', 'Every player\'s game is saved at the same step.')
             elif phase == 'restarting':
                 if self.tracker is None or not self.tracker.spec['restart'] or self.tracker.state != 'active':
@@ -1071,6 +1074,7 @@ class Feed:
                 stays = 'stays open' in said                                   # a resync in place (rejoin.inplace_words)
                 self.tracker.stays = stays
                 self.tracker.again = bool(said) and 'ut of sync' not in said and 'desync' not in said
+                self.tracker.joining = joinwords.of(joinwords.SAVED) if joinwords.hot() else ''
                 self.tracker.enter('closing', 'The game is saved. The continued game loads in this X4: it stays open.'
                                    if stays else 'The game is saved. X4 closes now and comes back by itself.')
             elif phase in ('failed', 'cancelled') and self.active() and self.tracker.spec['restart']:
@@ -1079,7 +1083,7 @@ class Feed:
             if self.launch and phase in ('saving', 'restarting'):
                 try:
                     from . import discord_rpc
-                    discord_rpc.notify('resyncing', role='host' if role == 'host' else 'join',
+                    discord_rpc.notify(joinwords.presence(), role='host' if role == 'host' else 'join',
                                        max_players=(info or {}).get('players') or 0)
                 except Exception:   # noqa: BLE001
                     pass
@@ -1591,17 +1595,17 @@ PLAIN = (
     (re.compile(r'Steam is not running|Steam runs as pid \d+ but ActiveProcess|expected exactly one steam\.exe', re.I),
      'Steam is not running, or you are not signed in to Steam.'),
     # steamwhy.refused and steam.NOT_HERE, whole: the launcher's check prints more rows behind its Steam row (28 Dec)
-    (re.compile(r'(Steam has more rights than X4 Online on this PC, [^\r\n]+|Windows does not let X4 look at Steam, [^\r\n]+|'
+    (re.compile(r'(Steam has more rights than [^\r\n]+? on this PC, [^\r\n]+|Windows does not let X4 look at Steam, [^\r\n]+|'
                 r'Steam runs, but not yet for this Windows user\.[^\r\n]*)'), lambda m: m.group(1)),
     (re.compile(r'X4 exited \(-?\d+\) before "Entering startmenu"', re.I), 'X4 closed before its main menu came up.'),
     (re.compile(r'no "Entering startmenu" in .* after \d+ s', re.I),
      'X4 did not reach its main menu: a Steam or X4 message may be waiting in a window of its own.'),
-    (re.compile(r'lane \d+ is in use|is in use by a running X4', re.I), "An X4 window of X4 Online's is still open."),
+    (re.compile(r'lane \d+ is in use|is in use by a running X4', re.I), "One of the mod's own X4 windows is still open."),
     (re.compile(r'X4 Foundations not found in any Steam library|could not find X4: Foundations on this PC', re.I),
-     'X4 Online could not find X4: Foundations on this PC. Install it through Steam or GOG, or choose the folder where X4 is '
-     '(click the X4 Online icon again: its window offers "Choose the X4 folder").'),
+     f'{MOD_NAME} could not find X4: Foundations on this PC. Install it through Steam or GOG, or choose the folder where X4 is '
+     f'(click the "{MOD_NAME}" icon again: its window offers "Choose the X4 folder").'),
     (re.compile(r'X4: Foundations is no longer in the folder chosen', re.I),
-     'X4: Foundations is no longer in the folder chosen for X4 Online. Click the X4 Online icon again: its window '
+     f'X4: Foundations is no longer in the folder chosen for {MOD_NAME}. Click the "{MOD_NAME}" icon again: its window '
      'offers "Choose the X4 folder".'),
     (re.compile(r'the game ended while this PC was joining it'), 'The game ended while you were joining it. If the host '
      'starts it again, wait until its lobby is open, then join again.'),
@@ -1617,7 +1621,7 @@ PLAIN = (
      "Location -> Restore Default (or turn off Documents backup in OneDrive), then try again."),
     (re.compile(r'(?:FileNotFoundError|PermissionError|OSError): \[WinError (?:2|3|5|396|1920)\][^\r\n]*Egosoft[\\/]+X4[^\r\n]*', re.I),
      "Cannot access X4's multiplayer profile folder in Windows' Documents folder. Check that your Documents folder "
-     "exists and is writable; if Windows Security Controlled folder access is enabled, allow X4 Online, then try again."),
+     f"exists and is writable; if Windows Security Controlled folder access is enabled, allow {MOD_NAME}, then try again."),
 )
 
 
@@ -1634,26 +1638,21 @@ def plain_reason(text, limit=300):
                     return plain()
             return plain
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(('File "', 'Traceback'))]
-    last = lines[-1] if lines else 'X4 Online stopped.'
+    last = lines[-1] if lines else f'{MOD_NAME} stopped.'
     return last if len(last) <= limit else last[:limit - 3] + '...'
 
 
 # ---- the installer's end (helper.pyw --installed): a word for the player, not a wait ----
 INSTALLED_KEEP_S = 30 * 60
-# The last versions whose installer made the desktop icon again at every update. A newer one leaves the icon alone.
-ICON_MADE_AGAIN = (0, 29, 7)
 
 
-def icon_may_have_moved(previous):
-    """An update from PREVIOUS made the desktop icon again ('' or None: a version too old to say which it was)."""
-    numbers = tuple(int(n) for n in re.findall(r'\d+', previous or '')[:3])
-    return not numbers or numbers <= ICON_MADE_AGAIN
-
-
-def installed_snapshot(version, previous=None, name='X4 Online', shortcut=None, upgrade=False, log_path=None, icon=True):
+def installed_snapshot(version, previous=None, name=MOD_NAME, shortcut=None, upgrade=False, log_path=None, icon=True,
+                       renamed=False):
     """What the window says when the installer finished: the version (updated from which), where the icon is, a button
-    that starts X4 Online as the icon does (shortcut: the installed .lnk it opens; None: no button). icon: False when
-    there is no icon on the desktop (a player who deleted it: an update does not bring it back)."""
+    that starts the mod as the icon does (shortcut: the installed .lnk it opens; None: no button). icon: False when
+    there is no icon on the desktop (a player who deleted it: an update does not bring it back). An update leaves the icon
+    where it is; renamed: the version before had the old name, and its icon gave way to one with the new name. Steam's file is
+    only written while Steam is closed (steamlib), and what was pinned to the Start menu was the old shortcut."""
     version = str(version or '').strip()
     previous = str(previous or '').strip()
     if previous and previous != version:
@@ -1663,11 +1662,15 @@ def installed_snapshot(version, previous=None, name='X4 Online', shortcut=None, 
     else:
         title = f'{name} {version} is installed' if version else f'{name} is installed'
     where = f'the "{name}" icon on your desktop, or with ' if icon else ''
-    lines = [f'To play, start {name} with {where}"{name} (play)" in the Start menu (open Start and type {name}).',
-             f'You do not need to start X4 from Steam: {"the icon" if icon else name} starts X4 by itself, already in its '
+    typed = re.match(r'\w*', name).group()   # one word finds it in Windows' search
+    lines = [f'To play, start it with {where}"{name} (play)" in the Start menu (open Start and type {typed}).',
+             f'You do not need to start X4 from Steam: {"the icon" if icon else "the mod"} starts X4 by itself, already in its '
              'multiplayer profile.']
-    if icon and (upgrade or previous) and icon_may_have_moved(previous):
-        lines.append('An update makes the desktop icon again, so it may now be in another place on your desktop.')
+    if renamed and (upgrade or previous):
+        lines.append((f'The icon is now called "{name}" (before: "{OLD_NAMES[0]}"), and it may be in another place on your desktop. '
+                      if icon else f'The mod is now called "{name}" (before: "{OLD_NAMES[0]}"). ')
+                     + 'Your Steam library shows the new name once Steam has been closed for a moment. If you had pinned the mod '
+                       'to the Start menu, you may have to pin it there again.')
     out = {'v': VERSION, 'kind': 'installed', 'state': 'info', 'show': True, 'title': title, 'restart': False,
            'sub': '', 'starts': '', 'lines': lines, 'owner': None, 'keep_s': INSTALLED_KEEP_S, 'wait': f'installed-{version}',
            'fraction': 1.0, 'steps': [], 'step': '', 'hide_when_x4': False}
@@ -1730,7 +1733,7 @@ def icon_stage(kit, environ=None, log=None, launch=None, clock=time.time):
     except OSError:
         pass
     feed = stage(folder / f'progress-start-{os.getpid()}.json', 'launch', log=log, environ=environ, launch=launch, clock=clock,
-                 log_path=kit / 'repo' / '.local' / f'second-{os.getpid()}.log', detail='X4 Online is starting.')
+                 log_path=kit / 'repo' / '.local' / f'second-{os.getpid()}.log', detail=f'{MOD_NAME} is starting.')
     return feed
 
 

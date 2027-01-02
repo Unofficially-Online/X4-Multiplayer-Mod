@@ -132,7 +132,7 @@ static void mpp_status_notices(status_row *row) {
 static void mpp_status_related(status_row *row) {
     /* the parts of other modules at the row's end */
     if (status_fits(row)) {
-        status_counted(row, amw_status(status_at(row), status_room(row)));
+        status_counted(row, hudev_news_status(status_at(row), status_room(row)));
     }
     if (status_fits(row)) {
         status_counted(row, ofd_status(status_at(row), status_room(row)));

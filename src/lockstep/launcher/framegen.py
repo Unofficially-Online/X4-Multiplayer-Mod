@@ -16,9 +16,10 @@ After such an end (gate row 239; "any way we can fix the fsr crash?"): the multi
 - ended() keeps it for this install, FILE {'off', 'at', 'written', 'told', 'line'}.
 - kept_off() gives profile.prepare the one setting to write over the import into the MULTIPLAYER profile's config.xml.
   The player's own X4 and its settings are read, never written.
-- The player is told: on the Multiplayer page (OFF_LINES, and the switch there) and once in their chat (OFF_TEXT).
-- They put it back with the page's switch (FRAMEGEN|1), or in X4's settings in a multiplayer game: a start that finds
-  the setting on in the profile where the last one wrote off takes it as their word.
+- The player is told: on the Multiplayer page (OFF_LINES) and once in their chat (OFF_TEXT).
+- They put it back in X4's own display settings, in multiplayer: a start that finds the setting on in the profile where the
+  last one wrote off takes it as their word. The page has no switch for it (the owner, 1 Jan 2027: "get rid of the fsr
+  setting"); the request of older pages, FRAMEGEN|0/1, still does what it says (choose).
 Whether X4 stays up without it is not known yet; no words here say so."""
 import json
 import os
@@ -37,9 +38,9 @@ END_LINES = ('X4 closed by itself inside its own AMD FSR Frame Generation. This 
 FILE = 'framegen.json'              # beside player.json; a file of its own: it is written without a click, right behind a
                                     # crash, and never puts the player's name, keys and choices at risk
 TRIES, TRY_S = 5, 0.2
-OFF_LINES = (END_LINES[0], 'It is off in multiplayer now. To turn it on again: the Multiplayer page, under Problem report.')
-OFF_TEXT = ('X4 closed inside its AMD FSR Frame Generation, so it is off in multiplayer now. You can turn it on again on '
-            f'the Multiplayer page, or in X4: {WHERE}.')
+OFF_LINES = (END_LINES[0], f'It is off in multiplayer now. To turn it on again, here in multiplayer: {WHERE}.')
+OFF_TEXT = ('X4 closed inside its AMD FSR Frame Generation, so it is off in multiplayer now. You can turn it on again here '
+            f'in multiplayer: {WHERE}.')
 START = int(time.time())
 not_written = False                 # a note this launcher could not write yet
 
@@ -88,7 +89,8 @@ def _write(kept, path):
 
 def note(path=None):
     """The kept note while the setting is held off for multiplayer, else {}. A file that is there says so by itself: one that
-    cannot be read now, or does not parse, is {'off': True, 'unread': True}, and nothing is concluded from it."""
+    cannot be read now is {'off': True, 'unread': True}, one that is no note {.., 'unread': 'broken'}: nothing is concluded
+    from either."""
     path = _file(path)
     for tried in range(TRIES):
         try:
@@ -101,8 +103,12 @@ def note(path=None):
             continue
         except ValueError:
             break
-        return kept if isinstance(kept, dict) and kept.get('off') is True else {'off': True, 'unread': True}
-    return {'off': True, 'unread': True}
+        if isinstance(kept, dict) and kept.get('off') is True:
+            return kept
+        break
+    else:
+        return {'off': True, 'unread': True}
+    return {'off': True, 'unread': 'broken'}
 
 
 def ended(clients, log=None, path=None):
@@ -126,7 +132,7 @@ def ended(clients, log=None, path=None):
 
 
 def choose(on, path=None):
-    """FRAMEGEN|0/1, the page's switch: on takes the note away, off keeps it (without a word in the chat: they know)."""
+    """FRAMEGEN|0/1, the switch of older pages: on takes the note away, off keeps it (without a word in the chat: they know)."""
     global not_written
     _write(None if on else {'off': True, 'at': int(time.time()), 'told': START}, _file(path))
     not_written = False
@@ -155,6 +161,8 @@ def wrote_off(path=None):
     """The profile is made with kept_off's setting: from now on an 'on' in it is the player's own."""
     path = _file(path)
     held = note(path)
+    if held.get('unread') == 'broken':   # a whole one in its place, without a word in the chat: else X4's settings could
+        held = {'off': True, 'at': int(time.time()), 'told': START}        # never turn it on again
     if held and not held.get('written') and not held.get('unread'):
         try:
             _write({**held, 'written': True}, path)

@@ -35,6 +35,8 @@
  *   fpres_vision_all()                view points' after-connect rule: every re-parented object (Rust)
  *   fpres_source, fpres_space, fpres_credit, fpres_live
  *                                     called by X4 through company vision's own near page (Rust only)
+ *   fpres_pictured                    called by X4: "has a snapshot" of a station, the entry of X4's table for
+ *                                     stations (company vision, Rust only)
  *   fpres_known_to, fpres_info, fpres_cast
  *                                     called by X4: the three function entries, through the near page
  *   fpres_ui_owner                    called by X4: the UI player faction's tail jump, through the near page
@@ -49,7 +51,8 @@
  *   native_gate_faction_discover    on by default; needs native_gate_faction_present; off in mixed games
  *   native_gate_faction_ui_owner    on by default; needs native_gate_faction_present (presentation only)
  *   native_gate_company_vision      on by default; needs native_gate_faction_discover; off in mixed games;
- *                                   status gate.company_vision_status(): the COMPANY_VISION row
+ *                                   status gate.company_vision_status(): the COMPANY_VISION row;
+ *                                   X4MP_VISION_PICTURES=0: fpres_pictured counts alone (view_unnamed)
  *   native_gate_company_known       on by default; needs native_gate_company_vision: a company's ship or
  *                                   station is known to its own company from its owner update on
  *   Stop reason: none of its own; the probe asserts on a refused arming, which stops the session.
@@ -164,8 +167,12 @@ __attribute__((unused)) static struct {
     unsigned view_slot;
     volatile int64_t view_company;
     volatile int64_t view_shared;
+    volatile int64_t view_unnamed;
+    volatile int64_t credited_nobody;
+    unsigned pictures;
     uint8_t (*source_test)(void *);
     uint8_t (*live_test)(void *);
+    uint8_t (*pictured_test)(void *);
     uint8_t *(*component_test)(uint64_t);
 } fpres_vision_c;
 #define fpres_vision_on (fpres_vision_c.on)
@@ -174,8 +181,12 @@ __attribute__((unused)) static struct {
 #define fpres_view_slot (fpres_vision_c.view_slot)
 #define fpres_view_company (fpres_vision_c.view_company)
 #define fpres_view_shared (fpres_vision_c.view_shared)
+#define fpres_view_unnamed (fpres_vision_c.view_unnamed)
+#define fpres_credited_nobody (fpres_vision_c.credited_nobody)
+#define fpres_pictures (fpres_vision_c.pictures)
 #define fpres_source_test (fpres_vision_c.source_test)
 #define fpres_live_test (fpres_vision_c.live_test)
+#define fpres_pictured_test (fpres_vision_c.pictured_test)
 #define fpres_component_test (fpres_vision_c.component_test)
 __attribute__((unused)) static uint8_t fpres_source(void *object) {
     (void)object;
@@ -192,6 +203,10 @@ __attribute__((unused)) static void fpres_credit(void *object, void *faction, ui
 }
 __attribute__((unused)) static uint8_t fpres_live(void *object) {
     (void)object;
+    return 0;
+}
+__attribute__((unused)) static uint8_t fpres_pictured(void *station) {
+    (void)station;
     return 0;
 }
 __attribute__((unused)) static void fpres_vision_clear(void) {

@@ -17,14 +17,15 @@ from pathlib import Path
 import shutil
 
 from . import hostswitches, modfirsts, modoptions, modscripts
+from .modname import MOD_NAME
 
 EXTENSION_ID = 'x4_lan_lab'
 BASE = Path(__file__).resolve().parents[1] / 'base'  # sha256.lua, player faction data, x4lan_net DLL
 BASE_UI = ['ui/sha256.lua']
 PLACEHOLDERS = ('@X4LANE_PORT@', '@X4LANE_TOKEN@', '@X4LANE_SLOT@', '@X4LANE_CLIENTS@')
 CONTENT_HEAD = ('<?xml version="1.0" encoding="utf-8"?>\n'
-                '<content id="x4_lan_lab" name="X4 lockstep client" description="Disposable lockstep test client" '
-                'author="X4 lockstep" version="100" date="2026-11-01" save="false">\n'
+                f'<content id="x4_lan_lab" name="{MOD_NAME}" description="The multiplayer game itself. Comes and goes with '
+                f'each game." author="{MOD_NAME}" version="100" date="2026-11-01" save="false">\n'
                 '  <dependency version="900" />\n')
 CONTENT = CONTENT_HEAD + '</content>\n'
 # A session with start stories (tools/dev/native_gate_session_start.py story_files: md/x4lan_story.xml and patches of the

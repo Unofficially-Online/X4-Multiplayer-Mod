@@ -1,21 +1,22 @@
 #!/bin/sh
-# X4 Online for Linux players who run the Windows X4: Foundations through Proton: X4 from Steam, or X4 from GOG with Heroic
-# or Lutris (docs/LINUX-PROTON.md, README-LINUX.txt).
+# Silver's Multiplayer Mod for Linux players who run the Windows X4: Foundations through Proton: X4 from Steam, or X4 from
+# GOG with Heroic or Lutris (docs/LINUX-PROTON.md, README-LINUX.txt).
 # Installs for this user only: no root, no system packages, nothing downloaded.
 #
 #   ./install.sh [--x4 DIR] [--steam-entry] [--data DIR] [--no-install-deps]
 #
 #   --x4 DIR          play the X4 in this folder (the one that holds X4.exe). Only needed when X4 is neither in Steam nor in
 #                     Heroic or Lutris, or to choose between two; `x4-online folder DIR` changes it later.
-#   --steam-entry     also add "X4 Online" to the Steam library (Steam must be closed). Needed for the Flatpak and snap
-#                     Steam and for the Steam Deck's Game Mode: Steam then starts X4 Online inside its own sandbox.
+#   --steam-entry     also add the mod to the Steam library (Steam must be closed). Needed for the Flatpak and snap
+#                     Steam and for the Steam Deck's Game Mode: Steam then starts the mod inside its own sandbox.
 #   --data DIR        install into DIR instead of ~/.local/share/x4-online (or the Flatpak / snap Steam's own folder)
 #   --no-install-deps skip automatic installation of missing system helpers (python3, numactl on asymmetric NUMA CPUs)
 #
-# Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what X4 Online needs from Steam, Heroic
+# Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what the mod needs from Steam, Heroic
 # or Lutris and X4 (linuxplat.CODES: 12 = the Linux X4 is installed, not the Windows one); 5 Steam must be closed; 64 usage.
 set -eu
 
+MOD_NAME="Silver's Multiplayer Mod"   # what the player reads; folders, commands and files keep the old name (x4-online)
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 kit="$here/kit"
 steam_entry=0
@@ -25,7 +26,7 @@ data=''
 x4=''
 
 say() { printf '%s\n' "$*"; }
-fail() { code=$1; shift; printf 'X4 Online: %s\n' "$*" >&2; exit "$code"; }
+fail() { code=$1; shift; printf '%s: %s\n' "$MOD_NAME" "$*" >&2; exit "$code"; }
 usage() { sed -n '6,14p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
 
 pkg_install_cmd() {
@@ -90,7 +91,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ "$(id -u)" -ne 0 ] || fail 1 'do not run this as root or with sudo: X4 Online installs for your own user only.'
+[ "$(id -u)" -ne 0 ] || fail 1 'do not run this as root or with sudo: the mod installs for your own user only.'
 if [ ! -f "$kit/release.json" ] || [ ! -f "$here/VERSION" ] || [ ! -f "$here/x4-online" ]; then
   fail 1 'this package is incomplete: download it again and unpack the whole file.'
 fi
@@ -99,13 +100,13 @@ read -r version < "$here/VERSION"
 PYTHON=${X4ONLINE_PYTHON:-python3}
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
   if [ "$PYTHON" = python3 ]; then
-    maybe_install_pkg python3 'X4 Online needs Python 3.10 or newer' || true
+    maybe_install_pkg python3 "$MOD_NAME needs Python 3.10 or newer" || true
   fi
 fi
 command -v "$PYTHON" >/dev/null 2>&1 ||
   fail 2 "python3 was not found. Install it with your system's package manager (for example: sudo apt install python3, sudo dnf install python3, sudo pacman -S python), then run this again."
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' ||
-  fail 2 "X4 Online needs Python 3.10 or newer; this PC has $("$PYTHON" -V 2>&1)."
+  fail 2 "the mod needs Python 3.10 or newer; this PC has $("$PYTHON" -V 2>&1)."
 
 if [ -n "$x4" ]; then   # the folder of X4.exe, by its full name
   [ -f "$x4" ] && x4=$(dirname -- "$x4")
@@ -119,7 +120,7 @@ py() {
   PYTHONPATH="$kit/repo/src" PYTHONDONTWRITEBYTECODE=1 X4ONLINE_PLATFORM='' X4ONLINE_HOME="${data:-${X4ONLINE_HOME:-}}" "$PYTHON" "$@"
 }
 
-say "X4 Online $version for Linux (Proton)"
+say "$MOD_NAME $version for Linux (Proton)"
 say 'Looking for X4 (the Windows version, from Steam or from GOG), its Proton and its prefix:'
 status=0
 py -m lockstep.launcher.linuxplat check || status=$?
@@ -161,7 +162,7 @@ if [ -d "$data/current/kit/repo/.local" ] && [ ! -e "$tmp/kit/repo/.local" ]; th
 fi
 # If a previous release was installed under another standard data folder (e.g. native vs Flatpak/snap Steam),
 # migrate its .local saves/settings (when we do not already have one) and clean up its stale release folders
-# so launching X4 Online can never accidentally pick up an older version.
+# so launching the mod can never accidentally pick up an older version.
 if [ "$custom_data" -eq 0 ]; then
   for alt in \
     "${XDG_DATA_HOME:-$HOME/.local/share}/x4-online" \
@@ -280,7 +281,7 @@ if [ -f "$here/x4-online.png" ] && cp "$here/x4-online.png" "$data/x4-online.png
 cat > "$desktop.new" <<EOF
 [Desktop Entry]
 Type=Application
-Name=X4 Online
+Name=$MOD_NAME
 Comment=Multiplayer for X4: Foundations through Proton (an unofficial fan project)
 Exec="$exec_path"
 Icon=$icon
@@ -298,32 +299,41 @@ fi
   say "desktop $desktop"
 } > "$data/installed.txt.new"
 
+# An entry in the Steam library stays in the record, so that uninstall.sh takes it out again; one with the name the mod had
+# before gets the one of today (linuxplat.steam_entry; never two, and none for a player who took it out). Steam's own file
+# is asked at every update: under the old name this script forgot the entry at each one without --steam-entry.
+old_entry=''
+[ -f "$data/installed.txt" ] && old_entry=$(sed -n 's/^steam-entry //p' "$data/installed.txt" | head -n 1)
 if [ "$steam_entry" -eq 1 ]; then
   if py -m lockstep.launcher.linuxplat steam-entry add "$data/x4-online"; then
     say "steam-entry $data/x4-online" >> "$data/installed.txt.new"
   else
-    say 'The Steam library entry was not added (see above); X4 Online is installed without it.'
+    say 'The Steam library entry was not added (see above); the mod is installed without it.'
   fi
+elif py -m lockstep.launcher.linuxplat steam-entry update "${old_entry:-$data/x4-online}" || [ -n "$old_entry" ]; then
+  say "steam-entry ${old_entry:-$data/x4-online}" >> "$data/installed.txt.new"
 fi
 mv -f "$data/installed.txt.new" "$data/installed.txt"
 
 say ''
-say "X4 Online $version is installed in $data."
+say "$MOD_NAME $version is installed in $data."
 if [ -n "$x4" ]; then
   "$data/x4-online" folder "$x4" || say "The folder was not kept (see above): x4-online folder /path/to/X4 sets it."
 fi
 if [ "$program" = Steam ]; then
-  say 'Start it: "X4 Online" in your applications menu, or the command x4-online (Steam must be running).'
+  say "Start it: \"$MOD_NAME\" in your applications menu, or the command x4-online (Steam must be running)."
 else
-  say 'Start it: "X4 Online" in your applications menu, or the command x4-online.'
+  say "Start it: \"$MOD_NAME\" in your applications menu, or the command x4-online."
 fi
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) say "($bin is not in your PATH: the command is $bin/x4-online.)" ;;
 esac
-if [ "$flavour" != native ] && [ "$steam_entry" -eq 0 ]; then
-  say "Your Steam is the $flavour package: X4 Online has to run inside its sandbox. Close Steam and run"
+if [ "$flavour" != native ] && ! grep -q '^steam-entry ' "$data/installed.txt"; then
+  say "Your Steam is the $flavour package: the mod has to run inside its sandbox. Close Steam and run"
   say "  ./install.sh --steam-entry"
-  say 'then start X4 Online from your Steam library.'
+  say "or, when you have the .run file,"
+  say "  sh X4-Online-$version-linux-proton.run --steam-entry"
+  say "then start $MOD_NAME from your Steam library."
 fi
 say "Remove it: $data/uninstall.sh"

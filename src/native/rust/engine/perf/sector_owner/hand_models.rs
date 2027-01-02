@@ -128,6 +128,11 @@ pub(super) const fn who(has_controls: bool, slot: u32) -> Flies {
     }
 }
 
+/// See `Flies`, of the live `ship`.
+pub(super) fn flown(ship: Address) -> Flies {
+    who(level::hands_of(ship).is_some(), level::pilot_of(ship))
+}
+
 /// Every PC in the step in which the ship at `object` with the key `key` crosses, or is put as it was told: the number of the
 /// model X4 gives it now. `told`: the one it had when it was told. `UNKNOWN`: no player is at its helm, or X4 cannot be asked.
 fn chosen(object: usize, key: u64, told: i32) -> i32 {
@@ -152,9 +157,7 @@ fn chosen(object: usize, key: u64, told: i32) -> i32 {
 
 /// X4's pilot flies the ship at `object`, which a player is in and whose model is another one than was told: it gets the told one.
 fn by_crew(object: usize) -> bool {
-    let ship = Address::new(object);
-    let flies = who(level::hands_of(ship).is_some(), level::pilot_of(ship));
-    let is_one = BY_CREW.load(Relaxed) && flies == Flies::Crew;
+    let is_one = BY_CREW.load(Relaxed) && flown(Address::new(object)) == Flies::Crew;
     CREW.fetch_add(is_one.into(), Relaxed);
     is_one
 }

@@ -55,6 +55,7 @@ pub(crate) mod rows;
 pub(crate) mod safe_place;
 pub(crate) mod script_cuts;
 pub(crate) mod sector_owner;
+pub(crate) mod shape_aboard;
 pub(crate) mod shape_due;
 pub(crate) mod space_guard;
 pub(crate) mod stations;
@@ -282,6 +283,7 @@ pub(crate) fn restore() -> bool {
     ok &= heap_search::restore();
     ok &= particles_early::restore();
     ok &= step_gap::restore();
+    ok &= shape_aboard::restore();
     ok &= shape_due::restore();
     ok &= lane_ways::restore();
     ok &= way_pools::restore();

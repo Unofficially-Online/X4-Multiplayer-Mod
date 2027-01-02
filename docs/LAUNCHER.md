@@ -4,7 +4,7 @@
 client is a separate, windowed X4 process with its own game view and its own
 disposable profile. A player's start (the Multiplayer page) makes that profile
 anew too, but what he saved there by X4's own save menu, in a game of his own,
-stays in its `save` folder (`Documents/Egosoft/X4/45xxx/save`), and X4 Online's
+stays in its `save` folder (`Documents/Egosoft/X4/45xxx/save`), and the mod's
 X4 lists it again. X4 started by Steam has the player's own profile and does not.
 
 ## Commands
@@ -217,12 +217,12 @@ On Windows with an AMD card the same call ends in a fault of the card's driver; 
 
 After such an end the next start of the multiplayer X4 has `fsr3g` off. The note is `framegen.json` beside `player.json`, and
 `profile.prepare` writes the setting over the import into the multiplayer profile only; the player's own profile is not
-changed. The player sees it on the Multiplayer page (with a switch under "Problem report", request `FRAMEGEN|0/1`) and once
-in the chat. Turning the setting on in X4 during a multiplayer game puts it back as well.
+changed. The player is told on the Multiplayer page and once in the chat. Turning the setting on in X4's own display settings,
+in multiplayer, puts it back. The page has no switch for it; the request of older pages, `FRAMEGEN|0/1`, is still understood.
 
 A player's X4 runs in a launcher profile, so it used to start with X4's default window, graphics, sound and key
 bindings. `ownsettings.py` copies the player's own ones in at every start of a player path: `x4ls lobby` and the netplay
-page (`netlobby.py`, what the Steam helper and the "X4 Online" shortcuts run). Not for test windows (`--display`,
+page (`netlobby.py`, what the Steam helper and the "Silver's Multiplayer Mod" shortcuts run). Not for test windows (`--display`,
 `--page-preview`, unless `X4LS_OWN_PROFILE` names the source), not for `x4ls play`/`join` lanes and not for the
 capture X4.
 
@@ -419,7 +419,7 @@ refuses that access to a process that runs as administrator when the asker does 
 Steam's level, so it works from there.
 
 - **Before the start** `steam.status()` makes the same try. Refused: the launcher starts no X4 and says that Steam has more
-  rights than X4 Online, how that comes about without the player's doing, and what to do (`steamwhy.refused`). Windows' own
+  rights than Silver's Multiplayer Mod, how that comes about without the player's doing, and what to do (`steamwhy.refused`). Windows' own
   list of programs it always starts as administrator is read (`steam.always_admin`, the tick in a program's Properties), so
   the window can name that tick. Both at the same level and still refused: another program may guard Steam. No entry for this
   Windows user at all: it says that too. What cannot be found out stops nobody. The reason and the row below are in
@@ -466,7 +466,7 @@ installer serve both (`shop.py`, `game.locate`; on Linux `gogplat.py`, below):
 - **Which folder:** the one the player chose, then Steam's libraries, then GOG's
   registry entry (`GOG.com\Games\<id>`, `path`); the first X4 that can be played. With
   both shops' X4 on one PC the Multiplayer page has a row for it (`X4COPY|steam`,
-  `X4COPY|gog`), which counts from X4 Online's next start.
+  `X4COPY|gog`), which counts from the mod's next start.
 - **With GOG's X4** nothing asks for Steam (`steam.status`), no Steam app id goes into
   the environment, nothing is written into Steam's files, and the sentences that name
   Steam name GOG Galaxy (`shop.words`). For Steam's X4 all of this is as it was.
@@ -489,6 +489,46 @@ installer serve both (`shop.py`, `game.locate`; on Linux `gogplat.py`, below):
   `steam.exe` look for the Steam client, and without one X4 never starts. GOG's
   Linux X4, which both programs offer first, is answered with the steps to the Windows
   one (`linuxplat.GOG_NATIVE`). For players see docs/LINUX-PROTON.md.
+
+## X4 on a drive without links (`fardrive.py`, `src/native/far_drive`, 1 Jan 2027)
+
+A game view is made of links beside the installation: junctions for X4's folders, a second name for each of its 67 files.
+exFAT, which most external drives have, knows neither. Since row 404 its player hears so; with this part they play.
+
+Windows wants the drive that HOLDS a junction to be NTFS, not the one it leads to (MEASURED on a Windows 10: from C: onto a disc
+with UDF, root and folder, files read through it with the same sums; a hard link is refused there). So for such a player, and
+for nobody else:
+
+- **The view lies on the launcher's own drive** (`<drive>\x4ls-lanes`, as for everybody whose X4 is on that drive). The folders
+  and the packs are junctions across.
+- **X4.exe, its libraries and the files up to 1 MiB are copied once** to `.local/x4-copies/<key>` (129 MB of 19.9 GB, MEASURED by
+  their sizes) and compared with X4's own, size and time, at each start; the view has second names of the copies. An update
+  is copied anew. A copy gets its name when it is whole and on the disk.
+- **The 38 catalogue files are read where they lie.** READING (9.00): X4 opens `01.cat`, `01.dat` and so on from its working folder
+  and from nowhere else, at its very start (GameClient::Init 0x1223ce0), long before the extension's Lua loads the gate. So
+  something of ours has to be there first: X4.exe imports two functions of `XINPUT1_3.dll` by number, and Windows takes the one
+  beside X4.exe. Ours reads `x4mp-files.txt` in the view (a name, a tab, the real path), points X4.exe's own imports of
+  CreateFileW, GetFileAttributesW and GetFileAttributesExW at itself, and opens a listed file where it lies, for reading.
+  Every other name goes on as it came, and what is written goes into the view. The pads are handed on to Windows' own library.
+- **X4's folder is never written to.** Steam's and GOG's checks and updates see it as it is.
+
+The library says one line before X4's first instruction (`x4mp-files.log` in the view), and the launcher reads it right after
+it has started X4 (`fardrive.check`): `files 38, calls 3 of 3`. Anything else, or nothing, would be an X4 that ends without its
+catalogues in a box of its own: it is closed, the log has the row `NOT READ`, and the player reads that X4's files could not be
+read from there. Our quick answers to X4's questions about extension files (`perf_engine/src/load_fast`, `X4MP_LOAD_FAST`) take the
+same three imports later on and want Windows' own address in them, so in this version they stay off for these players, and the
+launcher's log says so. The next version's loader knows
+the library by the mark it exports (`x4mp_far_drive`) and calls on through it.
+
+**The drive pulled out while X4 runs**: X4 cannot read on, as without us; its program itself lies on C:. When it has ended, the
+player hears that the drive is gone. Saves are on the launcher's drive. NOT TRIED.
+
+**Not carried**: a network drive (a junction does not lead to another PC), a launcher that itself lies on a drive without links, a
+kit without the library (`make_release_kit.py --far-drive`, built by `src/native/far_drive/build.py --zig`). Those players hear
+row 404's sentence. Linux and Mac have links on every drive and are not touched.
+
+`X4LS_TEST_NO_LINKS=1` treats every drive as one without links, for a trial on any Windows PC. `X4LS_FAR_DLL` names the library for a
+checkout. The library's own test: `far_drive_check.exe XINPUT1_3.dll` (Windows or Wine).
 
 ## Several X4 processes
 
@@ -1238,13 +1278,13 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     the row says it. Row in the continue's log: `STORY_HEAL slot= script= cue= actor=
     was= now= result=speaks_again|waits_for_player|no_actor|no_time|error`. Other scenes: one line each in its table `SCENES`.
 - **Saved games (0.24, 1 Dec): save together, continue later** (`src/lockstep/launcher/savedgames.py`).
-  - **Saving.** The Multiplayer session page (Escape) has a Save section: a name box and **Save game** (any player; the
-    person's save above: every PC saves at one tick through the input stream; the row under it says "Saving the game on
-    every player's PC...", then "Saved (name)."), and **Autosave** (Off, every 5, 10, 15, 30 or 60 minutes; a session
-    starts with its overlay's `native_gate_save_every`, 15 minutes in a hosted game). Any player may change it: the
-    request goes the same way (file `autosave`, name `off` or `m<minutes>`), every client hears it in the same frame and
-    changes the interval at one tick from its game time (`AUTOSAVE asked / reached`, `PERIODIC_SAVE every=<ticks>|off`),
-    and every player reads "Autosave every N minutes (who)". Milestone saves stay as above. Test ops `mp_save NAME`,
+  - **Saving.** X4's own save menu and quick save (any player; the person's save above: every PC saves at one tick through the
+    input stream), and the **Autosave**, which the host sets in the Host menu before the game begins or goes on (off, every 5,
+    10, 15, 20, 30 or 60 minutes; 20 without a choice; `autosavechoice.py`, the recipe's `save_every`, the overlay's
+    `native_gate_save_every`). Until 1 Jan 2027 the page during a game had Save game and Autosave itself; the session still takes
+    a changed interval the same way (file `autosave`, name `off` or `m<minutes>`; every client hears it in the same frame and
+    changes the interval at one tick from its game time: `AUTOSAVE asked / reached`, `PERIODIC_SAVE every=<ticks>|off`).
+    Milestone saves stay as above. Test ops `mp_save NAME`,
     `mp_autosave off|m<N>`, `mp_save_look`. Saving stays off with a Linux PC (the section says so).
   - **On foot at a station.** If the crosshair misses someone, stand within four metres and type `/talk` in chat.
     This starts a conversation with the nearest available person in your room. On a station transporter pad,

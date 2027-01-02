@@ -659,6 +659,8 @@ static KILLED: [Cell<[u64; 4]>; KILLED_MAX] = [const { Cell::new([0; 4]) }; KILL
 static SHORT: AtomicU64 = AtomicU64::new(0);
 /// Deaths this PC told of what has a number all PCs share, though no turn of its sector had it yet.
 static UNTURNED: AtomicU64 = AtomicU64::new(0);
+/// See `of_what_hangs`.
+static ON_ROCKS: AtomicU64 = AtomicU64::new(0);
 /// How many were.
 static KILLED_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// See `KILLED`: more than die in two steps.
@@ -1308,7 +1310,7 @@ pub(super) fn hold_death(victim: Address, reason: u32, killer: Address, time: f6
         return is_told;
     }
     let kept = keep(death) && {
-        let is_told = mined::ends(victim, death.ship(), reason, sector);
+        let is_told = mined::ends(victim, death.ship(), reason, sector).or_else(|| of_what_hangs(victim));
         death.0[PLACE + 3] = aboard::tell(victim, death.ship()) as u32;
         let mut numbers = death.numbers();
         numbers[HANGS_ON] = drops::told_place(victim, is_ship_or_station(victim));
@@ -1432,6 +1434,18 @@ pub(super) fn has_all_by_number(is_own: bool, is_regions: impl FnOnce() -> bool)
 /// `sown_lv_unturned`, each PC's own: such deaths this PC told. Above 0 says that this stands.
 pub(super) fn says_all_have(is_told: Option<bool>, by_number: bool, others_have: bool) -> bool {
     is_told.unwrap_or(by_number || others_have)
+}
+
+/// See `says_all_have`, for the live `victim`: no PC can say that all have what hangs on a rock, a crystal or a place to mine. Each PC
+/// has those of the rocks that have a body there, and that goes by who is near on that PC. None: it hangs on no rock.
+/// THE FAULT: their numbers come from their rocks' names, which all PCs share, so the owner said that every PC has them. MEASURED (row
+/// 594, yardstill-0595w18-on): PC 1 put 20 crystals away in 6,545 and PC 2 seven of them; in 6,557 PC 2 told the ends of the other
+/// 13, as everybody's. PC 1 had none of them (`sown_lv_short` 13 and 0) and held 13 dead less (`sown_rl_held` 2,337 and 2,350).
+/// `sown_lv_on_rocks`, each PC's own: such ends this PC told. Above 0 says that this stands.
+fn of_what_hangs(victim: Address) -> Option<bool> {
+    let hangs = region_things::hangs_on_a_rock(victim);
+    ON_ROCKS.fetch_add(hangs.into(), Relaxed);
+    hangs.then_some(false)
 }
 
 /// A death goes by a record, but not that of what was made under an owner, some time from now (`is_later`), while the
@@ -2025,6 +2039,7 @@ pub(super) fn place_fields(row: &mut Row<'_>) {
 /// The part of the `PERF_SINCE` row.
 pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_lv_unturned", UNTURNED.load(Relaxed));
+    row.u64("sown_lv_on_rocks", ON_ROCKS.load(Relaxed));
 }
 
 /// The part of the `PERF_NEWER` row.

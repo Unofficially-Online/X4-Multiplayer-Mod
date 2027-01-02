@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chatkeys, console, dlcs, extension, game, instance, nothere, priority, profile, rejoin, session, shop, steam, timelines
+from . import chatkeys, console, dlcs, extension, fardrive, game, instance, nothere, priority, profile, rejoin, session, shop, steam, timelines
 
 LOBBY_LUA = session.ROOT / 'tools/dev/native_gate_lobby.lua'
 LOBBY_UI = 'ui/native_gate_lobby.lua'
@@ -1144,6 +1144,7 @@ def lobby_run(o: LobbyOptions, log=print):
         session.full_speed(proc)
         record['pids'].append(proc.pid)
         stamp_pid(record, proc.pid)
+        fardrive.check(view, proc, log)
         state_file.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
         log(f'lobby: X4 pid {proc.pid}, profile {profile_id}, view {view}; choose Multiplayer in its main menu')
         session.wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{o.lane}.log', 'Entering startmenu', proc, 240)

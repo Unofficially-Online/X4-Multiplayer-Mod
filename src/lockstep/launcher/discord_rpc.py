@@ -1,4 +1,4 @@
-"""Discord Rich Presence for X4 Online (pure Python stdlib, zero external dependencies).
+"""Discord Rich Presence for the mod (pure Python stdlib, zero external dependencies).
 
 Talks directly to Discord's local IPC endpoint (Windows named pipe ``\\\\.\\pipe\\discord-ipc-0..9`` via Win32
 overlapped I/O with hard timeouts; Linux/macOS Unix domain socket ``discord-ipc-0..9``). Fails silently when
@@ -21,6 +21,8 @@ import threading
 import time
 import uuid
 
+from .modname import MOD_NAME
+
 DEFAULT_CLIENT_ID = '1583998400695767183'
 ENV_ENABLED = 'X4LS_DISCORD_RPC'
 ENV_CLIENT_ID = 'X4LS_DISCORD_CLIENT_ID'
@@ -38,8 +40,7 @@ MAX_IPC_SLOTS = 10
 MAX_FRAME_BYTES = 1024 * 1024
 MAX_TEXT_LEN = 128
 
-MOD_NAME = "Silver's X4 MP Mod"
-LARGE_IMAGE_KEY = 'x4_online'
+LARGE_IMAGE_KEY = 'x4_online'   # the picture's name at Discord
 LARGE_IMAGE_TEXT = MOD_NAME
 
 _PRESENCE_LINE_RE = re.compile(r'PRESENCE_STATE\s+activity=([^\r\n]+?)\s+sector=([^\r\n]+)')
@@ -146,6 +147,9 @@ def build_activity(
     elif kind == 'resyncing':
         details = MOD_NAME
         state = 'Resyncing Session'
+    elif kind == 'hotjoin':   # everybody reloads because a friend joins (joinwords.py)
+        details = MOD_NAME
+        state = 'Hotjoin · A friend is joining'
     elif kind == 'playing':
         mode_label = 'Own Companies' if str(company or '').strip().lower() == 'own' else 'Co-op'
         clean_act = scrub_text(activity, limit=48)
@@ -157,7 +161,7 @@ def build_activity(
         elif clean_sec:
             details = f'{MOD_NAME} · {clean_sec}'
         else:
-            details = f'Playing {MOD_NAME} · {mode_label}'
+            details = f'{MOD_NAME} · {mode_label}'   # Discord writes 'Playing' above it
         state = 'Resyncing...' if (resyncing or not in_sync) else f'{mode_label} · In Sync'
     else:
         return None
@@ -775,7 +779,8 @@ def on_progress_phase(phase, fields=None, kind=None):
             clear()
             return
         if kind in ('restart_host', 'restart_join') or phase == 'resyncing':
-            notify('resyncing', role=role, company=company, connected=connected, max_players=max_players,
+            from . import joinwords
+            notify(joinwords.presence(), role=role, company=company, connected=connected, max_players=max_players,
                    session_id=session_id)
         elif phase in ('hosting', 'waiting'):
             notify('lobby', role=role, company=company, connected=connected, max_players=max_players,

@@ -92,7 +92,7 @@ class MpMenu(unittest.TestCase):
         rows = self.rows(g)
         self.assertEqual([r.id for r in rows], ['header'] * 5 + ['x4lan_mp_network', 'x4lan_mp_copy', 'header',
                                                                  'x4lan_mp_player1', 'x4lan_mp_player2', 'line', 'x4lan_mp_leave',
-                                                                 'header', 'x4lan_mp_report_names', 'x4lan_mp_report'])
+                                                                 'header', 'x4lan_mp_report'])
         self.assertEqual(rows[0].name(), 'You are player 2 of 2')     # the lines of before stay
         self.assertEqual([r.name for r in rows[5:10]], ['Connection: direct (UPnP), ping 38 ms', 'Join code: K7QX-3FNA',
                                                         'Players', 'Player 1 (host)', 'Player 2 (you)'])
@@ -333,6 +333,16 @@ class SessionEnd(unittest.TestCase):
         self.assertEqual(g2.pauses, 1)
         state2.session_watch()   # once
         self.assertEqual(len([t for t in self.logs(g2) if t.startswith('SESSION_ENDED_RESUMED')]), 1)
+        # 1 Jan 2027 (81b6df): the host left, this PC saved the game in 7 s and said so; X4 loaded its menus anew, and the page
+        # that came back said 'could not be saved'. It does not know: it says where the game is if it was saved.
+        for failed, said in ((False, 'If your game could be saved, it is under Continue a game on the Multiplayer page.'),
+                             (True, 'Your game could not be saved before it ended.')):
+            lua3, install3, state3, _ = self.run_block(
+                "; cfg.lobby = {files = {}, session = true}; active = 0; noted = {'host_left', 0}" + note
+                + ("; ticklog.host_left_saved = {failed = 'refused'}" if failed else ''))
+            install3()
+            state3.session_watch()
+            self.assertEqual((state3.ended.title, state3.ended.text), ('The host left the game.', said))
         # 25 Dec (3c9618): the wait for the relay ended with reason 7 and X4 made the held reload in its next frame: no UI had
         # seen the stop, so the new one ends the session: the row the launcher reads, the save, the page, LEAVE
         lost = ("; cfg.lobby = {files = {}, session = true}; cfg.slot = 'p2'; active = 0"
@@ -397,7 +407,7 @@ class SessionEnd(unittest.TestCase):
         self.assertIn('SESSION_ENDED_MENUS shown=TopLevelMenu', self.logs(g))
         rows = [g.drawn[i] for i in range(1, len(g.drawn) + 1)]
         self.assertEqual([r.id for r in rows], ['header', 'header', 'header', 'header', 'line', 'x4lan_mp_page', 'x4lan_mp_quit',
-                                                'header', 'x4lan_mp_report_names', 'x4lan_mp_report'])
+                                                'header', 'x4lan_mp_report'])
         self.assertEqual([rows[0].name, rows[1].name], ['The multiplayer session has ended.',
                                                         LET_GO])
         # 10 Dec: who can restart everyone (a player: wait for the host's /restart)
@@ -705,8 +715,9 @@ class SessionEnd(unittest.TestCase):
 
 
 LOBBY_PAGE = (ROOT / 'tools/dev/native_gate_lobby.lua').read_text(encoding='utf-8').replace('\r\n', '\n')
-REPORT_UI = LOBBY_PAGE[LOBBY_PAGE.index('UI.REPORT_ANSWER_S = 90') if 'UI.REPORT_ANSWER_S = 90' in LOBBY_PAGE else
-                       LOBBY_PAGE.index("-- The report's state in words"):LOBBY_PAGE.index('UI.AUTO_TIP = ')]
+NAME_LINE = next(line for line in LOBBY_PAGE.split('\n') if line.startswith('UI.NAME = '))   # the page's first words: every text has it
+REPORT_UI = NAME_LINE + '\n' + LOBBY_PAGE[LOBBY_PAGE.index('UI.REPORT_ANSWER_S = 90') if 'UI.REPORT_ANSWER_S = 90' in LOBBY_PAGE else
+                       LOBBY_PAGE.index("-- The report's state in words"):LOBBY_PAGE.index("UI.SEND_LABEL = ")]
 
 
 # X4's own save page as far as our rows need it: the frame, the list table with its column titles, ten free places, then
@@ -941,7 +952,7 @@ class ReportWithANote(unittest.TestCase):
     def test_only_send_report_itself_says_sending(self):
         # 'Send logs automatically', 'Include username' and 'Send save & inputs' said 'Sending...' for 90 s as well
         lua, g, tick = self.run_block()
-        for request in ('AUTOREPORT|0', 'REPORTNAME|1', 'SAVEREPORT|1', 'COPYREPORT'):
+        for request in ('SENDALL|0', 'AUTOREPORT|0', 'REPORTNAME|1', 'SAVEREPORT|1', 'COPYREPORT'):
             lua.execute(f"page.report.send('{request}')")
         self.assertIn('[X4LAN] LOBBY REQUEST AUTOREPORT|0', [g.requests[i] for i in range(1, len(g.requests) + 1)])
         self.says(g, 8, "state = 'none'")   # the launcher's answer: read at once, not 150 pictures later

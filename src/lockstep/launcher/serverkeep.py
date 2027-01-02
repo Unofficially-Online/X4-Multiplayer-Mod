@@ -25,6 +25,7 @@ again after a crash of X4, of this launcher or of the PC.
   its own ship when its launcher joins (netkit: "Continued by fewer players").
 - At most AGAIN_MAX starts again by itself within AGAIN_WITHIN_S; then the server ends and its log says why. A line that is
   gone (a router that starts again behind a power cut) counts for none of them: the server waits until the lobby server answers.
+  It does so before its first round too: begun without it, the game would have no join code to its end.
 """
 import dataclasses
 import json
@@ -504,7 +505,7 @@ def wait_for_line(keep, client, sleep=time.sleep):
         else:
             break
         if not gone:
-            keep.log('server: the lobby server cannot be reached: the game waits for the line')
+            keep.log('server: the lobby server cannot be reached: the game waits for the line (--no-master: a game without it)')
         gone = True
         if keep.stopped_between():
             break
@@ -522,6 +523,13 @@ def run(options, keep, first=True, lobby_run=None, tell=tell_players, sleep=time
     fresh = dataclasses.replace(options, server=keep)
     if not fresh.master_url:
         fresh.master_url = netlobby.master_url(fresh, netkit.Kit(fresh.kit or netkit.kit_root_of_checkout()))
+
+    def no_line():
+        """Whether the lobby server did not answer at first; back once it does, or a stop is asked."""
+        return bool(fresh.master_url) and line(keep, masterclient.MasterClient(fresh.master_url), sleep=sleep)
+    no_line()
+    if keep.done:
+        return {'outcome': 'closed', 'ended': 'stopped'}
     now = (keep.options(fresh) if first else None) or fresh
     while True:
         if now.rejoin:
@@ -534,7 +542,7 @@ def run(options, keep, first=True, lobby_run=None, tell=tell_players, sleep=time
             why = f'the round failed ({type(error).__name__}: {str(error)[:200]})'
         if keep.done or str(result.get('ended') or '').startswith(('Ctrl+C', 'timeout')):
             return result
-        gone = bool(fresh.master_url) and line(keep, masterclient.MasterClient(fresh.master_url), sleep=sleep)
+        gone = no_line()
         if keep.done:
             return dict(result, ended='stopped')
         now = keep.once_more(fresh, why, counted=not gone)

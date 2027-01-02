@@ -69,6 +69,10 @@ RegisterEvent('X4LAN_Transfer.Result',function(_,raw)
  K.count(M.S,res.result)
  log('TRANSFER_RESULT kind='..res.kind..' from='..res.from..' to='..res.to..' result='..res.result..' credits='..res.credits)
  log(K.status(M.S))
+ if res.from==me and res.kind=='money' then   -- the session page's word beside the amount
+  local good=res.result=='applied'
+  M.said={at=now(),good=good,text=good and 'Sent '..K.credits_text(res.credits or 0)..' to '..name_of(res.to) or K.notice(res,me,name_of)}
+ end
  notice(K.notice(res,me,name_of))
 end)
 
@@ -115,6 +119,12 @@ end
 function M.seen(k)
  if M.viewed and not M.viewed() then return K.company(plan(),k) end
  return K.company_seen(plan(),me,k)
+end
+-- Slot k's company by its name, as X4's menus write it; nil in a shared company.
+function M.company_name(k)
+ if not M.own_companies() or type(GetFactionData)~='function' then return nil end
+ local ok,name=pcall(GetFactionData,M.seen(k),'name')
+ return ok and type(name)=='string' and name~='' and name or nil
 end
 -- The map's right click on a ship of this player's company: "Give to <player>" for each player of another company.
 local function own_ship(component)

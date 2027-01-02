@@ -392,6 +392,15 @@ pub(super) fn keeps_drones(object: Address, now: f64) {
     }
 }
 
+/// Every drone of the live ship or station `object` that is in the traffic of a deal, whichever PCs have that: `each` gets the macro
+/// and how many.
+pub(super) fn carriers_of(object: Address, mut each: impl FnMut(Address, u32)) {
+    let runtime = object.offset(component::RUNTIME_ID.offset).load_plain::<u64>();
+    for traffic in zones_around(object).flat_map(all_in).filter(|&own| trade_of(own).is_some()) {
+        trade::air::drones_in(traffic, runtime, &mut each);
+    }
+}
+
 /// The zones of the sector the live `object` is in.
 fn zones_around(object: Address) -> impl Iterator<Item = Address> {
     local::sector_of(object.value()).into_iter().flat_map(zones_under)

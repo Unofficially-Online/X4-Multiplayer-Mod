@@ -136,10 +136,10 @@ LAUNCH_X4_EXITS = FIRST_LAUNCH[:5] + [
     (19, 'end', ({'ended': 'X4 exited (4294967295) before "Entering startmenu" in x4ls-c1.log', 'error': True},), 'large'),
 ]
 LAUNCH_OWN_X4 = FIRST_LAUNCH[:2] + [
-    (2, 'stage_failed', ('X4 runs already, started from Steam in your own profile. X4 Online needs X4 in its '
+    (2, 'stage_failed', ("X4 runs already, started from Steam in your own profile. Silver's Multiplayer Mod needs X4 in its "
                          'multiplayer profile, and only one X4 can run.', '',
                          {'title': 'X4 is already running.', 'tone': 'info', 'keep_s': 120,
-                          'help': ['Close that X4, then click the X4 Online icon again.',
+                          'help': ['Close that X4, then click the "Silver\'s Multiplayer Mod" icon again.',
                                    'Or use Multiplayer in its main menu.']}), 'large'),
 ]
 BACK_TO_PAGE = [
@@ -340,7 +340,7 @@ def main(argv=None):
         for at, step, fraction, left, picture in stages:
             print(f'  {at:4d} s  {step:10s} {fraction * 100:5.1f} %  {left:28s} {picture}')
     if not o.only:   # the installer's end: a word for the player, not a wait
-        link = r'C:\Users\player\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\X4 Online.lnk'
+        link = r"C:\Users\player\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Silver's Multiplayer Mod.lnk"
         for name, snap in (('installed', progress.installed_snapshot('0.26.5', shortcut=link)),
                            ('updated', progress.installed_snapshot('0.26.5', '0.26.4', shortcut=link, upgrade=True))):
             width, height, pixels = progresswin.render(snap, 1.0, False)

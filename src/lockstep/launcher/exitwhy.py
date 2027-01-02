@@ -13,6 +13,9 @@ but the fault's CRASH_FIRST_CHANCE row and, in the same step, the step watch's s
 crashrpt.dll (hung_reporter): X4's main thread, or the frame's thread while the main one waits for it (25 Dec, a PC
 with Proton: the reporter took more than half a minute, then X4 ended with code 5). So whatever the exit code.
 
+Code 574 is a crash, too (1 Jan 2027, both PCs of a game): Windows' own number for an exception nobody handled, and what
+X4's crash reporter ends X4 with when it is done. The player was told of an end 'from outside without a fault'.
+
 reason(code, note) reads only the text given to it, so the tests can pass synthetic notes. note_text(path) reads
 the file, keeping at most its last NOTE_TAIL bytes."""
 import re
@@ -36,6 +39,7 @@ MADE_PICTURE = re.compile(r'EXIT_NOTE what=process_exit [^\n]*winevulkan\.dll\+[
 # back): the same places in the chain of the fault X4 ended with, whatever the driver's file is called.
 MADE_PICTURE_FAULT = re.compile(r' chain=\S*>1771cfc>1773c4a\b')
 CALLBACK = 0xC000041D   # STATUS_FATAL_USER_CALLBACK_EXCEPTION: Windows ends the program itself; the fault's own code is another
+UNHANDLED = 574   # ERROR_UNHANDLED_EXCEPTION: says that it was one, the fault's row says which
 # NTSTATUS codes an X4 that crashed ends with (the process's exit code is the exception's code).
 EXCEPTIONS = {
     0xC0000005: 'an access violation',
@@ -121,7 +125,7 @@ def in_frame_generation(note, code=None):
     step = str(hung[0]) if hung else rows[-1].group(2) if rows else None
     nobody = bool(hung or CRASH.search(note))
     return any(MADE_PICTURE_FAULT.search(note[row.end():].partition('\n')[0])
-               for row in rows if row.group(2) == step and (nobody or unsigned(code) in (int(row.group(3), 16), CALLBACK)))
+               for row in rows if row.group(2) == step and (nobody or unsigned(code) in (int(row.group(3), 16), CALLBACK, UNHANDLED)))
 
 
 def reason(code, note):
@@ -158,6 +162,12 @@ def reason(code, note):
         where = f'; its last fault row: at {row[2]} in step {row[0]}' if row and code in (row[1], CALLBACK) else ''
         return (f'X4 crashed{inside} with {EXCEPTIONS[code]} (exit code {code:#x}); the gate wrote no CRASH row (its filter '
                 f'was not the one that ran, or the end was a fail-fast){where}')
+    if code == UNHANDLED:
+        row = fault_row(note)
+        if row is None:
+            return f'X4 crashed{inside} with an exception nobody handled (exit code {code}); the crash note has no row of it'
+        return (f'X4 crashed{inside} with {EXCEPTIONS.get(row[1], f"exception {row[1]:x}")} nobody handled (exit code {code}); '
+                f'its last fault row: at {row[2]} in step {row[0]}')
     if exit_row:
         how = (' after the player quit (Quit or Exit to main menu)' if left else
                ' after its own quit (its window was closed, Alt+F4 or Quit)' if exit_row.group(2) == '1' else '')

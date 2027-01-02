@@ -89,6 +89,13 @@
 //! of a thing's bodies counts, and a look that has no room says nothing at all: MEASURED (hulls46b-0565, both logs): 626 rocks and
 //! crates in 4fa79 had two bodies each, both looks before that sector opened failed (`_failed` 2 on both PCs), and it opened
 //! without anybody having compared what drifts there.
+//! WHAT LIES IN A FIELD IS NOT IN `sown_rr_sum`. Until the opening each PC makes it for its own player's view, so one can have a
+//! rock that another lacks. MEASURED (row 593, yardstill-0595w18-on, 7,292): of 407 things told one rock was on PC 2 alone, which
+//! put 812 bodies and PC 1 810. The next look found it on one PC, both had it in 7,497, and what drifted was alike behind the
+//! opening. But the sum is a chain: it was unlike from that put on, and `sown_rp_sum` with it, and neither said anything any
+//! more. So the number of a put leaves out what has its name from its place (`strewn`), whether it is here or not. The looks
+//! compare it as before. `sown_rr_field`: such things told that could not be put here, each PC's own, no fault; `sown_rr_odd` and
+//! `sown_rr_odd_last` are about all others.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -103,6 +110,7 @@ use super::{
     again, asks, attention, bays, equal, forts, hangs, laid_out, leave, local, pieces, poses, put_back, tows,
 };
 use crate::determinism::attention::view_points;
+use crate::determinism::creation::world_created;
 
 /// Words of a thing, and the bytes they are.
 const WORDS: usize = 15;
@@ -175,6 +183,7 @@ static LOOKS: AtomicU64 = AtomicU64::new(0);
 static TAKEN: AtomicU64 = AtomicU64::new(0);
 static BODIES: AtomicU64 = AtomicU64::new(0);
 static ODD: AtomicU64 = AtomicU64::new(0);
+static FIELD: AtomicU64 = AtomicU64::new(0);
 /// The last things told and odd here, see `odd`.
 static ODD_LAST: Lasts<7, 2> = Lasts::new();
 static FAILED: AtomicU64 = AtomicU64::new(0);
@@ -217,7 +226,7 @@ pub(super) fn forget() {
     };
     GOES.store(!says(SWITCH, b'0'), Relaxed);
     TESTS.store(says(TEST, b'1'), Relaxed);
-    let zoned = [&MOST_READ, &ZONED, &ZONED_LOADS, &OURS_WENT, &ROPES, &GAP];
+    let zoned = [&MOST_READ, &ZONED, &ZONED_LOADS, &OURS_WENT, &ROPES, &GAP, &FIELD];
     all.into_iter().chain(kinds).chain(zoned).for_each(|own| own.store(0, Relaxed));
     LAST.iter().for_each(|own| own.set(NO_LOOK));
     ODD_LAST.clear();
@@ -508,11 +517,18 @@ fn odd(tick: u64, key: u64) -> [u64; 7] {
     [tick, key, level(thing), table, if up.is_null() { 0 } else { named(up) }, ship, near]
 }
 
+/// The thing with this `key` has its name from its place: X4 made it out of a field, for whoever looks on.
+const fn is_of_a_field(key: u64) -> bool {
+    world_created::is_by_place(key)
+}
+
 /// `told` as they move behind the put, each as `read` has the one with its key; how many they are, for one may not be here. Only
-/// these, for a sector can come in two pieces: what the second one tells is still otherwise on some PC behind the first.
+/// these, for a sector can come in two pieces: what the second one tells is still otherwise on some PC behind the first. None of
+/// them is of a field.
 pub(super) fn behind(told: &[Cell<Adrift>], read: impl Fn(u64) -> Option<Adrift>) -> usize {
     let mut used = 0;
-    for own in told.iter().filter_map(|own| read(own.get()[0])) {
+    let keys = told.iter().map(|own| own.get()[0]).filter(|&key| !is_of_a_field(key));
+    for own in keys.filter_map(read) {
         told[used].set(own);
         used += 1;
     }
@@ -568,6 +584,7 @@ pub(super) fn put(piece: &[u8]) -> Option<[u64; 2]> {
             match was {
                 0 => {}
                 1 => count(&TAKEN),
+                _ if is_of_a_field(own[0]) => count(&FIELD),
                 _ => {
                     count(&ODD);
                     ODD_LAST.add(odd(gate::tick(), own[0]));
@@ -634,6 +651,11 @@ pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_rr_zoned", ZONED.load(Relaxed)).u64("sown_rr_zoned_loads", ZONED_LOADS.load(Relaxed));
     row.u64("sown_rr_ours_went", OURS_WENT.load(Relaxed)).u64("sown_rr_ropes", ROPES.load(Relaxed));
     row.u64("sown_rr_gap", GAP.load(Relaxed));
+}
+
+/// The part of the `PERF_NEXT` row.
+pub(super) fn next_fields(row: &mut Row<'_>) {
+    row.u64("sown_rr_field", FIELD.load(Relaxed));
 }
 
 /// What C calls (session/own_snap/sums.h).

@@ -303,25 +303,17 @@ class LongSessionPage(unittest.TestCase):
 
     def test_the_host_has_the_resync_button_in_a_long_session_and_the_others_are_told(self):
         g, drawn = self.page(1, "{flagged = false, long = 96, long_left = 'about 20 minutes'}")
-        self.assertIn('A long game: 96 % of the object IDs one session can hand out are used, about 20 minutes left at this pace. '
-                      'Press Resync at a convenient moment: the game is saved and goes on for everyone from a fresh load (about 2 minutes).',
-                      drawn.texts())
-        drawn.press('Resync')
+        self.assertIn("A long game: 96 % of X4's object numbers are used. Resync at a quiet moment.", drawn.texts())
+        drawn.press('Resync now')
         self.assertEqual(g.started, 1)
-        g, drawn = self.page(2, "{flagged = false, long = 86}")
-        self.assertIn('A long game: 86 % of the object IDs one session can hand out are used. '
-                      'The host can resync at a convenient moment (about 2 minutes for everyone).', drawn.texts())
-        self.assertNotIn('Resync', drawn.buttons())
-        g, drawn = self.page(2, "{flagged = false}")   # not long, in sync: no section for a player
-        self.assertNotIn('Resync', list(drawn.texts()) + list(drawn.buttons()))
-        g, drawn = self.page(1, "{flagged = false}")   # the host's (10 Dec): its way out of a stuck game, asked once
-        drawn.press('Resync')
-        self.assertEqual(g.started, 0)
-        drawn.press('Yes, restart')                    # the same press clicked twice (lobbyfix-1): not a confirmation
-        self.assertEqual(g.started, 0)
-        g.clock = 102
-        drawn.press('Yes, restart')
-        self.assertEqual(g.started, 1)
+        g, drawn = self.page(2, "{flagged = false, long = 96}")
+        self.assertIn("A long game: 96 % of X4's object numbers are used. The host can resync at a quiet moment.", drawn.texts())
+        self.assertNotIn('Resync now', drawn.buttons())
+        for slot in (1, 2):   # not that long yet, and in sync: on Advanced stats alone
+            for state in ('{flagged = false, long = 86}', '{flagged = false}'):
+                g, drawn = self.page(slot, state)
+                self.assertIn('In sync', drawn.texts())
+                self.assertNotIn('Resync now', drawn.buttons())
 
 
 if __name__ == '__main__':

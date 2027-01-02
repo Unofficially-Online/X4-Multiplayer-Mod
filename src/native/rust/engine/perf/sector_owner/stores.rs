@@ -50,8 +50,10 @@ const CALLED: [(u32, &CStr); 4] = [
 const UNITS: Global = Global { rva: 0x6cf_1830 };
 /// where its kinds of units stand in it,
 const KINDS: usize = 0x60;
-/// and the sort of those that carry goods.
+/// the sort of those that carry goods,
 const CARRIERS: u32 = 0x40;
+/// and of those that build, and cut wrecks up (READING, 0x57ef50).
+const BUILDERS: u32 = 0x80;
 
 /// All of it,
 const ALL: usize = defensible::AMMUNITION_STORAGE;
@@ -231,10 +233,43 @@ fn read_counted(object: Address, things: &mut Things) -> Option<()> {
 
 /// A drone of the macro `thing` carries goods.
 pub(super) fn is_carrier(thing: Address) -> bool {
+    is_of(thing, CARRIERS)
+}
+
+/// X4 has a drone of the macro `thing` among those of this `sort`.
+fn is_of(thing: Address, sort: u32) -> bool {
     let units = image::load_global(&UNITS);
     !units.is_null()
         && !thing.is_null()
-        && function::<SortFn>(SORT)(Address::NULL, units.offset(KINDS), thing) == CARRIERS
+        && function::<SortFn>(SORT)(Address::NULL, units.offset(KINDS), thing) == sort
+}
+
+/// Of the live `ship`, whose own work has no drones now: whoever builds, is out and is in no traffic that builds is at home from
+/// now on. How many that were.
+pub(super) fn builders_come_home(ship: Address) -> u32 {
+    let mut out = [(Address::NULL, 0); EACH];
+    let mut count = 0;
+    walk(ship.offset(OUT), &mut |thing, many| {
+        if let Some(place) = out.get_mut(count).filter(|_| many != 0 && is_of(thing, BUILDERS)) {
+            *place = (thing, many);
+            count += 1;
+        }
+        true
+    });
+    let mut all = 0;
+    for &(thing, many) in &out[..count] {
+        let mut builds = 0;
+        traffic::builders_of(ship, |own, some| builds += if own == thing { some } else { 0 });
+        let lost = nobodys(many, builds);
+        comes_home(ship, thing, lost);
+        all += lost;
+    }
+    all
+}
+
+/// Of `out` drones that X4 counts as out, where so many of them `build`: how many nothing has.
+pub(super) const fn nobodys(out: u32, build: u32) -> u32 {
+    out.saturating_sub(build)
 }
 
 /// The kind a ship counts a drone of the macro `thing` in, at home and out. One that carries goods may fly in another: it is
@@ -251,6 +286,16 @@ pub(super) fn carried(thing: Address) -> Address {
 pub(super) fn kind_at_home(is_carrier: bool, flies: Address, carried: impl FnOnce() -> Address) -> Address {
     let own = if is_carrier { carried() } else { flies };
     if own.is_null() { flies } else { own }
+}
+
+/// `each` kind of drones that bring goods of which X4 counts some as out for the live ship or station `object`, and how many.
+pub(super) fn carriers_out(object: Address, mut each: impl FnMut(Address, u32)) {
+    walk(object.offset(OUT), &mut |thing, many| {
+        if many != 0 && is_carrier(thing) {
+            each(thing, many);
+        }
+        true
+    });
 }
 
 /// So many drones of the kind `thing` X4 counts as out for the live ship or station `object`. None: it is no list.

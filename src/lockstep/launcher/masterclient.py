@@ -6,9 +6,9 @@ answer came at all (connection refused, timeout, TLS failure, DNS). The page sho
 `code`.
 
 The base URL is either the master itself ('http://203.0.113.10:47100') or a reverse proxy with a path prefix
-('https://master.example.org/x4mp'): API paths are joined onto the prefix. HTTPS is verified with the default SSL
-context (system certificates, host name check); there is deliberately no switch to turn that off. The UDP echo never
-goes through a proxy: echo_address() is the base URL's host name and the echo_port the health answer names.
+('https://master.example.org/x4mp'): API paths are joined onto the prefix. HTTPS is verified (roots.py: the system's
+roots and two kept there, host name check); there is deliberately no switch to turn that off. The UDP echo never goes
+through a proxy: echo_address() is the base URL's host name and the echo_port the health answer names.
 
 Uploads stream from disk with their sha-256 in X-X4MP-Sha256; downloads resume with Range into <dest>.part, check size
 and sha-256 and only then rename, so a half-downloaded session save is never taken for a whole one. A game's secret or
@@ -24,15 +24,15 @@ import json
 import os
 import random
 import socket
-import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import armclock, report, savereport
+from . import armclock, report, roots, savereport
 from . import game as x4game
+from .homecode import kind_of
 from .nat import normalize_code
 
 API_PREFIX = '/api/v1'
@@ -80,7 +80,7 @@ HAND_FAST_BPS = 400 * 1024   # from this speed on the buffer is SEND_BUFFER, as 
 HAND_ANSWER_S = 60           # the server's answer behind the last byte (it packs the relay's files of the game first)
 ZIP_END_S = 45 * 60          # a report's zip from the queue ends at the latest here: before another launcher of this PC takes it
                              # for a dead one's and sends it too (report.CLAIM_STALE_S)
-# One connect attempt while another address of the host remains. The master's name has an IPv6 address as well as its
+# One connect attempt where the host has several addresses. The master's name has an IPv6 address as well as its
 # IPv4 one: a PC with IPv6 that cannot reach it there waited the whole call timeout (10 s) on every call before IPv4.
 NET_FAST_VARIABLE = 'X4MP_NET_FAST'   # '0': the master's connections the old way (urllib's own connect, 64 KiB buffer)
 CONNECT_TRY_S = 4.0   # past one SYN retransmission (Windows: 3 s): a lost SYN still connects on the first address
@@ -88,39 +88,52 @@ CONNECT_TRY_S = 4.0   # past one SYN retransmission (Windows: 3 s): a lost SYN s
 
 def connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
     """socket.create_connection for the master's connections: IPv4 addresses first (the master is IPv4: its relays
-    allow a player's UDP from the address its HTTP calls came from), every address but the last tried for at most
-    CONNECT_TRY_S, the send buffer SEND_BUFFER. The socket has `timeout` once connected."""
+    allow a player's UDP from the address its HTTP calls came from), the send buffer SEND_BUFFER. Of several addresses each
+    is tried for at most CONNECT_TRY_S, and the first that stayed silent once more, so that it has the whole `timeout`: the one
+    tried last had that alone, and on a slow line it was the IPv6 one, which no patience helps. The error is the first that is
+    more than 'no way there' (a PC without IPv6 is not offline). The socket has `timeout` once connected."""
     host, port = address
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError(f'no address for {host}')
     infos.sort(key=lambda info: info[0] != socket.AF_INET)   # stable: the resolver's order within a family
     limit = timeout if isinstance(timeout, (int, float)) else None
-    last_error = None
-    for index, (family, kind, proto, _name, sockaddr) in enumerate(infos):
-        sock = socket.socket(family, kind, proto)
+    short = CONNECT_TRY_S if limit is None else min(limit, CONNECT_TRY_S)
+    errors, silent = [], None
+    for info in infos:
         try:
+            return dial(info, short if len(infos) > 1 else limit, limit, source_address)
+        except OSError as error:
+            errors.append(error)
+            if silent is None and isinstance(error, TimeoutError):
+                silent = info
+    if silent is not None and len(infos) > 1 and limit != short:
+        try:
+            return dial(silent, None if limit is None else limit - short, limit, source_address)
+        except OSError as error:
+            errors.append(error)
+    raise next((error for error in errors if kind_of(error) != 'offline'), errors[0])
+
+
+def dial(info, wait, limit, source_address=None):
+    """A socket connected to one of getaddrinfo's rows within `wait`, with the timeout `limit` from then on."""
+    family, kind, proto, _name, sockaddr = info
+    sock = socket.socket(family, kind, proto)
+    try:
+        for option, size in ((socket.SO_SNDBUF, SEND_BUFFER), (socket.SO_RCVBUF, RECV_BUFFER)):
             try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
+                sock.setsockopt(socket.SOL_SOCKET, option, size)
             except OSError:
                 pass   # the stack's own buffer then
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECV_BUFFER)
-            except OSError:
-                pass
-            wait = limit
-            if index < len(infos) - 1:
-                wait = CONNECT_TRY_S if limit is None else min(limit, CONNECT_TRY_S)
-            sock.settimeout(wait)
-            if source_address:
-                sock.bind(source_address)
-            sock.connect(sockaddr)
-            sock.settimeout(limit)
-            return sock
-        except OSError as error:
-            last_error = error
-            sock.close()
-    if last_error is None:
-        raise OSError(f'no address for {host}')
-    raise last_error
+        sock.settimeout(wait)
+        if source_address:
+            sock.bind(source_address)
+        sock.connect(sockaddr)
+        sock.settimeout(limit)
+        return sock
+    except OSError:
+        sock.close()
+        raise
 
 
 def net_fast():
@@ -258,7 +271,7 @@ class _HTTPConnection(_Sending, http.client.HTTPConnection):
         self._create_connection = connect
 
 
-class _HTTPSConnection(_Sending, http.client.HTTPSConnection):
+class _HTTPSConnection(_Sending, roots.Connection):
     def __init__(self, *args, hand=False, **kwargs):
         self.hand = hand
         kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
@@ -271,7 +284,7 @@ class _HTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(_HTTPConnection, req, hand=by_hand(req))
 
 
-class _HTTPSHandler(urllib.request.HTTPSHandler):
+class _HTTPSHandler(roots.Handler):
     def https_open(self, req):
         return self.do_open(_HTTPSConnection, req, context=self._context, hand=by_hand(req))
 
@@ -471,11 +484,11 @@ class MasterClient:
         if self.base_url is None:
             raise ValueError(f'not a master URL: {base_url!r}')
         self.timeout = timeout
-        self.ssl_context = ssl.create_default_context()
+        self.ssl_context = roots.trusted()
         if net_fast():
             self._opener = urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler(context=self.ssl_context))
         else:
-            self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ssl_context))
+            self._opener = urllib.request.build_opener(roots.Handler(context=self.ssl_context))
         self._echo = None
         self.refused_at = None   # when the server last said 'slow down' to this client (crowded)
         self.by_hand = None      # report.Hand: the next report (send_report) is one the player sent by hand

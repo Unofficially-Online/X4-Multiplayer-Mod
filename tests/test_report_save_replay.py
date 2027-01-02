@@ -181,50 +181,35 @@ class SaveSettingAndFlowTests(unittest.TestCase):
         flow.request('SAVEREPORT|1')
         self.assertFalse(flow.save_reports_on())   # still off because auto is False
 
+    def test_the_one_switch_holds_all_four(self):
+        flow = self._make_flow(env_auto='1')
+        names = ('report_auto', 'report_host', 'report_save', 'report_name')
+        for word, on in (('SENDALL|0', False), ('SENDALL|1', True)):
+            flow.request(word)
+            shown = flow.state.view()[3]
+            self.assertEqual([shown[name]['on'] for name in names], [on] * 4)
+            self.assertEqual(shown['report_all'], {'on': on, 'left': []})
+            self.assertEqual(flow.save_reports_on(), on)
+            kept = report.load_settings(self.local)
+            self.assertEqual([kept[name] for name in report.PARTS], [on] * 4)
+
+    def test_a_no_from_an_older_release_is_kept(self):
+        # one part off: it stays off, and the switch says so until it is pressed
+        report.save_settings(self.local, dict(report.load_settings(self.local), report_name=False))
+        flow = self._make_flow(env_auto='1')
+        self.assertEqual(flow.state.view()[3]['report_all'], {'on': True, 'left': ['report_name']})
+        self.assertFalse(flow.report_name_on())
+        # the logs off: everything is off, the logs to the host too
+        report.save_settings(self.local, dict(report.load_settings(self.local), auto=False, report_name=True))
+        flow = self._make_flow(env_auto='')
+        self.assertEqual(flow.state.view()[3]['report_all'], {'on': False, 'left': []})
+        self.assertEqual([flow.report_settings[name] for name in report.PARTS], [False] * 4)
+
     def test_auto_off_disables_save_transfer(self):
         flow = self._make_flow(env_auto='1')
         self.assertTrue(flow.save_reports_on())
         flow.request('AUTOREPORT|0')
         self.assertFalse(flow.save_reports_on())
-
-
-@unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
-class LuaSaveSwitchViewTests(unittest.TestCase):
-    def test_save_replay_switch_renders_and_sends_savereport(self):
-        import test_native_gate_lobby_views as view_tests
-        lua = LuaRuntime()
-        lua.execute(view_tests.BASE + fake.WIDGETS + fake.MENU
-                    + "\nX4LAN_CONFIG = {enabled = false, lobby = {netplay = true}}\n")
-        lua.execute(LOBBY_LUA)
-        lua.execute('X4LAN_LOBBY.SECOND_CLICK_S = 0; X4LAN_LOBBY.TAKEN_HOLD_S = 0')
-        g = lua.globals()
-        g.scripts.onUpdate()
-
-        state = "{stamp = 1, phase = 'idle', lines = {}, report_save = {on = true}}"
-        lua.execute('X4LAN_LOBBY.state = ' + state)
-        g.menu.submenuHandler('x4lan_lobby')
-        drawn = fake.Drawn(lua, g)
-        self.assertEqual(fake.lua_list(g.widget_errors), [])
-        self.assertIn('Send save & inputs for replay tests', drawn.texts())
-        self.assertTrue(any("holds the players' names and the chat" in tip for tip in drawn.tips()))
-        drawn.press('On')
-
-        state_off = "{stamp = 2, phase = 'idle', lines = {}, report_save = {on = false}}"
-        lua.execute('X4LAN_LOBBY.state = ' + state_off)
-        g.menu.submenuHandler('x4lan_lobby')
-        drawn = fake.Drawn(lua, g)
-        drawn.press('Off')
-
-        prefix = '[X4LAN] LOBBY REQUEST '
-        reqs = [t[len(prefix):] for t in fake.lua_list(g.logs) if t.startswith(prefix)]
-        self.assertEqual(reqs, ['SAVEREPORT|0', 'SAVEREPORT|1'])
-
-        # AUTO_TIP must not contradict the separate save toggle
-        auto_tip = str(lua.eval('X4LAN_MP_UI.AUTO_TIP'))
-        save_tip = str(lua.eval('X4LAN_MP_UI.SAVE_TIP'))
-        self.assertNotIn('(no saves,', auto_tip)
-        self.assertIn('separately', auto_tip)
-        self.assertIn('Off:', save_tip)
 
 
 class MasterSaveStoreTests(unittest.TestCase):
@@ -815,11 +800,13 @@ class ServerWithoutRoomTests(MasterCase):
         with tempfile.TemporaryDirectory() as tmp:
             key, cert = Path(tmp) / 'k.pem', Path(tmp) / 'c.pem'
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost',
-                            '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
+                            '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', str(key), '-out', str(cert)],
+                           check=True, capture_output=True)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert, key)
+            trusting = ssl.create_default_context(cafile=str(cert))
         port, read, thread = self.answers_and_reads_on(context)
-        with mock.patch.object(masterclient.ssl, 'create_default_context', side_effect=ssl._create_unverified_context):
+        with mock.patch.object(masterclient.roots, 'trusted', return_value=trusting):
             client = masterclient.MasterClient(f'https://127.0.0.1:{port}')
         error, seconds = self.slow_part(client, bytes(640_000))
         self.assertEqual((error.code, error.why, error.status), ('server_full', 'the server save store is full', 503))

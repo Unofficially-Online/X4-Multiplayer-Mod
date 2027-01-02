@@ -1,5 +1,5 @@
 //! Tests of the order a ship's steering gets what it gives way to in.
-use super::gives_order::{MOST, line};
+use super::gives_order::{MOST, everything, line};
 
 /// Things from 1,000 on have a number of each PC's own, and their key is their last three digits; 1,000 itself has none.
 fn key_of(thing: usize) -> Option<u64> {
@@ -49,4 +49,26 @@ fn a_list_with_too_many_stays() {
     let before = all;
     assert_eq!(line(&mut all, key_of), Err(()));
     assert_eq!(all, before);
+}
+
+/// The witness goes by the keys alone: not by the order, nor by whose number a thing has.
+#[test]
+fn the_same_things_give_one_number() {
+    let by_key = |thing: usize| Some(thing as u64 % 1_000);
+    let (one, _) = everything(&[11, 12, 1_005, 2_009], by_key);
+    assert_eq!(everything(&[9, 12, 3_005, 11], by_key), (one, 0));
+    // one thing more, one less, or another one
+    assert_ne!(everything(&[11, 12, 1_005, 2_009, 13], by_key).0, one);
+    assert_ne!(everything(&[11, 12, 1_005], by_key).0, one);
+    assert_ne!(everything(&[11, 12, 1_005, 2_008], by_key).0, one);
+}
+
+/// What has no key is counted, and is no part of the number.
+#[test]
+fn the_nameless_are_counted_apart() {
+    let by_key = |thing: usize| (thing != 7).then_some(thing as u64);
+    let (one, none) = everything(&[11, 12], by_key);
+    assert_eq!(none, 0);
+    assert_eq!(everything(&[7, 11, 7, 12], by_key), (one, 2));
+    assert_eq!(everything(&[], by_key), (0, 0));
 }

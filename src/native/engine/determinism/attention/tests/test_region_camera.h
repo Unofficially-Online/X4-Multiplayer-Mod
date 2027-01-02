@@ -2563,6 +2563,15 @@ static void test_region_camera(void) {
                rc_shape_aligned == 1);
         memcpy(&due, test_shape_holder + 0x28, 8);
         assert(due == 1e9);
+#ifndef X4_RUST_BRIDGE /* what a walking player of place 2 to 8 is aboard of is due now; the bridge's: perf/shape_aboard.rs */
+        test_rc_aboard = test_rcp_part_b;
+        assert(rc_shape_update(test_shape_holder, test_rcp_part_b, 0) == 1 && !test_shape_update_args[2]);
+        memcpy(&due, test_shape_holder + 0x28, 8);
+        assert(due == now && rc_shape_aligned == 1);
+        test_rc_aboard = NULL;
+        due = 1e9;
+        memcpy(test_shape_holder + 0x28, &due, 8);
+#endif
         *(uint64_t *)(test_rcp_part_b + 8) = 0;
         rc_shape_update(test_shape_holder, test_rcp_part_b, 0);
         assert(rc_shape_unmapped == 1 && rc_shape_aligned == 1);

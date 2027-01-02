@@ -4661,6 +4661,8 @@ pub mod object {
         pub const WARP_YIELD_ORIGIN_SITE_SIZE: u32 = 0x15;
         /// unverified: pinned bytes of object_attention_timer_site
         pub const ATTENTION_TIMER_SITE_SIZE: u32 = 0xb4;
+        /// unverified: the set of the factions that know it: slot 755 asks it for one of them (0x6d3d50)
+        pub const KNOWN_TO: usize = 0x2e8;
         pub mod slot {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: () -> f32: what its macro weighs, times its chassis mod (slot 1021), and on top what its cargo weighs (slot 1022); a body is made with it (0x51b730)
@@ -24530,6 +24532,11 @@ pub mod station {
         ];
         /// unverified: a bounding struct: centre, extents, radius
         pub const BOUNDS_SIZE: u32 = 0x24;
+        pub mod slot {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: whether it has a snapshot: slot 799 (is it shown on the map) asks that of a station before the live view
+            pub const HAS_SNAPSHOT: Slot = Slot(1001);
+        }
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: slot 978: its size from its modules (READING)
@@ -24564,6 +24571,8 @@ pub mod station {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: U::Station vfunc 662: the bounds getter (lea rax,[rcx+0xc90])
             pub const GET_BOUNDS: u32 = 0x7eb460;
+            /// unverified: (station): slot 1001 of it: X4 keeps a snapshot of it, made as it left the live view (its time is at +0xb68)
+            pub const HAS_SNAPSHOT: u32 = 0x7eb410;
         }
     }
 }

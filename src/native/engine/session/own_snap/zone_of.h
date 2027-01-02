@@ -191,15 +191,17 @@ static void own_snap_zone_name(const own_snap_zone_rec *r, const unsigned char *
     }
 }
 /* One object into the zone or the dock it was told in, or onto its hull. */
-/* The keys of those that hang in a zone here and were told in another place, by any list since the last state was taken in: how
- * such a one moves is told in the frame of that place (glides_of.h). More than fit: anybody may be one. */
+/* The keys of those that hang in a zone here, or lie in a dock and are not whole, and were told in another place, by any list
+ * since the last state was taken in: how such a one moves is told in the frame of that place (glides_of.h). More than fit:
+ * anybody may be one. */
 #define OWN_SNAP_ASTRAY 64u
 static uint64_t own_snap_astray[OWN_SNAP_ASTRAY];
 static uint32_t own_snap_astrays;
 static void own_snap_astray_note(const own_snap_zone_rec *r, const own_snap_zone_who *w) {
     const unsigned char *up = NULL;
     if (w->object && join_read(w->object + OWN_SNAP_PARENT_OFFSET, &up, 8) && up && up != w->place &&
-        own_snap_zone_class(up, X4_ZONE_CLASS_ZONE)) {
+        (own_snap_zone_class(up, X4_ZONE_CLASS_ZONE) ||
+         (own_snap_is_docked(w->object, up) && own_snap_is_unfinished(w->object)))) {
         if (own_snap_astrays < OWN_SNAP_ASTRAY) {
             own_snap_astray[own_snap_astrays] = r->key;
         }

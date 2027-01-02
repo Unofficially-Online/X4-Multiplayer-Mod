@@ -117,6 +117,17 @@ class JoinTargets(unittest.TestCase):
         self.assertIn('not a join code', netplay.join_target('K7QX-3FNA', None).why)   # no nat module: codes unknown
 
 
+    def test_what_the_clipboard_holds_for_join_with_code(self):
+        def kind(text):
+            return netplay.clip_kind(text, fakes.normalize_code)
+        self.assertEqual(kind(' k7qx3fna\n'), ('code', 'K7QX-3FNA'))
+        self.assertEqual(kind('X4MP-192.168.1.20-47000-' + 'ab' * 16), ('invite', ''))      # named, never shown
+        for text in ('10.20.0.5', '10.20.0.5:47011', 'gamebox:47001'):
+            self.assertEqual(kind(text), ('address', ''), text)
+        for text in ('', None, 'gamebox', 'hunter2', 'just words', 'K7QX-3FN1', 'x' * 5000):    # any word could be a host's name
+            self.assertEqual(kind(text), ('none', ''), text)
+
+
 class StateTable(unittest.TestCase):
     def test_the_lua_table_of_the_contract(self):
         state = netplay.State()
@@ -258,6 +269,10 @@ class FlowCase(unittest.TestCase):
         patcher = mock.patch.object(netkit.subprocess, 'run', fakes.fake_build(self.builds))
         patcher.start()
         self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0.05),   # a host asks a silent server three times too
+                        mock.patch.object(netplay, 'firewall_allowed', lambda *_args, **_more: None)):   # not this PC's own rules
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self):
         for flow in self.flows:
@@ -444,6 +459,33 @@ class HostWithMaster(FlowCase):
         host.request('HOST|1|4|x')
         self.wait_phase(host, 'error')
         self.assertIn('made for 2 players', host.state.lines[0])
+
+
+class ClipboardForThePage(FlowCase):
+    """CLIP: Join with code was opened. The state says what the clipboard holds, each answer with its own number."""
+    def test_a_code_is_told_an_invite_only_named_and_neither_stays(self):
+        flow = self.flow('a', fakes.network(fakes.FakeMaster()))
+        seen = []
+        for number, (text, clip) in enumerate((('K7QX-3FNA', {'n': 1, 'kind': 'code', 'code': 'K7QX-3FNA'}),
+                                               ('X4MP-192.168.1.20-47000-' + 'ab' * 16, {'n': 2, 'kind': 'invite'}),
+                                               ('hunter2', {'n': 3, 'kind': 'none'})), 1):
+            flow.backend.clipboard_get = lambda text=text: text
+            flow.request('CLIP')
+            self.assertTrue(fakes.wait_for(lambda: (self.fields(flow).get('clip') or {}).get('n') == number, 10))
+            self.assertEqual(self.fields(flow)['clip'], clip)
+            seen.append(flow.state.text())
+        self.assertNotIn('192.168.1.20', ''.join(seen))
+        self.assertNotIn('hunter2', ''.join(seen + flow.logs))
+        self.assertFalse([line for line in flow.logs if 'K7QX' in line])
+
+        def broken():
+            raise OSError('held')
+        flow.backend.clipboard_get = broken
+        flow.request('CLIP')
+        self.assertTrue(fakes.wait_for(lambda: self.fields(flow)['clip'] == {'n': 4, 'kind': 'none'}, 10))
+        flow.backend.clipboard_get = lambda: ''
+        flow.request('JOIN')                                   # a join begins: the code is not kept in the state
+        self.assertNotIn('clip', self.fields(flow))
 
 
 class ArmClock(FlowCase):
@@ -1155,7 +1197,7 @@ class HostOnTheLan(FlowCase):
         invite = self.fields(host)['code']
         self.assertTrue(invite.startswith('X4MP-'), invite)
         self.assertEqual(host.backend.clipboard, invite)
-        self.assertTrue(any('does not answer' in line for line in host.state.lines), host.state.lines)
+        self.assertTrue(any('could not be reached' in line for line in host.state.lines), host.state.lines)
         self.assertEqual(self.fields(host)['network']['mode'], 'lan')
         address, port, token = lobby.parse_invite(invite)
         joiner = self.flow('joiner', fakes.network(fakes.FakeMaster(reachable=False)))
@@ -3057,12 +3099,13 @@ class HostLines(unittest.TestCase):
 class Firewall(unittest.TestCase):
     """FIREWALL: an inbound rule for the launcher's own Python, asked of Windows through its elevation prompt."""
     def test_the_rule_names_python_exe_beside_pythonw(self):
-        rule = netplay.firewall_rule(r'C:\Games\X4 Online\python\pythonw.exe')
+        kit = Path('C:/Games/X4 Online')
+        rule = netplay.firewall_rule(kit / 'python' / 'pythonw.exe')
         if rule is None:
             self.skipTest('the known folder is asked on Windows only')
         self.assertIn(r'program="C:\Games\X4 Online\python\python.exe"', rule)
         self.assertIn('dir=in action=allow', rule)
-        self.assertTrue(rule.startswith('advfirewall firewall add rule name="X4 Online (X4 Online)"'))
+        self.assertTrue(rule.startswith(f'advfirewall firewall add rule name="{netplay.MOD_NAME} ({kit.name})"'))
 
     def test_the_request_asks_windows_and_notes_it(self):
         self.assertEqual(netplay.parse_request('FIREWALL').kind, 'FIREWALL')

@@ -1,5 +1,7 @@
 # Netplay: hosting, join codes, a public lobby and a release installer (design, 23 Nov 2026)
 
+Until January 2027 the mod was called X4 Online; its folder, commands and file names still carry that name.
+
 What a player does, once this is built:
 
 1. Installs the release (an MSI made by GitHub Actions) and presses Play in Steam.
@@ -49,7 +51,7 @@ To inspect the local universe during loading and play, see [Local universe map](
   are never larger than the request (UDP), reachability probes connect only to the requesting IP, rate limits per IP
   and globally, caps on games, relays, uploads and bytes.
 - Nothing personal is published: no player names other than what a host types as a game name; no Steam IDs; no
-  paths. The repository is public (X4-Online): no server addresses, keys or tokens in the source. The master's
+  paths. The repository is public (Silvers-Multiplayer-Mod): no server addresses, keys or tokens in the source. The master's
   address reaches a release through the build (a GitHub Actions repository variable) or `master.json` beside the kit.
 - UPnP/NAT-PMP/PCP mappings are made only while hosting, with a lease, renewed while the game runs, and deleted when
   it ends (and on the next start, any stale mapping of ours is deleted first).
@@ -97,7 +99,7 @@ its row says why, while another pack or a mod that is on needs it (a `<dependenc
 optional), or while a start chosen on the form lives in it. The Start list does not offer the starts of a pack that is off.
 The log says `this new game is made without ...`.
 
-X4's own Extensions page makes the same choice in X4 Online's X4 (`dlcs.look`). X4 writes a press on an official pack's
+X4's own Extensions page makes the same choice in the mod's X4 (`dlcs.look`). X4 writes a press on an official pack's
 On/Off into the profile's `content.xml` at once and reads it at its next start. The launcher makes that profile anew for
 every start (`profile.prepare`), so it reads the presses first and keeps them as `host_dlcs_off`: the Host form's row shows
 them within a second, and the newest press counts, wherever it was made. The file itself tells a press from what a launcher
@@ -244,6 +246,45 @@ comes, waiting 8, 10 and 14 s (`netplay.MASTER_ASKS_S`, since 0.29.5; before: on
 ends it at once. Any answer stands, a refusal too. The join itself is repeated only for a game in its lobby and with the
 `launcher` id: there the master drops this launcher's earlier join and gives its slot again (`retake`). For a slot played
 before in a running game it would not, so a join into a running game is asked once.
+
+**A host without an answer (0.29.8.1, `homecode.py`).** A first start asks as a join does; until then it asked once, and one
+late answer made a game with a long code that names the host's own home address, which a friend elsewhere never reaches.
+Which kinds are asked again (`homecode.ask_again`), and the longest wait between the press and the home lobby:
+
+| Kind | Before | Now |
+| --- | --- | --- |
+| the name is not found, no way to the internet (by any address) | one try (at once) | two tries, 2 s apart; one when the lookup took 3 s or longer |
+| no answer in time | 10 s, 14 s on a PC with IPv6 | 8, 10 and 14 s with 2 s between: 36 s, and up to 48 s on a PC with IPv6 |
+| refused, broken off, 5xx of a proxy | one try | three tries, 2 s apart |
+| a certificate that does not pass, a sign-in page, a firewall on this PC | one try | one try |
+| too many requests (429) | about 12 s, then up to 240 s with a word on the page | the same |
+
+These are the times of a connection that never comes about. A line that answers half-way may take each of them once more for the
+handshake and for the answer, and the look-up of the name has no limit of ours. The server has an IPv4 and an IPv6 address
+(`masterclient.connect`): each is tried for 4 s, then the first that stayed silent, the IPv4 one, for the rest of its time, and
+the reason is the IPv4 one's. Until then the IPv4 address had 4 s in every try, and "no way there" by IPv6 hid its silence.
+
+**A game the server does not take.** The server answers, and then the registration (or a made game's save) does not get through:
+no answer, one game too many from this address, an error of its own. With a person at the page a first start then goes on
+without the server as well (`HostJob.host_there`), with the reason in the row. Any other refusal is the error page, as before.
+
+Still no answer: the code is given, and the page's first row says what it is good for and why (the state's `code_note =
+{text, home, hint, copied}`: `text` above the code and the first of `lines`, `hint` under the code, `home` a warning; `false`:
+nothing to say; no such field: the page looks at the address in the code). During the game the page says it, too. A code
+for the home alone is not put on the clipboard: Copy does that. A port the router opened counts only where Windows Firewall lets
+this launcher through. While that lobby is open the launcher asks again every 20 to 30 s (`homecode.ServerWatch`), with a friend
+in it too, so that the row stays true.
+
+When the server answers and nobody is in the lobby, a game whose session is still to be made goes over to it by itself
+(`HostJob.go_over`): it is registered as any other and gets its short code, which goes on the clipboard if nothing else was
+copied since the lobby opened. That takes seconds; the lobby's page stays, its row says so, and the lobby answers "ask again in a
+moment" (`netlan.MOVES`). Later the home code leads to the new one (the lobby names it). If the server does not take the game
+everything is undone, the home lobby goes on with its code, the row gives the server's reason, and the next tries come after 1,
+3 and then every 10 minutes. No going over by itself: a game with a friend in it, one whose session is made already (a continued
+game: its save would have to go out first), one whose places are all joined while it runs (`joinable`); their row says to host
+again for a friend elsewhere. Behind a Resync and with a port the router opened nobody asks. A joiner who does not reach a code
+with somebody's home address reads that it is for the host's home alone, and to ask for the code that is on the host's page now
+(`netjoin.HOME_CODE`).
 
 ### Starting a game: where the relay runs
 
@@ -543,8 +584,10 @@ player's ship with 5 players (0.2 to 2 % with 3).
 - `public_endpoint(host, ...)` takes a host name, a base URL or the `(host, port)` of `MasterClient.echo_address()`
   (keywords `local_port`, `bind`). The request is padded with `.` to 64 bytes; the reply's endpoint field may carry pad.
 - Base URLs (coordinator, 23 Nov): `'host'` or `'host:port'` become `http://host:47100` / `http://host:port`; a URL with
-  a scheme is kept with its path prefix (`https://master.example.org/x4mp`); HTTPS is verified with the default SSL
-  context and cannot be switched off. `GET /api/v1/health` also answers `echo_port`; `MasterClient.echo_address() ->
+  a scheme is kept with its path prefix (`https://master.example.org/x4mp`); HTTPS is verified and that cannot be switched
+  off: with the system's roots and the two of the authority behind the lobby server's certificate (`roots.py`; on Windows
+  without the store of intermediates, where an old one hides the good one the server sends), and where that check fails
+  once more with Python's default context. `GET /api/v1/health` also answers `echo_port`; `MasterClient.echo_address() ->
   (host, port) | None` is the base URL's host name and that port, cached. The probe stays plain HTTP API.
 - `MasterClient` sends a secret or ticket in `X-X4MP-Auth` on every call that has one, and also in the body field the
   table names; `heartbeat` sends only `{tick, state}` and the header (the body would have to say which of the two it is).
@@ -681,7 +724,7 @@ What the page sends, exactly:
   above works in both. The state's `lines` are no longer drawn as six header rows: the status line says the phase in
   plain words and has them as its mouse-over; the error notice shows them without "Cancel to go back." (its Back button
   is there). New optional fields: `game = {name, public, start, players_max, open, address}` in hosting and waiting
-  (the game view's summary and its empty slots), and an unexpected failure reads "Something went wrong in X4 Online."
+  (the game view's summary and its empty slots), and an unexpected failure reads "Something went wrong in Silver's Multiplayer Mod."
   with the exception in the launcher's log only. The page's own: Try again (its last HOST or join request once more),
   Copied for 2 s after Copy. Screenshots of every phase: `x4ls lobby --page-preview tools/dev/page_preview_states.json
   --shots DIR`.
@@ -699,7 +742,7 @@ player's PC runs reads them), `native/x4lan_gate_64.dll`, `python/` (embedded), 
 holds such a URL. A release ships no session (0.24, "Sessions made on the host's PC"): the host's PC makes the session
 of a game (`x4ls new-session`, kept in the kit's `sessions/`), the helper prepares the most common one in the
 background, and a joiner downloads the host's. `tools/make_playtest_msi.py --kit DIR` makes the installer from it as
-from a playtest kit: product "X4 Online".
+from a playtest kit: product "Silver's Multiplayer Mod".
 
 **Ready-made host sessions (25 Nov; since 0.24 for special builds only).** A kit that ships the sessions of its common
 games (2, 3 and 4 players, coop, the default start) lets its host go straight into the game: no capture, X4 restarts
@@ -726,7 +769,7 @@ X4: its kit ships no session; a release with sessions is built on a PC with X4 (
 draft_release=true`); no push or tag starts it. Inputs: `version` (`X.Y.Z`, a hotfix `X.Y.Z.W` such as 0.26.5.1, or
 either with `-preN`; the installer's Windows version is the number without `-preN`, a hotfix's fourth field included:
 Windows Installer compares only three fields, so 0.26.5.1 replaces 0.26.5 through the installer's Upgrade row, which
-finds any installed X4 Online, not through a higher number), `expected_code_digest` (optional, below) and `draft_release`. It checks the
+finds any installed copy of the mod, not through a higher number), `expected_code_digest` (optional, below) and `draft_release`. It checks the
 inputs; runs the kit, installer, helper and digest tool tests on Python 3.12; builds the gate DLL with the pinned Zig
 0.15.2 (compile only, as `ci.yml`); checks the DLL against the tested one (`tools/dev/dll_code_digest.py --expect`)
 and stops when it differs; makes the kit with the master URL of the repository variable `X4MP_MASTER` (absent: no
@@ -763,11 +806,11 @@ publishes a release. No secrets.
 **Version numbers (30 Nov).** Releases are numbered `0.<release line>.<patch>`: the release line rk22 is 0.22.0, rk23
 0.23.0, a fix release of it 0.23.1. The installer takes the number (`make_playtest_msi.py --kit KIT --out
 X4-Online-0.23.0-windows.msi --version 0.23.0`): it is the product version Windows shows in Apps, and the comment reads
-"X4 Online 0.23.0, release <commit>-<gate>". The GitHub release is made by hand with `gh release create v0.23.0
-X4-Online-0.23.0-windows.msi --target <the full commit hash on main> --title "X4 Online 0.23.0"` and the release notes, or
+"Silver's Multiplayer Mod 0.23.0, release <commit>-<gate>". The GitHub release is made by hand with `gh release create v0.23.0
+X4-Online-0.23.0-windows.msi --target <the full commit hash on main> --title "Silver's Multiplayer Mod 0.23.0"` and the release notes, or
 published from the release workflow's draft.
-Every X4 Online installer has the same upgrade code and an Upgrade row without an upper version, so a new one removes
-whatever X4 Online is installed first (also one with an older build-time version such as 26.11.x), for the current
+Every installer of the mod has the same upgrade code and an Upgrade row without an upper version, so a new one removes
+whatever version of the mod is installed first (also one with an older build-time version such as 26.11.x), for the current
 user and without administrator rights. A release's id (`release.json`: commit and gate DLL) still decides who can play
 together; the number is for people.
 
@@ -791,9 +834,9 @@ What the release build does, and what the other packages need to know about it.
   files and its overlay's data and code files, no private folder, no secret, and no text (the save read unpacked) that
   names a drive, a share or a home folder. The overlay's copies of the kit's own Lua (checked to be the bytes of
   `repo/tools/dev`) are not read for paths: the probe names pipes (`\\.\pipe\`) and the Linux port's folders.
-- **The installer:** a release kit becomes "X4 Online" (`%LOCALAPPDATA%\X4 Online`, Start menu "X4 Online"
-  and "X4 Online (play)" (both `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
-  started first when none runs; until 0.29.9 the first one was the helper alone, so a click on it did nothing) and "X4 Online (second window)", Run value `X4Online`, upgrade code
+- **The installer:** a release kit becomes "Silver's Multiplayer Mod" (its folder keeps the name `%LOCALAPPDATA%\X4 Online`; Start menu "Silver's Multiplayer Mod"
+  and "Silver's Multiplayer Mod (play)" (both `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
+  started first when none runs; until 0.29.9 the first one was the helper alone, so a click on it did nothing) and "Silver's Multiplayer Mod (second window)", Run value `X4Online`, upgrade code
   `{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}`): a new
   release replaces an older one, never a playtest kit. Its version is `release.json`'s `built` (year, month, minute
   of the month, as playtest installers). It needs the bundled Python (`--python-embed`). Playtest kits keep "X4
@@ -811,12 +854,12 @@ What the release build does, and what the other packages need to know about it.
     `overlay/`, `snapshot/` or `server.json`). Today's `Helper` reads `overlay/play-recipe.json` and `server.json`,
     so it cannot run a release kit yet; that is package 3's to add.
   - `steamplay.TITLE` names the Start menu entry the helper restarts itself through under the redirection guard
-    (`X4 Multiplayer Playtest.lnk`); a release's entry is `X4 Online.lnk`.
+    (`X4 Multiplayer Playtest.lnk`); a release's entry is `Silver's Multiplayer Mod.lnk`.
 - **For packages 3 and 4, the menu config:** `write_menu` writes `MENU_CONFIG`, `lobby = {pipe = 'x4mp-playtest',
   server = true}`, into every kit. `server = true` makes the page the playtest server's Join-only page; a release
   needs the netplay rows (Host, Join with a code, Public games, LAN). Asked for: a release variant of the menu, for
   example `write_menu(folder, lobby_lua, release=True)` writing `lobby = {pipe = 'x4online', netplay = true}` (no
-  `server`) with its own menu ID (`x4online_menu`) and pipe. Until then a playtest install and an X4 Online install
+  `server`) with its own menu ID (`x4online_menu`) and pipe. Until then a playtest install and an install of the mod
   on one PC share one pipe (the second helper ends at once) and one extension folder (removing either installer
   takes the menu out of X4). The change in the release build is one call: `MENU_SCRIPT` in `make_release_kit.py`.
 - **On GitHub:** only the repository variable `X4MP_MASTER` (a URL, optional). No secrets; the release workflow's
@@ -918,7 +961,7 @@ Backends:
   carries `lobby.netplay = true` (package 4's page keys its rows on it).
 - The Steam helper of a playtest kit is unchanged (pipes `state`, `join`, `join<k>`, `stop`). A release kit
   (`release.json`) gets `NetHelper` under its own identity (`steamplay.RELEASE`: menu id `x4online_menu`, pipe prefix
-  `x4online`, title "X4 Online", Start-menu entry `X4 Online.lnk` for the redirection-guard restart; the menu's config
+  `x4online`, title "Silver's Multiplayer Mod", Start-menu entry `Silver's Multiplayer Mod.lnk` for the redirection-guard restart; the menu's config
   `X4LAN_CONFIG = {enabled = false, lobby = {pipe = 'x4online', netplay = true}}`). `tools/make_release_kit.py` writes
   the menu with `steamplay.write_menu(folder, lobby_lua, release=True)` (or `identity=steamplay.RELEASE`; its
   `MENU_SCRIPT` today passes neither and so writes the playtest menu); its helper.pyw calls
@@ -962,7 +1005,7 @@ left out), digits without a begin, and a begin that cuts off the request before 
 logged with its traceback and answered with an empty chunk (the page then says the helper did not confirm it); it used
 to end the thread serving that name without a row anywhere, and two such opens took the name away for good. A
 hand-over step without progress (a step, a new state or a progress fraction) for 5 minutes (`netplay.STALL_S`) ends the
-job: the page shows `X4 Online stopped waiting: <step> made no progress for 5 minutes.`, what to try and the log, and
+job: the page shows `Stopped waiting: <step> made no progress for 5 minutes.`, what to try and the log, and
 is the player's again (Try again starts anew). FIREWALL (Windows' elevation prompt) runs beside the pipe that asked,
 so the page's frame no longer waits behind that prompt. The list of running X4s for the instance mutex has 60 s.
 
@@ -1048,6 +1091,9 @@ Decisions where the contract left room:
   files (a joiner right after the host registered) is left and joined again, up to five times.
 
 ### A friend who joins a running game (0.29.6): everybody loads
+On the screen this is a **Hotjoin** (the owner, 2 January 2027): "Hotjoin: NAME is joining, the game reloads for everybody." in the
+chat, on the page and in the loading window, and "Hotjoin: you come in when the others have loaded." for who joins. A **Resync** is
+the same common load for another reason: the game is out of sync, or the host asks for one. The code keeps its old names.
 
 A friend who comes while the game runs does not go into it alone. He stands in a waiting room at the lobby server under
 the game's own code (`waitroom.py`; without the server his launcher asks the host's lobby again until it is his turn,
@@ -1228,13 +1274,14 @@ game runs from the start and players join it while it runs, on the master's rela
 - **Measured (5 Dec, two desktops, 150 ms):** the parked host's own step was 35.8 ms in a far-apart battle (players 43-44
   ms) and 22.2 ms in quiet space (players 25-26), 1.2-1.7 cores, about 9 GB private: it does not hold a session back.
   Software Vulkan on Windows (Mesa 26.0.8 lavapipe by `VK_ICD_FILENAMES`) ran it in sync; Mesa 26.3.1 crashed X4 at start.
-- **It keeps its game** (`src/lockstep/launcher/serverkeep.py`). The game is autosaved every 15 minutes
+- **It keeps its game** (`src/lockstep/launcher/serverkeep.py`). The game is autosaved every 20 minutes
   (`netkit.SERVER_SAVE_EVERY`; other games with open places have no autosave until a player switches it on). Nothing starts by
   itself with Windows: the server is started by hand and lives as long as its launcher.
   - X4 crashes, its gate stops, or its log stands still for 10 minutes: the launcher starts X4 again from the newest save (the
     host's restart). The lobby server keeps the game's code, the players' launchers hear at once that the game goes on. At most
     three times within 30 minutes. While the lobby server cannot be reached (a router that starts again behind the same power cut)
-    no start is counted: the server asks every 30 s and goes on when it answers; `--stop` ends that wait. A PC that slept
+    no start is counted: the server asks every 30 s and goes on when it answers; `--stop` ends that wait. It waits so before its
+    first round too (`--no-master`: a game without the lobby server). A PC that slept
     does not count as an X4 that stood still.
   - The launcher is gone too (a power cut, a restart of Windows): the next `x4ls server` with the same `--lane` goes on from the
     newest save. `.local/server/server-<lane>.json` holds what it needs, also the game's secret at the lobby server: it stays on
@@ -1422,7 +1469,7 @@ showed the progress) does not count.
 | Steam X4, Host, no session yet | 2: X4 vanished for about 2 minutes without a word, then the session's X4 | 1: the page shows "Preparing a new game for N players: about 2 minutes", the capture runs beside it, then X4 restarts once |
 | ... without 6 GB free for a second X4 | 2 (silent) | 2, announced: the page says why and how long, X4 closes after 8 s, a Windows message box stands in while the session is made, X4 starts by itself |
 | Steam X4, Join | 2: the page X4 in the multiplayer profile first, then X4 again with the session | 1: downloaded and built while the Steam X4 shows the progress, then one restart; a join that cannot work is said there, no restart |
-| X4 in the multiplayer profile (x4ls lobby, "X4 Online (play)", "(second window)"), Host with the session, or Join | 1 (the page X4 always started again with the session) | 0 when it waits with a kept session (made here before, or prepared in the background, 0.24), else 1 |
+| X4 in the multiplayer profile (x4ls lobby, "Silver's Multiplayer Mod (play)", "(second window)"), Host with the session, or Join | 1 (the page X4 always started again with the session) | 0 when it waits with a kept session (made here before, or prepared in the background, 0.24), else 1 |
 | ... Host, no session yet | 2 (the page X4 closed while the session was made, then started again) | as the row above: the session is made beside the page, which shows the progress |
 
 Build a release kit (0.24: no session in it; any PC, X4 not needed):
@@ -1442,7 +1489,7 @@ and code made.
 
 A release ships no session. What a player's PC does instead (`src/lockstep/launcher/netprep.py`, `netkit.py`):
 
-- **Nothing is prepared ahead of need (9 Dec).** Installing or updating X4 Online, the helper's start (with Windows,
+- **Nothing is prepared ahead of need (9 Dec).** Installing or updating Silver's Multiplayer Mod, the helper's start (with Windows,
   after the installer) and Steam's X4 make no session, start no second X4 and build no overlay. A session or save is
   made only when a player presses the button that needs it: Host (the session of that start, players and company; see
   "On demand"), Continue (`netkit.milestone_session`, no X4 runs) or a join (the host's files, the joiner's overlay).
@@ -1454,7 +1501,7 @@ A release ships no session. What a player's PC does instead (`src/lockstep/launc
   one.
 - **The first game, prepared in the background (until 0.26.5).** The helper (`steamplay.NetHelper`, which runs while Windows runs)
   makes the most common session beforehand: 2 players, Discover, one shared company (`netprep.PLAYERS`, `START`,
-  `MODE`). After X4 Online's first start, and after an update with another gate DLL (kept sessions are the gate DLL's),
+  `MODE`). After the mod's first start, and after an update with another gate DLL (kept sessions are the gate DLL's),
   it starts when the kit keeps no such session; the helper has run 45 s; nobody hosts, joins or plays (the helper's
   page is idle, and no launcher of the kit holds a busy mark: `x4ls lobby` marks every phase but idle, browsing and
   error in `repo/.local/netplay/busy/<pid>.json`, refreshed each minute); no capture runs; an X4 the player started
@@ -1494,6 +1541,8 @@ A release ships no session. What a player's PC does instead (`src/lockstep/launc
   (`built-with.json` beside it) has its overlay built again from its recipe and save, as a joiner builds it
   (`netkit.current_session`, about 5 s; a Host before it hosts, never at the helper's start since 9 Dec), so host and joiners run
   the same code. A 0.23.0 session rebuilt with that release's own code gave the identical overlay (its manifest).
+  A continued game's kept copy (`continue-*`) and a joined game's overlay (`joined-*`) have the same note since 28 Dec:
+  one of another release is made again, never played.
 
 ## Sync view (1 Dec)
 
@@ -1515,10 +1564,10 @@ to its normal sync view. The list excludes stand-ins and clients that left the a
 It never displaces a restart message. The HUD ignores hints older than the current wait,
 more than 2.5 seconds old or outside the client's report window.
 
-A player (and a video of the game) can see that every PC runs the same world: Escape -> Multiplayer session has a
-"Sync & network" section, and **Ctrl+Shift+S** toggles a small box at the top right of the HUD with the same lines in
-X4's fixed-width font (off by default; `native_gate_sync_view = {overlay = true}` shows it from the start, for showcase
-takes and streams; `native_gate_sync_view = false` turns the view off). **Presentation only**: nothing of the
+A player (and a video of the game) can see that every PC runs the same world: Escape -> Multiplayer session -> Advanced stats
+has every number, and **Ctrl+Shift+S** shows a small box at the top right of the HUD in plain words (docs/MULTIPLAYER-PAGE.md,
+"The box on the screen"; off by default; `native_gate_sync_view = {overlay = true}` shows it from the start, `{overlay = 'line'}`
+its first line alone, for showcase takes and streams; `native_gate_sync_view = false` turns the view off). **Presentation only**: nothing of the
 simulation, the wire or the declared state reads it.
 
 - **The verdict is the relay's.** The relay compares every client's declared digest of every step anyway; with
@@ -1925,12 +1974,15 @@ host's PC wrote a 54 MB desync save and every PC sent its whole X4 log. Now each
   differing 60 steps after its first step, or differing again that long after it; not healed 600 steps after it (equal at single steps only); a split at a census
   step (`native_gate_world_hash_stride`, 1800: the census joins the digest at that one step, so its difference is one
   step); or three healed splits within 1800 steps. Apart stays apart until a resync, but for the next one.
+  The host's page says "will not come back together" only when the world itself was unlike, when the game keeps parting, or after
+  a minute (`rejoin.py` `SURE_S`, 1 Jan 2027); until then that the games differ and are being compared.
 - *back* (31 Dec): only where sectors have owners. There a part of a ship can come late to one PC and be put right by its
   owner. MEASURED, a round on a server: told as out of sync at 3,430, equal again from 3,740 on, and the page said OUT OF
   SYNC for as long as they played. A split told as apart because it stayed, and then equal for 65 compared steps and at
   the next step of the world census, is told as in sync again: one chat line ("The game is in sync again, nothing is
   needed."), and the pages' OUT OF SYNC goes away.
-  Once in a game, the next one stays. An unlike step meanwhile begins the count anew; a save, a join or a resync meanwhile
+  Three times within half an hour (1 Jan 2027; once in a game before); the next one within that time is a game that keeps
+  parting, and stays. An unlike step meanwhile begins the count anew; a save, a join or a resync meanwhile
   ends it (not the split's own save). The relay's rows, the record and the whole report are as for every real desync, and
   the client's row says `SYNCVIEW_SPLIT kind=back`, never `healed`: for a test the game has parted. Why the census: it is
   compared at its own steps alone, so behind one that was unlike the steps are equal although the world is not. It costs a
@@ -1940,7 +1992,7 @@ host's PC wrote a 54 MB desync save and every PC sent its whole X4 log. Now each
 The relay's NGSYNC carries three more fields for it (`SYNC_SPLIT_PLAYERS` in `native_gate_relay.py`): the newest split
 (first and last differing step), each player's network round trip alone (the median of the pongs' lower ends over 30 s:
 the pong waits for the client's frame, so the old p90 'ping' held half a slow PC's step and every hitch) and each PC's
-step time (its NGLOAD). The session page and the Ctrl+Shift+S box show per player "network N ms   PC N ms a step", and
+step time (its NGLOAD). The page Advanced stats shows per player "network N ms   PC N ms a step", and
 for a PC whose step does not fit the rate: "slows the game: 54 ms per step; 50 ms needed for full speed at 20 steps a
 second". A relay of an older release sends none of it: the old round trip, said as "round trip", and the first split's
 step only.
@@ -2077,7 +2129,7 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
   save after 60 s the newest earlier save of the run is continued instead. Refused, failed or cancelled, the game goes
   on out of sync and the host's page says what to do (Resync, or stop and continue a save; a game that split again soon
   after a restart: the newest save of the game made before a split, `savedgames.in_sync_save`).
-- **Mixed releases:** a player whose X4 Online is older plays on with it: it shows the older notice (or none) and still
+- **Mixed releases:** a player whose version of Silver's Multiplayer Mod is older plays on with it: it shows the older notice (or none) and still
   follows the host's restart (the relay's word); only the host's release decides whether a split restarts by itself.
 - **The save:** the desync save of "When the host leaves" (the host's probe asks it at the first desync, in either
   mode, and again at the host's Resync; every client at one tick; X4 refusing it during a call or cutscene is placed
@@ -2179,7 +2231,7 @@ on by default, and `X4MP_PROGRESS=0` turns it off.
   game's steps no longer end it, which had closed the window for a while and taught this PC loads of a few seconds.
 - **Tests:** `tests/test_launcher_progress.py`, `tests/test_launcher_status_window.py`; the simulation
   `tools/dev/restart_progress_sim.py --out DIR [--live]` (every flow below, a picture of each stage; `--live` also runs
-  the real window off screen, for a restart and for X4 Online's own start with its hand-over).
+  the real window off screen, for a restart and for the mod's own start with its hand-over).
 
 ### Every player's load (loadui-1, 11 Dec)
 
@@ -2235,16 +2287,16 @@ missing player (`rejoin.START_AFTER_S`), but not while that player's launcher sa
 `away` rows other than an error): then at most `rejoin.START_HOLD_MAX_S` (300 s) after hosting. A joined player is waited
 for until ready as before; a launcher nobody heard from is left out after 90 s.
 
-### From the X4 Online icon on (status window, 9 Dec)
+### From the "Silver's Multiplayer Mod" icon on (status window, 9 Dec)
 
-The same window is there from the click on the X4 Online icon until X4's own window shows its main menu, and at every
+The same window is there from the click on the "Silver's Multiplayer Mod" icon until X4's own window shows its main menu, and at every
 later moment when no X4 window is up (exactly one window: the old message boxes are folded into it; with
 `X4MP_PROGRESS=0` they come back).
 
 - **At once:** `helper.pyw --play` (the icon) and `second.pyw` open it before the rest of the launcher loads
   (`progress.icon_stage`: the window process paints within about half a second of the starter's start). Its file is
   `repo\.local\x4ls\progress-start-<pid>.json`.
-- **The launch's steps** (kind `launch`): opening X4 Online; checking Steam, X4 and the installed files (`x4ls doctor`,
+- **The launch's steps** (kind `launch`): opening the mod; checking Steam, X4 and the installed files (`x4ls doctor`,
   the running X4s); setting up X4's multiplayer profile (the game view, `profile.prepare`, the player's own settings);
   starting X4 (its process); X4 opens its main menu (its window is up: the window becomes the banner at the top); the
   Multiplayer page (`Entering startmenu`: done, the window closes). Measured on 9 Dec: about 30 to 40 s from the click.
@@ -2256,11 +2308,11 @@ later moment when no X4 window is up (exactly one window: the old message boxes 
 - **How often X4 starts** is said up front, from each flow's own step list (`progress.starts_text`: its `x4` steps):
   "X4 starts once now. When you host, continue or join a game, X4 may close and open once more to load it." A flow
   that loses its restart loses the sentence with its step.
-- **Never a silent wait:** a step with no event for three times its measured length (at least 60 s) says "This is taking
-  too long: X4 Online is waiting for <what>. <what you can do>" (`progress.STUCK`). Waiting for players never counts.
+- **Never a silent wait:** a step with no event for three times its measured length (at least 60 s) says "This is taking too long: the mod is waiting for
+  <what>. <what you can do>" (`progress.STUCK`). Waiting for players never counts.
   Every state has a "Details for support" line with the log's path.
 - **Every end short of X4 stays and has a way on** (9 Dec, after the live install on a PC without Steam's X4): a failure
-  of X4 Online's own start stays until the player closes it (`keep_s` 0); its buttons are "Try again" (the installed
+  of the mod's own start stays until the player closes it (`keep_s` 0); its buttons are "Try again" (the installed
   icon, through Explorer), "Close", and "Choose the X4 folder..." when X4 was not found. Never a message box at a start.
 - **Where X4 is** (`game.locate`): the folder the player chose, then Steam's libraries, then GOG's list of installed
   games (LAUNCHER.md "X4 from Steam or from GOG"): the first whose X4 is of the build that is played. The choice is kept in
@@ -2276,24 +2328,25 @@ later moment when no X4 window is up (exactly one window: the old message boxes 
   new-session, the host starts, the DLC list. The continue's game data (`milestone.game_data_root`) is the tree the
   launcher unpacked for that X4 (`.local\x4ls\gamedata\<key>`, found by its catalogs: nothing is unpacked twice),
   unpacked once when there is none; with no X4 found, the tree unpacked before. When none can be read, the page says why
-  and what the player can do (start X4 Online from its icon, which finds X4 or asks for its folder; or let Steam check
+  and what the player can do (start the mod from its icon, which finds X4 or asks for its folder; or let Steam check
   X4's files).
-- **Other X4s at the click** (`steamplay.sort_x4s`): X4 Online's own X4 (a pid of its lobby's or session's record, run
-  from that record's game view) gives "X4 Online is already open" (or "already starting" while its lobby runs);
+- **Other X4s at the click** (`steamplay.sort_x4s`): the mod's own X4 (a pid of its lobby's or session's record, run
+  from that record's game view) gives "Silver's Multiplayer Mod is already open" (or "already starting" while its lobby runs);
   another launcher's X4 (a test tool's, another folder's: a launcher profile id) is no reason to stop (the lobby takes a
-  free lane and frees their instance mutex); the player's own X4 is no reason either: X4 Online's X4 starts beside it
+  free lane and frees their instance mutex); the player's own X4 is no reason either: the mod's X4 starts beside it
   when 6 GB are free and its instance mutex is freed (as the Steam helper's Host does), else the window says which.
 - **Other moments:** the Steam-Play hand-over (`NetHelper.session`: from the moment the Steam-started X4 closes
   until the lobby's X4 is up, the session made with X4 closed included, where the small Windows message box was); a game
   over with Back to the Multiplayer page (kind `page`: X4 opens once more).
 - **The installer's end** (`helper.pyw --installed <version> --upgrade <older product>`, see "Install, upgrade and
-  uninstall"): "X4 Online 0.26.5 is installed" or "X4 Online is updated: 0.26.4 to 0.26.5", where the icon is (an update
-  writes the desktop icon again, so it may move), and a "Start X4 Online now" button that opens the desktop's "X4 Online"
-  icon (else the Start menu's "X4 Online (play)") through Explorer, as a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`, with a mark
+  uninstall"): "Silver's Multiplayer Mod 0.26.5 is installed" or "Silver's Multiplayer Mod is updated: 0.26.4 to 0.26.5", where the icon is (the update
+  from a version with the old name makes it anew, so it may move), and a "Start Silver's Multiplayer Mod now" button that opens the desktop's "Silver's Multiplayer Mod"
+  icon (else the Start menu's "Silver's Multiplayer Mod (play)") through Explorer, as a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`, with a mark
   (`steamplay.INSTALLED_MARK`): a note without it (the 0.26.5 line's, stale over the 0.27 installers that showed
-  nothing) names no "from" ("X4 Online is updated to 0.27.2.3").
+  nothing) names no "from" ("Silver's Multiplayer Mod is updated to 0.27.2.3"). A second mark (`INSTALLED_NAMED`) says that this version has
+  the new name: without it the window tells what the icon is called now.
 - **The version** (owner 19 Dec): every state of the window shows the installed version in small print, beside
-  "X4 ONLINE" (the large window) or at the title row's right end (the banner): never a line of its own. The installer
+  "SILVER'S MULTIPLAYER MOD" (the large window) or at the title row's right end (the banner): never a line of its own. The installer
   writes it for its install folder (`HKCU\Software\X4 Online\Kits`, the value named by the folder holds the version;
   `make_playtest_msi.py` `KIT_VERSION_KEY`, `progresswin.kit_version`); a dev tree, a kit no installer put there and an
   install by an older installer show none.
@@ -2375,7 +2428,7 @@ nothing starts early unless the host had said ready), answers `/step` with `not_
 
 ## Second X4 and restart notices (1 Dec)
 
-The player is told plainly, on the page and before it happens, whenever X4 Online closes the player's X4 or starts a
+The player is told plainly, on the page and before it happens, whenever Silver's Multiplayer Mod closes the player's X4 or starts a
 second one (contrib/ferrite-restart-notice).
 
 - **Restart notice** (Steam-started X4: Host, Join, Continue; `steamplay.HostHandOver`, `JoinHandOver`,
@@ -2394,10 +2447,10 @@ second one (contrib/ferrite-restart-notice).
   Multiplayer page" restarts X4 in its multiplayer profile; the page says so in a line under it and in the mouse-over
   (Quit X4 only closes it; single-player is Steam's X4).
 - **A second X4** (the capture, `netkit.make_session`): beside the page (Host with no kept session, in the Steam X4 and in
-  the lobby's X4) the progress view says first `netkit.second_x4_text(...)`: "X4 Online is starting a second X4 in the
-  background to prepare and save a new game for 3 players (about 2 minutes, 6-8 GB of memory)." and that it closes
+  the lobby's X4) the progress view says first `netkit.second_x4_text(...)`: "The mod is starting a second X4 in the background
+  to prepare and save a new game for 3 players (about 2 minutes, 6-8 GB of memory)." and that it closes
   itself, with the bar; the restart notice after it starts with "The game is ready.". With X4 closed ('alone') the notice
-  says why X4 closes first, and the small window says "X4 Online has started a second X4 ... It closes itself."
+  says why X4 closes first, and the small window says "Silver's Multiplayer Mod has started a second X4 ... It closes itself."
 - **The first game in the background** (`netprep.Preparer`, no longer run by the helper since 9 Dec): its state is `running` with `stage: announced` for
   `ANNOUNCE_S` (10 s) before the capture X4 starts (a stop then starts nothing), then `stage: capture`. The pages show
   `netprep.LINES` as a notice of their own (state field `background`, under the status line of the start view, with the
@@ -2415,12 +2468,12 @@ single-player game, and its autosaves and settings would land there. So every mu
 multiplayer profile, on the Multiplayer page, with a kept session's files (`LobbyBackend.default_form`), and takes the
 hosted or joined game in place. A Steam-started X4 (the player's own profile) keeps its one restart.
 
-**Where X4 Online starts** (all `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
+**Where Silver's Multiplayer Mod starts** (all `helper.pyw --play`: X4 in its multiplayer profile on the Multiplayer page, the helper
 started first when none runs):
-- the desktop shortcut "X4 Online" and the Start menu's "X4 Online" and "X4 Online (play)" (the installer); an entry of the
+- the desktop shortcut "Silver's Multiplayer Mod" and the Start menu's "Silver's Multiplayer Mod" and "Silver's Multiplayer Mod (play)" (the installer); an entry of the
   Start menu pinned before 0.29.9.4 has no argument, which a release takes for the same click. Each such start writes `a start:`
   into `helper.log` before anything else, and `this start ends here:` with the reason where no X4 follows;
-- the Steam library entry "X4 Online", a non-Steam game shortcut (`steamlib.py`, `userdata/<id>/config/shortcuts.vdf`).
+- the Steam library entry "Silver's Multiplayer Mod", a non-Steam game shortcut (`steamlib.py`, `userdata/<id>/config/shortcuts.vdf`).
   Steam reads that file at its start and writes it while it runs and when it exits, so the helper adds the entry, for
   every Steam user of the PC, at the first moment Steam is closed (every 10 s it looks; idempotent: the same name and
   program is updated, never doubled). Its program is the kit's `pythonw.exe`, its options `"<kit>\helper.pyw" --play`,
@@ -2430,9 +2483,9 @@ started first when none runs):
   `LIMITUI` makes it; the older condition `UILevel > 3` never held, so up to 0.26.5 the install ended without a word):
   Explorer opens the installed shortcut "X4 Online (installed)" (`helper.pyw --installed [ProductVersion] --upgrade
   [OLDPRODUCTS]`), so that neither the window nor the X4 its button starts is a child of the installer (the redirection
-  guard). The window says the version and where the X4 Online icon is, and offers "Start X4 Online now"; nothing starts
+  guard). The window says the version and where the "Silver's Multiplayer Mod" icon is, and offers "Start Silver's Multiplayer Mod now"; nothing starts
   X4 by itself, a silent install (`msiexec /qn`) shows nothing, and an uninstall nothing;
-- Steam's own Play, when the player turns on **"Steam's Play starts X4 Online"** on the Multiplayer page (off by default:
+- Steam's own Play, when the player turns on **"Steam's Play starts Silver's Multiplayer Mod"** on the Multiplayer page (off by default:
   an install never changes how someone's Steam starts X4 by itself). X4's launch options (app 392160,
   `userdata/<id>/config/localconfig.vdf`) become `"<kit>\python\pythonw.exe" "<kit>\helper.pyw" --steam-play %command%`:
   Steam runs the launcher with its own command line, X4 opens in the multiplayer profile, and the page's **Single-player**
@@ -2487,16 +2540,16 @@ was asked of the relay), the page X4 closes and the hot join starts its own as b
 
 | Flow | rk17 (e405ea7c) | now |
 |---|---|---|
-| "X4 Online" (desktop, Start menu, Steam library), Host or Join, the kit has a kept session | 0 (Start menu "(play)" only; no desktop shortcut, no Steam entry) | 0 |
+| "Silver's Multiplayer Mod" (desktop, Start menu, Steam library), Host or Join, the kit has a kept session | 0 (Start menu "(play)" only; no desktop shortcut, no Steam entry) | 0 |
 | ... Host with drop-in slots | 1 (its start-time files differed) | 0 |
 | ... Join a drop-in slot | 1 (the page X4 closed for the hot join's own) | 0 |
 | ... the kit has no session at all (a CI release, nothing hosted or joined yet) | 1 | 0 since 9 Dec (the release's patch paths as empty `<diff/>` from X4's start); 1 before |
-| Steam's Play, the switch off (default), Host or Join from its Multiplayer page | 1 | 1; the first notice says that X4 Online skips it |
+| Steam's Play, the switch off (default), Host or Join from its Multiplayer page | 1 | 1; the first notice says that the mod skips it |
 | Steam's Play, the switch on | - | 0 (X4 opens in the multiplayer profile); Single-player 1 |
 | The installer | - | X4 opens on the Multiplayer page when it finishes (then 0) |
 
 **Uninstall** (not an upgrade: MSI `UPGRADINGPRODUCTCODE` unset): `helper.pyw --remove --uninstall` takes the library
-entry out, puts X4's launch options back (Steam is closed first when they are X4 Online's, so that it does not write
+entry out, puts X4's launch options back (Steam is closed first when they are the mod's, so that it does not write
 them back at its exit), takes the menu out of X4 and removes the game views in `<game drive>\x4ls-lanes` (for Steam's
 X4 and for the folder the player chose, also when X4 has gone from it: `game.known_folders`) with the launcher's own
 `game.remove_view` (links unlinked, never entered; a view an X4 runs from stays). The desktop and Start menu shortcuts
@@ -2506,7 +2559,7 @@ go with the installer's files. An upgrade only stops the old helper, so the swit
 26 Nov build to 0.23.0 stopped twice at "Files in use: Python ... close applications" (Restart Manager, once for the new
 installer and once for the old one's removal, because the helper held the kit's files), then failed with "Error 1310/1304
 writing to file ...\master.json / release.json"; since the old kit was removed first and on its own (RemoveExistingProducts
-before InstallInitialize), Cancel left no X4 Online at all and X4's Steam Play pointing into a folder that was gone
+before InstallInitialize), Cancel left nothing of the mod at all and X4's Steam Play pointing into a folder that was gone
 ("the system cannot find the path specified (0x3)"). The write error: master.json was there but not the old product's
 file (the 26 Nov kit did not ship it), and Windows Installer, overwriting a file it does not own, copies that file's owner
 onto the new one; that owner (Administrators, from an elevated program) cannot be set by the user's installer (seen in
@@ -2524,23 +2577,29 @@ Since then (`tools/make_playtest_msi.py`):
   result is ignored and the new `StopRunning` has ended the kit's programs before.
 - The old kit is removed inside the new install's transaction (RemoveExistingProducts after InstallInitialize): a failed
   install puts the old kit back.
+- **A version with the old name under it (1 Jan 2027, `make_playtest_msi.Product.old_names`).** Shown name and folder are
+  two fields: the folder, the registry keys, the upgrade code and the component ids never changed. The icon on the desktop
+  (Permanent, so the old removal leaves it) is looked for under both names before anything is removed; the component that
+  makes the new one takes the old one away (RemoveFile on install): one icon, never two, and none for a player who deleted
+  it. The entry in Steam's library gets the new name in its place and keeps its id, with the player's own picture and
+  collections (`steamlib.names_of`, `id_name`); uninstall, repair and "Start now" know both names.
 - RemoveFile rows: every installed folder (ready-made sessions and repo\.local apart) is emptied before the install writes
   and at the removal, and the `__pycache__` beside .py files goes too: no install overwrites a file it did not put there,
   and an uninstall leaves only repo\.local (logs, steam.json) and the sessions the games made.
 - The removal (`helper.pyw --remove --uninstall --ui [UILevel]`, `steamplay.fix_steam`) takes out every X4 launch
-  option that starts an X4 Online helper (`helper.pyw --steam-play`, any path, recorded or not; what the player put after
-  `%command%` stays) and every "X4 Online" library entry whose program lies in the kit folder, for every Steam user. While
+  option that starts a helper of the mod (`helper.pyw --steam-play`, any path, recorded or not; what the player put after
+  `%command%` stays) and every "Silver's Multiplayer Mod" library entry whose program lies in the kit folder, for every Steam user. While
   something is left and Steam runs, Steam is closed (twice at most), the files written, and Steam started again (Explorer,
   `steam://open/main`); when it does not close, a message box says what to clear (not for msiexec /qn). Log:
   `%TEMP%\x4online-removal.log`.
-- Start menu: "Remove X4 Online" (`msiexec /x [ProductCode]`) and "X4 Online (repair Steam Play)" (`helper.pyw
+- Start menu: "Remove Silver's Multiplayer Mod" (`msiexec /x [ProductCode]`) and "Silver's Multiplayer Mod (repair Steam Play)" (`helper.pyw
   --fix-steam`: the same Steam cleanup without uninstalling).
 - `tools/X4-Online-repair.ps1` (a release asset, no Python; the player right-clicks it, "Run with PowerShell": a plain
   script, no wrapper, no `iex`, no policy switch in our text; until 0.26.5.9 it was `X4-Online-repair.cmd`, a cmd +
   PowerShell file that fed itself to `iex` with `-ExecutionPolicy Bypass`, the shape antivirus heuristics flag): for a
-  broken install or removal. It ends the helper, removes a registered X4 Online with its own uninstaller, closes Steam, removes
-  the launch options that start `helper.pyw --steam-play` and the "X4 Online" library entries (a copy of each changed
-  file as `*.x4online-repair`), starts Steam again, and, when no X4 Online is installed, removes its leftover shortcuts,
+  broken install or removal. It ends the helper, removes a registered copy of the mod with its own uninstaller, closes Steam, removes
+  the launch options that start `helper.pyw --steam-play` and the library entries of either name (a copy of each changed
+  file as `*.x4online-repair`), starts Steam again, and, when the mod is not installed, removes its leftover shortcuts,
   its start-with-Windows entry, the menu extension in X4 and repo\.local\steam.json.
 Proven on the Windows laptop (1 Dec, Steam running, the switch on, the helper running): upgrades from the 26 Nov build
 (/qb), 0.22 (/qn) and 0.23.0 (/qb) without a dialog; uninstalls by msiexec /x (full UI), the "Remove X4 Online" entry
@@ -2548,9 +2607,9 @@ and /qn: X4's launch options and library entries gone, Steam restarted, no short
 repair script on a registered 0.23.0 whose python\ and helper.pyw were deleted.
 
 **Release notes text:** Install the MSI: X4 opens on the Multiplayer page when the installer finishes. Later, start it
-from the "X4 Online" icon (desktop, Start menu) or the "X4 Online" entry in your Steam library: hosting and joining
+from the "Silver's Multiplayer Mod" icon (desktop, Start menu) or the "Silver's Multiplayer Mod" entry in your Steam library: hosting and joining
 there need no restart. X4's own Play in Steam starts your single-player game as always; its Multiplayer page still
-works (X4 restarts once into the game), and the page's "Steam's Play starts X4 Online" makes Play open X4 Online
+works (X4 restarts once into the game), and the page's "Steam's Play starts Silver's Multiplayer Mod" makes Play open the mod
 instead (Single-player is then one click on that page).
 
 Not yet run live (26 Nov: the user's test of rk17 held every X4 slot): the Steam library entry and the launch options
@@ -2611,12 +2670,12 @@ public IP address but the master's (each becomes `ip-1`, `ip-2`, ... so that one
 fe80::/10 become `lan-1`, `lan6-1`, ...; loopback and the master stay). The pseudonyms of one game's reports are kept
 on this PC (the queue entry), so a relay row and a probe row of one report, and the parts of one desync report, still
 match. Players' names (16 Dec): the lobby's slot list, this PC's own name (the page's, the Steam display name) and the
-names the gate's rows give by slot (`CHAT_NAME_TOLD`, `CHAT_ARMED`) stay while "Include username in reports" is on (the
-default); off, they become `slot-K` (a name without a known slot:
+names the gate's rows give by slot (`CHAT_NAME_TOLD`, `CHAT_ARMED`) stay while the one switch "Send logs and problem
+reports" has the names on (the default); off, they become `slot-K` (a name without a known slot:
 `name-1`) wherever they show; a company's name in `COMPANY_NAME` rows becomes `company-K`; the host's typed game name
 `<game name>`; `native_gate_chat_name` in a config block `'<player>'`. summary.json and report.json go through it too.
-The players' chat (`chat.log`, and the names and lines of the chat rows in the X4 logs) goes in only when the player
-sets "Chat names: included" (then the names stay too); an automatic report never has it.
+The players' chat (`chat.log`, and the names and lines of the chat rows in the X4 logs) goes into no report, by itself or by
+hand (until 1 Jan 2027 "Chat names: included" put it into one sent by hand).
 
 What a report sends, and whether it is scrubbed:
 
@@ -2627,7 +2686,7 @@ What a report sends, and whether it is scrubbed:
 | the X4 logs (engine-output.log, its window around the desync, the whole log `.log<k>.xz` after the zip) | yes |
 | census records (x4lan-census-*.txt), the desync rings (x4lan-*-ring.txt, x4lan-hits.tsv) | yes |
 | session/config.lua.append, session/play-recipe.json, session/session.json (part 3) | yes |
-| chat.log | not sent unless "Chat names: included" |
+| chat.log | never sent |
 | the other players' records a host forwards (hostreports) | stored as they are: scrubbed on their own PCs |
 | part 3: `save/desync-t<T>.xml.xz`, `base/session-save.xml.xz` | no: the player's game |
 | part 3: `journal/native-inputs.jsonl.xz` | no: the inputs as applied (with the chat section) |
@@ -2683,13 +2742,13 @@ name, driver and memory only), monitor names, disk names, IP addresses, the user
 path, the X4 folder's path, the Steam account. Every text goes through the Scrubber above and a MAC pattern, keys that
 name an identifier are dropped, and the zip's Scrubber runs over it once more.
 
-**The page.** Requests: `REPORT|<names 0/1>|<why>|<note>` (why: `manual`, `error`, `ended`, `desync`, `session`; the
-note at most 150 bytes), `COPYREPORT`, `AUTOREPORT|<0/1>`, `REPORTNOTICE`. The Problem report section (a note box,
-Chat names, Send report) is on the Multiplayer page's start view, on its error view (a failed host or join offers it at
-once), on the in-session page (Escape, Multiplayer session) and on its ended view (a stop, a probe error, Leave). State
+**The page.** Requests: `REPORT|<names 0/1, no longer heeded: the chat stays out>|<why>|<note>` (why: `manual`, `error`, `ended`, `desync`, `session`; the
+note at most 150 bytes), `COPYREPORT`, `SENDALL|<0/1>` (the one switch; `AUTOREPORT|<0/1>` and the other three
+of before are still understood), `REPORTNOTICE`. Send report with its note box is in the Multiplayer settings, on the error view
+(a failed host or join offers it at once), behind Send report on the page during a game and on its ended view (a stop, a probe error, Leave). State
 fields (sticky, so they survive the phase): `report = {state = 'sending'|'sent'|'kept'|'there'|'saved'|'failed', code, what, linked,
 name, why}`, `reports_others = {{slot, kind}}` (other players of this game who sent one), `trouble = {kind = 'desync',
-tick}` (the relay's first digest mismatch), `report_auto = {on, notice, text}`, `report_last = {code, kind, auto}`.
+tick}` (the relay's first digest mismatch), `report_auto = {on, notice, text}`, `report_all = {on, left}`, `report_last = {code, kind, auto}`.
 A sent report shows its code (R-7KQ2, also put on the clipboard) and what was sent; without an answer of the master the
 zip is saved on the Desktop (Windows' known Desktop folder) and Explorer shows it.
 
@@ -2721,12 +2780,12 @@ kind `crash`, `desync`, `stop`, `error` or `ended` from the result; `crash` need
 exit other than 0, or a line other than `CRASH_FIRST_CHANCE*`, which X4 or a guarded gate read may have handled, and the step watch's `STEP_HANG*`) and after a failed host or join (at most one in 10
 minutes), the same bundle without the chat is made into `.local/reports/queue/` at the lowest thread priority. A
 sender sends the queue when nobody plays on this PC (this flow's session, that of the program's newest round, or, for the
-helper, its mirrored lobby or any living launcher of this X4 Online: that one sends then, on its page), every
+helper, its mirrored lobby or any living launcher of this version of Silver's Multiplayer Mod: that one sends then, on its page), every
 5 minutes and at once after a game (the desync report's parts alone go while the game runs, throttled: below); a report
 the master does not take waits 5 min, 15 min, 1 h, then 4 h between
 tries, and one older than 7 days is dropped. A file being sent is renamed `.sending`, so the helper and a lobby on the
 same PC never send one twice; a report being made is `.making` and becomes `.zip` only after its `.json` is written, so
-no sender drops one half made (a `.zip` without its `.json` is dropped only after 2 minutes). The setting "Send logs automatically" is ON by default from 0.27.0 (the owner's word, 15 Dec: the mod is pre-alpha
+no sender drops one half made (a `.zip` without its `.json` is dropped only after 2 minutes). The setting "Send logs automatically" (since 1 Jan 2027 a part of the one switch "Send logs and problem reports") is ON by default from 0.27.0 (the owner's word, 15 Dec: the mod is pre-alpha
 and the reports are how problems are found; from 0.26.5.1 to 0.26.5.x it was off unless the player turned it on). It
 is on the Multiplayer page; off, nothing is made or sent but by Send report. `.local/report-settings.json` holds
 `version` (2 since 0.27.0) and `send`: a file below version 2 (0.26.5.x wrote `send: false` at every save, the default
@@ -2952,7 +3011,7 @@ lobby. A record the host does not take now waits in `.local/reports/to-host/` an
 a day. **A game on the master's relay** (the host's PC not reachable from outside) sends none: the master stores no
 files for a host yet (a later server change: a per-game mailbox a player's ticket writes and the game's secret reads).
 
-**The player's switch:** "Send problem data to the host" in the Problem report section (`HOSTREPORT|0/1`, kept in
+**The player's switch:** a part of the one switch "Send logs and problem reports" (until 1 Jan 2027 "Send problem data to the host", `HOSTREPORT|0/1`; kept in
 `report-settings.json` as `host`), on unless the player turns it off; its line says what goes where. Off: no record is
 made. No start-up line. Sending to the developers stays its own switch (off by default).
 
@@ -3136,7 +3195,7 @@ splits) past tick 1,720; the lobby view showed the game as 2/2 started.
   reached): a release kit brings its own `python.exe`, which Windows Defender Firewall has never been told about, so
   inbound connections to it are blocked (Windows asks once, "Windows Security Alert", when the program first listens;
   without an answer, or without administrator rights, it stays blocked). The host then goes through the master's relay
-  by itself, which is what happened here. To host directly, allow "python.exe" of the X4 Online folder for private (and
+  by itself, which is what happened here. To host directly, allow "python.exe" of the mod's folder for private (and
   public, if wanted) networks. A per-user installer cannot add a firewall rule.
 
 **23 Nov, direct mode on one site (same kit; the host run with a Python Windows Firewall already allows):** the

@@ -16636,6 +16636,81 @@ class CompanyAi:
             'no row at the same tick' if not both else 'unlike from tick %d: %s' % (unlike[0], [r[unlike[0]] for r in rows]) if unlike else 'alike at %d ticks, last %s' % (len(both), rows[0][both[-1]])))
 
 
+# ---- a station only another company has found has no place on this player's map (gate row 407, 1 Jan 2027) --------------
+class StationNames:
+    """The owner, 1 Jan 2027: many stations on the map are called "Unknown Station". X4 draws a station that has a snapshot,
+    and keeps one snapshot for everybody; it names it only when the company that looks knows it. Own companies (--mode
+    factions). The finder (player 1; --swap: player 2) flies round a sector neither company knows: the stations become
+    known to its company, and get their snapshots as they leave its sight. Then it goes away, and the other player is put
+    90 km above that sector's middle, where no station is within a ship's 40 km, and opens the map on it: none of the
+    finder's stations may stand there without a name. Then it goes down among them: now they stand there, named.
+    Read out of the list X4's own map menu made (map_stations), and by the two questions behind it (mapvis_look shown=,
+    unnamed=, true for players 2..N alone: player 1's ops run outside his picture).
+    The red game: X4MP_VISION_PICTURES=0."""
+    name = 'station_names'
+    minutes = 4
+    sets = ()
+    env = {}
+    marks = ('above_map', 'among_map')
+    SECTOR, AWAY = 'cluster_14_sector001_macro', 'cluster_47_sector001_macro'
+    ROUND = ((0, 0), (60000, 60000), (-60000, 60000), (0, -70000))     # the finder's four places in the sector, metres
+    ABOVE, AMONG, LIMIT = 2200, 3200, 2200                             # plan ticks of the looker's two places; its chain
+
+    @staticmethod
+    def options(s):
+        pass
+
+    @staticmethod
+    def finder(a):
+        return 2 if getattr(a, 'swap', False) else 1
+
+    @staticmethod
+    def chain(k, a):
+        looker = 3 - StationNames.finder(a)
+
+        def look(tag, at):
+            steps = [(tag + '_there', 'poll', '^slot=%d sector=%s' % (looker, StationNames.SECTOR[:-6]), 10, at, 'mapvis_look', looker),
+                     (tag + '_settle', 'wait', 200), (tag + '_look', 'op', 'mapvis_look', looker), (tag + '_open', 'op', 'menu_open', 'MapMenu'),
+                     (tag + '_openw', 'wait', 90), (tag + '_zoom', 'op', 'mapvis_zoom', 300000, looker), (tag + '_zoomw', 'wait', 300),
+                     (tag + '_map', 'op', 'map_stations')]
+            return steps + [(tag + '_mapw', 'wait', 60), (tag + '_close', 'op', 'menu_close', 'MapMenu')]
+        return look('above', 600) + [('down', 'wait', 300)] + look('among', 600) + [('end', 'op', 'mapvis_look', looker)]
+
+    @staticmethod
+    def watch(a):
+        return [('mapvis_sim', 1), ('mapvis_sim', 2)]
+
+    @staticmethod
+    def plan(a):
+        finder = StationNames.finder(a)
+        ways = [(300 + 400 * i, 'sector_warp', finder, StationNames.SECTOR, x, 0, z) for i, (x, z) in enumerate(StationNames.ROUND)]
+        ways += [(1900, 'sector_warp', finder, StationNames.AWAY, 0, 0, 50000),
+                 (StationNames.ABOVE, 'sector_warp', 3 - finder, StationNames.SECTOR, 0, 90000, 0),
+                 (StationNames.AMONG, 'sector_warp', 3 - finder, StationNames.SECTOR, 0, 0, 0)]
+        return [ways + [(StationNames.ABOVE + 60, 'chain', StationNames.LIMIT, StationNames.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        finder = StationNames.finder(a)
+        looker = 3 - finder
+
+        def number(k, name, key):
+            row = last_answer(clients[k], name)
+            value = mapvis_field(row['text'], key) if row else None
+            return int(value) if value and value.isdigit() else None
+        for k in PLAYERS:
+            for name in ('above_look', 'above_map', 'among_look', 'among_map'):
+                check.note('look', 'client%d %s %s' % (k, name, shown(clients[k], name)))
+        found = number(finder, 'above_map', 'drawn')
+        check('found', bool(found), "the finder's own map has stations there (without them this scene says nothing): %s" % found)
+        check('found_named', number(finder, 'above_map', 'unnamed') == 0, "all of them named on the finder's map")
+        for tag in ('above', 'among'):
+            check(tag + '_named', number(looker, tag + '_map', 'unnamed') == 0,
+                  "no station without a name on the other player's map: %s" % shown(clients[looker], tag + '_map'))
+        check('among_drawn', bool(number(looker, 'among_map', 'drawn')), "down among them they stand on the other player's map")
+
+
+SCENARIOS[StationNames.name] = StationNames
 SCENARIOS[CompanyAi.name] = CompanyAi   # own companies: the AI of a company's NPC-crewed ships (owncompany-engine, 19 Dec)
 SCENARIOS[Give.name] = Give
 SCENARIOS[Mines.name] = Mines   # mines go off for every player (bug-mines-1, 19 Dec)

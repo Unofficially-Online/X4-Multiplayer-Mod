@@ -434,7 +434,7 @@ class TestResyncAndCensusAB:
 class TestPrivacyScanner:
     def test_privacy_scanner_catches_ip_home_paths_and_secrets(self, tmp_path, monkeypatch):
         clean_file = tmp_path / 'clean.txt'
-        clean_file.write_text('hello X4 Online release gate\n', encoding='utf-8')
+        clean_file.write_text("hello Silver's Multiplayer Mod release gate\n", encoding='utf-8')
         assert checks.scan_privacy_leaks(tmp_path, repo_tracked=False)[0].ok
 
         # Construct test leak strings dynamically so this test file itself stays 100% leak-free!

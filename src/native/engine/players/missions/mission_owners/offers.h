@@ -5,6 +5,7 @@
 static int amw_install(void);
 static void amw_restore(void);
 static int amw_status(char *out, size_t cap); /* players/missions/mission_waypoint.h */
+static void hudev_news_restore(void); /* presentation/ui/hud_events/c_kept_news.h */
 static int ofd_install(void);
 static void ofd_restore(void);
 static int ofd_status(char *out, size_t cap); /* players/missions/offer_discovery.h */
@@ -15,6 +16,7 @@ static void mpp_restore_hook(void) {
     }
     mpp_sched_uninstall();
     amw_restore();
+    hudev_news_restore();
     ofd_restore();
     mpp_hook_restored = mpp_hook_uninstall();
     mpp_generating = 0;

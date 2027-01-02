@@ -1818,6 +1818,7 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
         return; // its ships are the same, but not yet what people walk by
     }
     let before = stand.waits;
+    let is_early = last_word::is_early(stand.flies, stand.round, stand.lone + stand.named, stand.is_whole);
     let puts = || {
         let count = stand.count.min(if stand.flies { MOST_FLYING } else { MOST });
         let mut keys: [u64; MOST_FLYING] = core::array::from_fn(|own| ODD[at][own].get());
@@ -1848,6 +1849,7 @@ fn step(tick: u64, at: usize, mut stand: Stand, there: u32) {
             };
             tell(tick, &stand, [stand.apart[0], things], ships.div_ceil(SINGLES).max(1) as u32)
         }
+        Do::Put if last_word::says_early(at, stand.words + 1, is_early) => Waits::Word,
         Do::Put if puts() => {
             STRAIGHT.fetch_add(stand.tells_each().into(), Relaxed);
             let is_second = stand.round > 1 && !stand.flies && !stand.is_whole;

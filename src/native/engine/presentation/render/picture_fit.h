@@ -37,7 +37,7 @@ typedef struct {
     int on, started;
     void (*see)(picture_seen *); /* 0: only what the calls say */
     int (*away)(void); /* is the window left? */
-    int state, left;
+    int state, said, left; /* said: the answer the last row gave */
     int32_t asked, code; /* the answer to this picture's asking; the last answer that was a refusal */
     uint64_t since, pictures; /* the stretch without a fit: its first step, its pictures */
     uint64_t makes, failed;
@@ -91,6 +91,7 @@ static void picture_fit_say(const char *at) {
     if (!f->on) {
         return;
     }
+    f->said = f->state;
     picture_card_name(&picture_card, card);
     if (f->see) {
         f->see(&seen);
@@ -167,7 +168,6 @@ static void picture_fit_turn(int state, int64_t now) {
     f->state = state;
     if (!f->started) {
         f->started = 1;
-        f->turned = now;
         picture_fit_say("start");
     } else if (state != was && (!f->turned || now - f->turned >= PICTURE_FIT_TURN_MS)) {
         f->turned = now;
@@ -234,6 +234,10 @@ static void picture_fit_look(int64_t now) {
     if (left != f->left) {
         f->left = left;
         picture_fit_say(left ? "left" : "back");
+    }
+    if (f->started && f->state != f->said && now - f->turned >= PICTURE_FIT_TURN_MS) {
+        f->turned = now; /* it turned soon after another turn: said now */
+        picture_fit_say("answer");
     }
     if (f->state >= PICTURE_FIT_NO && now - f->minute >= PICTURE_FIT_MINUTE_MS) {
         f->minute = now;

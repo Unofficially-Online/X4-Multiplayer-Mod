@@ -581,6 +581,8 @@ class StockProbeTests(unittest.TestCase):
         client = StockClient(1, native_gate_crash_note=True)
         self.assertEqual(client.errors(), [], client.values('logs')[-3:])
         self.assertIn('crash_note:fake/45841/x4lan-crash.txt|fake/45841/x4lan-debug.txt', client.values('calls'))
+        player = StockClient(1, native_gate_crash_note=True, native_gate_log_rows='hosted')   # a player's game: no second copy
+        self.assertIn('crash_note:fake/45841/x4lan-crash.txt|nil', player.values('calls'))
         self.assertTrue(any('CRASH_NOTE_ARMED file=45841/x4lan-crash.txt' in line for line in client.values('logs')))
         self.assertIn('native_gate_crash_note must be true', stock_failures(stock_config(native_gate_crash_note="'yes'")))
         self.assertEqual(stock_failures(stock_config(native_gate_crash_note='true')), [])

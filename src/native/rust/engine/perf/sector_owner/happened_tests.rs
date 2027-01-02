@@ -6,7 +6,7 @@ use std::vec::Vec;
 use x4::Cell;
 
 use super::events::{Event, HEAD, HEARER, OVER, have_room};
-use super::happened::{at_once, goes, in_parts};
+use super::happened::{at_once, fits, goes, in_parts};
 use super::hearers::Lists;
 use super::news;
 use super::rolls::Roll;
@@ -88,4 +88,19 @@ fn as_many_go_as_have_room() {
     let up_to = |room| have_room(&kept, &NO_LISTS, room, |own| own[1].get() == 7);
     assert_eq!([0, 15, 16, 31, 32, 47, 48, 500].map(up_to), [0, 0, 10, 10, 14, 14, 18, 18]);
     assert_eq!(have_room(&kept[..0], &NO_LISTS, 64, |_| true), 0);
+}
+
+/// One that very many scripts hear goes alone when the records it needs are free and as many stay as always: by its words and
+/// its scripts, and never one that is longer than the room for it.
+#[test]
+fn one_goes_alone_only_whole() {
+    // 30 words, 40 scripts and what stands ahead: 236 words, 15 records for each list
+    let needs = |scripts: usize| 2048 + scripts.div_ceil(40) * 15;
+    for scripts in [801, 2_000, 4_800] {
+        assert!(fits(30, scripts, needs(scripts)) && !fits(30, scripts, needs(scripts) - 1), "{scripts}");
+    }
+    assert!(!fits(30, 4_920, 4096), "longer than the room");
+    // 150 words leave room for 20 scripts: two pieces of 16 records for each list
+    assert!(fits(150, 800, 2048 + 20 * 2 * 16) && !fits(150, 800, 2048 + 20 * 2 * 16 - 1));
+    assert!(!fits(30, 801, 2048), "nothing goes while only the spare ones are free");
 }

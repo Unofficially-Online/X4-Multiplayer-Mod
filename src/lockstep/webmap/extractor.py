@@ -887,7 +887,7 @@ class MapStore:
         runs_dir: Path | str | None = None,
         save_path: Path | str | None = None,
         live_file: Path | str | None = None,
-        title: str = 'X4 Online Live Map',
+        title: str = "Silver's Multiplayer Mod: live map",
         poll_seconds: float = 2.0,
         peer_live_file: Path | str | None = None,
     ) -> None:

@@ -97,7 +97,7 @@ class When(unittest.TestCase):
         done = self.run_for(door, 45)
         self.assertEqual([what for _, what in done], ['say', 'press'])
         self.assertEqual([at for at, _ in done], [0, 15])
-        self.assertEqual(door.text, 'lets Tom in: in 15 s the game is saved and loaded again for everybody, about 2 minutes.')
+        self.assertEqual(door.text, 'Hotjoin: Tom is joining, the game reloads for everybody in 15 s.')
 
     def test_at_a_server_with_nobody_in_it_three_seconds_are_enough(self):
         door = self.door()
@@ -168,7 +168,7 @@ class When(unittest.TestCase):
         self.assertEqual(self.run_for(door, 23), [])                    # the first 600 steps
         held.append(True)
         self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
-        self.assertIn('lets Tom in: in 15 s', door.text)
+        self.assertEqual(door.text, 'Hotjoin: Tom is joining, the game reloads for everybody in 15 s.')
         self.assertEqual(self.room.words[0], ('wait', letin.HELD_IN_S))  # (he read five minutes, and it was one: he might have given up)
 
         door = self.door(reloaded=1000.0, held=lambda: True)            # not before the game plays, whatever is said
@@ -220,7 +220,7 @@ class When(unittest.TestCase):
         self.room.here.append(friend(4, 'Ben', known=2))                # and a friend with a place takes him along
         door = self.door(self.room, reloaded=1000.0, held=lambda: True, before=[ann, self.ago(80, 'ida')])
         self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
-        self.assertIn('lets Tom and Ben in', door.text)
+        self.assertIn('Hotjoin: Tom and Ben are joining', door.text)
 
     def rounds(self, seconds, who, *, play=True, empty=False, load=43, known=0, listed=True):
         """A server's evening: behind each reload the next of `who` stands ready in the room at once. The seconds of the saves. load
@@ -363,7 +363,7 @@ class When(unittest.TestCase):
         self.assertEqual(self.run_for(door, 30), [])
         self.room.here.append(friend(4, 'Ann', known=4))
         self.assertEqual(self.run_for(door, 40), [(0, 'say'), (15, 'press')])
-        self.assertIn('lets Tom and Ann in', door.text)
+        self.assertIn('Hotjoin: Tom and Ann are joining', door.text)
         self.run_for(door, 2, phase='saving')
         self.assertEqual([one['name'] for one in door.close()], ['Tom', 'Ann'])
         door = self.door(reloaded=1000.0, held=lambda: True, before=[self.ago(80, 'tom')])
@@ -432,7 +432,7 @@ class When(unittest.TestCase):
         done = self.run_for(door, 10)
         self.assertEqual([what for _, what in done], ['say', 'press'])
         self.assertLessEqual(done[1][0], letin.NOW_S + 1)
-        self.assertIn('lets Tom and Ann in: now the game is saved', door.text)
+        self.assertEqual(door.text, 'Hotjoin: Tom and Ann are joining, the game reloads for everybody now.')
 
     def test_a_stranger_makes_nobody_reload(self):
         door = self.door(public=True)
@@ -454,7 +454,7 @@ class When(unittest.TestCase):
         self.run_for(door, 10)
         self.room.here = []
         self.assertEqual([what for _, what in self.run_for(door, 60)], ['say'])
-        self.assertIn('nobody has to wait for it any more', door.text)
+        self.assertEqual(door.text, 'Hotjoin: called off, the game goes on.')
         self.assertEqual(self.run_for(door, 60), [])
 
     def test_a_game_that_cannot_be_saved_says_so_once(self):
@@ -1801,7 +1801,7 @@ class FromTheThirdOn(FastGame):
         tom = self.comes('Tom', code)
         self.waits(tom)
         self.pressed(host)
-        self.assertIn('lets Tom in', host.session_info['wait_room'].text)
+        self.assertIn('Hotjoin: Tom is joining', host.session_info['wait_room'].text)
 
     def goes(self, host, flow, slot):
         """This player leaves the running game."""

@@ -169,7 +169,7 @@ class HostSide(MasterCase):
             self.assertEqual(self.asked(rejoin, [False] * 3), (None, 3))    # it is really gone: the others come to this PC
             client, times = self.asked(dict(rejoin, mode='relay'), [False] * 20 + [True])
         self.assertEqual((client is not None, times), (True, 21))           # they come through the server alone: no other road
-        self.assertEqual(self.asked(None, [False]), (None, 1))              # a first start: the LAN at once, as before
+        self.assertEqual(self.asked(None, [False] * 3), (None, 3))          # a first start: as patient as a join
         self.assertEqual(self.asked({'game_id': 'lan', 'secret': ''}, [False]), (None, 1))   # a LAN game's resync too
 
     def test_too_many_questions_are_no_answer_and_a_refusal_is(self):

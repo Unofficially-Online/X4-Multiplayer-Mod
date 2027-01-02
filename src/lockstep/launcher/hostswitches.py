@@ -46,7 +46,7 @@ SIMULATION = {
         'X4MP_OWN_POSTS',
         'X4MP_OWN_SNAP_CREATE', 'X4MP_OWN_SNAP_REMOVE', 'X4MP_OWN_SNAP_SCOPE_CHECK', 'X4MP_OWN_SNAP_SCOPE_WALK',
         'X4MP_OWN_SNAP_WALK', 'X4MP_PIPE_FAR_THIRD', 'X4MP_PIPE_PATH', 'X4MP_RATE_120HZ', 'X4MP_RATE_60HZ',
-        'X4MP_SCRIPT_PLACE', 'X4MP_SHIP_FITTINGS', 'X4MP_SHIP_HEALTH', 'X4MP_SHIP_HOLD', 'X4MP_LOOSE_SHIELDS', 'X4MP_SALVOS_OVER', 'X4MP_POLICE_GO_ON', 'X4MP_DRONES_HOME', 'X4MP_PICKUPS_TOLD', 'X4MP_PICKUP_PILOTS', 'X4MP_DRONE_PAIRS', 'X4MP_HOME_HEARS', 'X4MP_WRECKS_GO', 'X4MP_CELLS_LAID', 'X4MP_SLOT_PLACES', 'X4MP_SHIP_MOUNTS', 'X4MP_NEAR_PARTS', 'X4MP_NEAR_BARE', 'X4MP_POSE_BOXES', 'X4MP_SIZES_TOLD', 'X4MP_BROKEN_SINCE', 'X4MP_STILL_SPEED', 'X4MP_FRESH_LOOKS', 'X4MP_ANSWERED_ROCKS', 'X4MP_CREW_MODEL', 'X4MP_STATION_GUNS_LAST', 'X4MP_NEAR_MOUNTS', 'X4MP_MOUNTS_HOME', 'X4MP_DECK_KINDS', 'X4MP_SOLO_ASYNC_PASSES', 'X4MP_TOW_STATE', 'X4MP_WAITS_FIRST',
+        'X4MP_SCRIPT_PLACE', 'X4MP_SHIP_FITTINGS', 'X4MP_SHIP_HEALTH', 'X4MP_SHIP_HOLD', 'X4MP_LOOSE_SHIELDS', 'X4MP_SALVOS_OVER', 'X4MP_POLICE_GO_ON', 'X4MP_DRONES_HOME', 'X4MP_PICKUPS_TOLD', 'X4MP_PICKUP_PILOTS', 'X4MP_DRONE_PAIRS', 'X4MP_HOME_HEARS', 'X4MP_WRECKS_GO', 'X4MP_CELLS_LAID', 'X4MP_SLOT_PLACES', 'X4MP_SHIP_MOUNTS', 'X4MP_NEAR_PARTS', 'X4MP_NEAR_BARE', 'X4MP_POSE_BOXES', 'X4MP_SIZES_TOLD', 'X4MP_BROKEN_SINCE', 'X4MP_STILL_SPEED', 'X4MP_FRESH_LOOKS', 'X4MP_ANSWERED_ROCKS', 'X4MP_EARLY_WORD', 'X4MP_CREW_MODEL', 'X4MP_CREW_ORDERS', 'X4MP_STATION_GUNS_LAST', 'X4MP_NEAR_MOUNTS', 'X4MP_MOUNTS_HOME', 'X4MP_DECK_KINDS', 'X4MP_SOLO_ASYNC_PASSES', 'X4MP_TOW_STATE', 'X4MP_WAITS_FIRST',
         'X4MP_PICKUP_STATE', 'X4MP_PILOT_DOCKS',
         'X4MP_QUIET_ANIMS', 'X4MP_V3_CONTACTS', 'X4MP_V3_EVENTS_AHEAD',
         'X4MP_ANIM_CATCH_UP', 'X4MP_HIT_NAMES', 'X4MP_SHAKE_WORD', 'X4MP_NOISE_WORD', 'X4MP_TUNNEL_WORD', 'X4MP_MONEY_WORD', 'X4MP_FLARE_WORD', 'X4MP_MINDS_TOLD', 'X4MP_KILLS_ONCE', 'X4MP_MINDS_LATER', 'X4MP_TALK_WAITS', 'X4MP_REQUEST_LIVES', 'X4MP_SCOPE_ORDERS', 'X4MP_LOST_WRECK', 'X4MP_PERSON_SIZE', 'X4MP_RAY_TIES', 'X4MP_SCENE_SYNC', 'X4MP_SIGN_ORDER', 'X4MP_ZONE_HOLDS', 'X4MP_TRAFFIC_TELLS', 'X4MP_NUMBER_TURN',
@@ -59,7 +59,7 @@ SIMULATION = {
         'X4MP_OWN_EVENTS_BUS', 'X4MP_OWN_PATH', 'X4MP_OWN_PHYS_SCENES', 'X4MP_OWN_TRIM', 'X4MP_OWN_VIEWCACHE',
         'X4MP_PLOT_TRAFFIC',
         'X4MP_OWN_WAKEWHEEL', 'X4MP_PART_LISTS', 'X4MP_PATH_COLLECT', 'X4MP_PATH_TIDY', 'X4MP_PILOT_PLACES', 'X4MP_PIPE_CHECKS', 'X4MP_PIPE_FAR', 'X4MP_PIPE_VIEW',
-        'X4MP_LOOK_STEERED', 'X4MP_LOOK_WAYS', 'X4MP_LOAD_ZONES', 'X4MP_TURN_FLOWS_ON', 'X4MP_TRIGGERS_KEPT', 'X4MP_HOME_AHEAD', 'X4MP_LONE_ZONES_CLEAR', 'X4MP_NAMELESS_APART', 'X4MP_CUTTERS_HOME', 'X4MP_ROPE_LIVE', 'X4MP_FLIES_AS_SAID', 'X4MP_FIELD_ZONE_NAMES', 'X4MP_SAME_HOLDERS', 'X4MP_SITE_SIGNS', 'X4MP_INSIDE_FLIES', 'X4MP_ROPE_TOLD', 'X4MP_DRONE_CRATES', 'X4MP_CRATE_HOLDS', 'X4MP_ROCKS_BACK', 'X4MP_LAST_WORD', 'X4MP_CUBES', 'X4MP_REST_INSIDE', 'X4MP_EXPLORED', 'X4MP_ORDERS_READY', 'X4MP_GONE_IS_NOTHING', 'X4MP_REFIT_BACK', 'X4MP_DRONES_APART', 'X4MP_COMPANY_REMEMBERS', 'X4MP_ENGINES_TOLD', 'X4MP_AIM_TOLD', 'X4MP_WAY_AROUND', 'X4MP_WRECK_PLACE', 'X4MP_SIGN_NO_BODY', 'X4MP_ROUNDS', 'X4MP_LAY_LEFT', 'X4MP_DEAD_STAY', 'X4MP_PLAIN_STAMPS', 'X4MP_PM_FAST',
+        'X4MP_LOOK_STEERED', 'X4MP_LOOK_WAYS', 'X4MP_LOAD_ZONES', 'X4MP_TURN_FLOWS_ON', 'X4MP_TRIGGERS_KEPT', 'X4MP_HOME_AHEAD', 'X4MP_LONE_ZONES_CLEAR', 'X4MP_CUTTERS_HOME', 'X4MP_DOCK_WRECKS', 'X4MP_ROPE_LIVE', 'X4MP_FLIES_AS_SAID', 'X4MP_FIELD_ZONE_NAMES', 'X4MP_SAME_HOLDERS', 'X4MP_SITE_SIGNS', 'X4MP_INSIDE_FLIES', 'X4MP_ROPE_TOLD', 'X4MP_DRONE_CRATES', 'X4MP_CRATE_HOLDS', 'X4MP_TOW_OLD', 'X4MP_ROCKS_BACK', 'X4MP_LAST_WORD', 'X4MP_CUBES', 'X4MP_REST_INSIDE', 'X4MP_EXPLORED', 'X4MP_ORDERS_READY', 'X4MP_GONE_IS_NOTHING', 'X4MP_REFIT_BACK', 'X4MP_DRONES_APART', 'X4MP_COMPANY_REMEMBERS', 'X4MP_ENGINES_TOLD', 'X4MP_AIM_TOLD', 'X4MP_WAY_AROUND', 'X4MP_WRECK_PLACE', 'X4MP_SIGN_NO_BODY', 'X4MP_ROUNDS', 'X4MP_LAY_LEFT', 'X4MP_DEAD_STAY', 'X4MP_PLAIN_STAMPS', 'X4MP_PM_FAST', 'X4MP_LIST_MISSILES', 'X4MP_NAMELESS_APART',
         'X4MP_PRES_CONTEXT', 'X4MP_PRES_HOOKS', 'X4MP_REGIONS_DUE', 'X4MP_REGION_DELTA', 'X4MP_RESILIENT_IDS',
         'X4MP_SAFE_POS', 'X4MP_QUICK_PLACE', 'X4MP_SCRIPT_BYPASS',
         'X4MP_SCRIPT_VM', 'X4MP_SEARCH_BYPASS', 'X4MP_SEARCH_INDEX', 'X4MP_SECTOR_SPEEDS',
@@ -94,6 +94,7 @@ SIMULATION = {
     'X4MP_ZONES_AWAITED': FLAG,
     'X4MP_HEARD_ORDER': FLAG,
     'X4MP_GIVES_ORDER': FLAG,
+    'X4MP_ON_A_WAY': FLAG,
     'X4MP_DOCK_TURNS': FLAG,
     'X4MP_TUNNEL_ENDS': FLAG,
     'X4MP_ZONE_ANEW': FLAG,
@@ -147,15 +148,20 @@ SIMULATION = {
     'X4MP_SECTOR_QUICK': '[0-2]',
     'X4MP_SECTOR_ROOM': r'\d{1,3}',
     'X4MP_SECTOR_SCANS': FLAG,
+    'X4MP_PLANS_ENDED': FLAG,    # 0, the red game: the floor plan of a thing that has ended makes everybody's wait
     'X4MP_PLANS_OPENED': FLAG,   # 0, the red game: a walking plan that stands aside as its sector opens is thrown away
     'X4MP_LANE_FIRST': FLAG,   # 0, the red game: the piece a PC's sectors wait for goes again later each time, like all others
     'X4MP_LANE_UNREAD': FLAG,   # 0, the red game: a sector's piece that came may be thrown out of a full store before its name came
+    'X4MP_PLANS_REOPENED': FLAG, # 0, the red game: everybody's floors in a sector that had an owner do not wait for each other's
     'X4MP_SECTOR_SEATED': FLAG,
     'X4MP_SECTOR_SHOTS': FLAG,
     'X4MP_SECTOR_STRAYS': FLAG,   # 0, the red game: a piece without a region stays in the lists it is in on each PC
     'X4MP_VIEWS_APART': FLAG,   # 0, the red game: as one player's view begins or ceases to count, some PCs work the surroundings of the others out anew
     'X4MP_WAYS_BESIDE': FLAG,   # 0, the red game: beside somebody who goes on by one PC's word each PC's own floor says who finds a way
+    'X4MP_HEARD_WIDE': FLAG,   # 0, the red game: a word very many scripts hear stops all others of that PC until its sector's turn
     'X4MP_MAPS_EVEN': FLAG,   # 0, the red game: a station all PCs look at gets a number only where its parts are found to be others
+    'X4MP_DOORS_AHEAD': FLAG,   # 0, the red game: a door opens for a walker when X4 sees them at it, and they stand before it while it does
+    'X4MP_DOORS_FREE': FLAG,   # 0, the red game: where player 1 is not aboard, a door's halves stand in the others' way up to half a second longer
     'X4MP_MENU_ONE': FLAG,   # 0, the red game: whether a menu leaves a player's hands on the controls each PC asks its own copy
     'X4MP_SECTOR_SOON': FLAG,
     'X4MP_SECTOR_STEERS': FLAG,
@@ -199,6 +205,8 @@ DEFAULTS = {
     'X4MP_REGIONS_DUE': '2',    # a region of space moves only in a step in which something of it is due
     'X4MP_V3_CUTS': '2',        # two hooks that cost more than they save stay out, a region moves without two walks for
     'X4MP_V3_PROBE': '2',       # nothing; two calls of our own probe made cheaper
+    'X4MP_V3_CUTS_PARTS': '15', # all four parts: in a player's log the rows of a status step are made and written on the 58 steps
+                                # behind it too ('11': in that one step, a jolt of some 10 ms in every 240)
     'X4MP_SHAPE_DUE': '2',      # a body's shape is looked at only when its time has come (exact)
     'X4MP_PATH_TIDY': '2',      # the two ends of a path search come out of X4's map at once, not by a walk over it (exact)
     'X4MP_LANE_WAYS': '2',      # a station's small traffic is laid without looking for the same way twice (exact)
@@ -256,6 +264,7 @@ OWN = frozenset((
     'X4MP_PICTURE_WINDOW', 'X4MP_PICTURE_WINDOW_HOLD', 'X4MP_PICTURE_WITH_FRAMES', 'X4MP_PIPE_ANIM', 'X4MP_PIPE_HUD', 'X4MP_FIRST_ROOMS',
     'X4MP_OWN_SHAKE', 'X4MP_SEAT_SHAKE', 'X4MP_SHAKE_BETWEEN', 'X4MP_SCAN_FAR', 'X4MP_GATE_SOUND',
     'X4MP_NAMES_KEPT', 'X4MP_TALK_MENUS',
+    'X4MP_VISION_PICTURES',   # 0, the red game: a station only another company has found stands on this player's map without its name
     'X4MP_PIPE_HUD_SOUND', 'X4MP_PIPE_WAY', 'X4MP_PIPE_LINE_OUT', 'X4MP_PIPE_OUTLINE', 'X4MP_PIPE_SOUND', 'X4MP_PIPE_WALK', 'X4MP_PRESENT_PACE',
     'X4MP_RENDER_INTERVAL_MS', 'X4MP_UI_HALF', 'X4MP_UI_HANDOFF', 'X4MP_UI_RENDER_FAST', 'X4MP_UI_SCOPE', 'X4MP_HUD_HOLDER', 'X4MP_OWN_LOOK', 'X4MP_UI_THREAD',
     'X4MP_V3_FACTION_PICTURE', 'X4MP_V3_HUD', 'X4MP_V3_HUD_SET', 'X4MP_V4_MENU', 'X4MP_VIRTUAL_DESKTOP',

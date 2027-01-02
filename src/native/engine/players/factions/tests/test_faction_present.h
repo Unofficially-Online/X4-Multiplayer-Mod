@@ -269,6 +269,12 @@ static uint8_t tcv_live(void *object) {
     ++tcv_live_asked;
     return i < 0 ? 0 : tcv_x4_live[i];
 }
+/* X4's "has a snapshot" of a station. */
+static uint8_t tcv_snapshot;
+static uint8_t tcv_pictured(void *station) {
+    (void)station;
+    return tcv_snapshot;
+}
 /* X4's lookup of a runtime ID: the object, NULL when destroyed (its ID cleared here) or unknown. */
 static uint8_t *tcv_component(uint64_t runtime) {
     for (unsigned i = 0; i < TCV_OBJECTS; i++) {
@@ -934,7 +940,7 @@ static void test_faction_present(void) {
         /* nobody of ours saw it: in own companies nobody's (never "player", company 1, alone) */
         fpres_credit(tcv_obj[4], tfp_faction(0), 1);
         assert(tfd_known_n == 2 && fpres_vision_credited(1) == 1 && fpres_vision_credited(2) == 1 &&
-               !fpres_vision_credited(3));
+               !fpres_vision_credited(3) && fpres_credited_nobody == 1);
         fpres_credit(tcv_obj[2], tfp_faction(2), 1); /* another faction's call */
         assert(tfd_known_n == 3 && tfd_known_faction[2] == tfp_faction(2) && fpres_vision_credited(2) == 1);
         stats.issued = 190; /* 191 - 101 = 90 = 3 s x 30: still fresh */
@@ -942,7 +948,8 @@ static void test_faction_present(void) {
         assert(tfd_known_n == 4 && tfd_known_faction[3] == tfp_faction(1) && fpres_vision_credited(2) == 2);
         stats.issued = 191; /* 91: stale: nobody's */
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
-        assert(tfd_known_n == 4 && fpres_vision_credited(2) == 2 && fpres_vision_credited(1) == 1);
+        assert(tfd_known_n == 4 && fpres_vision_credited(2) == 2 && fpres_vision_credited(1) == 1 &&
+               fpres_credited_nobody == 2);
         stats.issued = 100;
         fpres_vision_on = 0; /* off: X4's answers and calls, nothing counted */
         assert(fpres_vision_all() == 0 && fpres_source(tcv_obj[0]) == 0 && fpres_vision_sources(2) == 1);
@@ -1198,6 +1205,52 @@ static void test_faction_present(void) {
             fpres_leave();
             fpres_known_test = NULL;
             fpres_known_shared = 0;
+            tfp_known_set = NULL;
+        }
+        /* X4 keeps one snapshot of a station for everybody and draws the station by it: on a player's map it counts
+         * when their own company knows the station, the question by which X4 names it. What the step does, a frame
+         * without the scope of its company and the switch's 0 (3, counted alone) get X4's answer. */
+        {
+            static _Alignas(16) unsigned char station[X4_OFF_OBJECT_KNOWN_TO + 8];
+            const LONG64 unnamed_was = fpres_view_unnamed;
+            const unsigned pictures_was = fpres_pictures;
+            ui_thread = GetCurrentThreadId();
+            fpres_pictured_test = tcv_pictured;
+            fpres_known_test = tfp_known;
+            assert(fpres_source(tcv_obj[0]) == 1); /* a company of player 2's own */
+            tfp_known_set = station + X4_OFF_OBJECT_KNOWN_TO;
+            tfp_known_by[1] = NULL;
+            tcv_snapshot = 1;
+            fpres_pictures = 1;
+            /* Player 1's company alone knows it. */
+            tfp_known_by[0] = tfp_faction(0);
+            assert(fpres_enter(2) == 1 && fpres_pictured(station) == 0 &&
+                   fpres_view_unnamed == unnamed_was + 1);
+            fpres_pictures = 3;
+            assert(fpres_pictured(station) == 1 && fpres_view_unnamed == unnamed_was + 2);
+            fpres_pictures = 1;
+            fpres_leave();
+            fpres_view_mark(1);
+            assert(fpres_pictured(station) == 1);
+            /* Player 2's company alone does. */
+            tfp_known_by[0] = tfp_faction(1);
+            fpres_view_mark(2);
+            assert(fpres_view_slot == 2 && fpres_pictured(station) == 1);
+            fpres_view_mark(1);
+            assert(fpres_view_unnamed == unnamed_was + 2 && fpres_pictured(station) == 0 &&
+                   fpres_view_unnamed == unnamed_was + 3);
+            tcv_snapshot = 0;
+            assert(fpres_pictured(station) == 0 && fpres_view_unnamed == unnamed_was + 3);
+            tcv_snapshot = 1;
+            fpres_view_mark(0);
+            assert(fpres_pictured(station) == 1);
+            assert(fpres_enter(2) == 1 && fpres_pictured(station) == 1);
+            fpres_leave();
+            assert(fpres_view_unnamed == unnamed_was + 3);
+            fpres_view_unnamed = unnamed_was;
+            fpres_pictures = pictures_was;
+            fpres_pictured_test = NULL;
+            fpres_known_test = NULL;
             tfp_known_set = NULL;
         }
         fpres_vision_clear();

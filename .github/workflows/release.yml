@@ -72,7 +72,7 @@ jobs:
           if ($env:X4MP_EXPECTED_CODE_DIGEST -and $env:X4MP_EXPECTED_CODE_DIGEST -notmatch '^[0-9a-fA-F]{12,64}$') { throw 'expected_code_digest: 12 to 64 hex digits' }
           # the installer's own version is the number without -preN (Windows versions are numbers only). A hotfix's
           # fourth field stays in it (Apps shows 0.26.5.1); Windows Installer compares only three fields, which does not
-          # matter here: the installer's Upgrade row has no upper bound, so every install replaces any other X4 Online
+          # matter here: the installer's Upgrade row has no upper bound, so every install replaces any other version
           # (tools/make_playtest_msi.py add_properties)
           "X4MP_MSI_VERSION=$($env:X4MP_VERSION -creplace '-pre\d+$', '')" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - uses: actions/checkout@v4
@@ -160,7 +160,7 @@ jobs:
           python -B tools/make_linux_package.py --kit $env:X4MP_KIT --version $env:X4MP_VERSION --out dist --run --expect-release $env:X4MP_RELEASE
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path $linuxTar)) { throw "no $linuxTar" }
-          # for a player whose install or removal broke: X4's own Steam Play back, no X4 Online leftovers
+          # for a player whose install or removal broke: X4's own Steam Play back, no leftovers of the mod
           Copy-Item tools\X4-Online-repair.ps1 dist\X4-Online-repair.ps1
           $sums = Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
           $sums | Out-File dist\SHA256SUMS.txt -Encoding ascii
@@ -171,7 +171,7 @@ jobs:
           $gate = python -B tools/dev/dll_code_digest.py --full "$env:X4MP_KIT\native\x4lan_gate_64.dll"
           $commit = git rev-parse HEAD
           @(
-            "### X4 Online $env:X4MP_VERSION",
+            "### Silver's Multiplayer Mod $env:X4MP_VERSION",
             '',
             "| | |",
             "|---|---|",
@@ -290,7 +290,7 @@ jobs:
           if [ ! -f "$notes" ]; then
             notes="$RUNNER_TEMP/notes.md"
             {
-              echo "X4 Online $X4MP_VERSION (release $X4MP_RELEASE)."
+              echo "Silver's Multiplayer Mod $X4MP_VERSION (release $X4MP_RELEASE)."
               echo
               echo "Download **X4-Online-$X4MP_VERSION-windows.msi** below and run it."
               echo
@@ -305,10 +305,10 @@ jobs:
               echo "_Draft: write the release notes here before publishing._"
             } > "$notes"
           fi
-          title="X4 Online $X4MP_VERSION"
+          title="Silver's Multiplayer Mod $X4MP_VERSION"
           prerelease=()
           case "$X4MP_VERSION" in
-            *-pre*) prerelease=(--prerelease); title="X4 Online ${X4MP_VERSION%-pre*} pre-release ${X4MP_VERSION##*-pre}" ;;
+            *-pre*) prerelease=(--prerelease); title="Silver's Multiplayer Mod ${X4MP_VERSION%-pre*} pre-release ${X4MP_VERSION##*-pre}" ;;
           esac
           gh release create "$tag" "$msi" "$mac" "$linux.tar.gz" "$linux.run" --repo "$GITHUB_REPOSITORY" --draft "${prerelease[@]}" \
             --target "$X4MP_COMMIT" --title "$title" --notes-file "$notes"

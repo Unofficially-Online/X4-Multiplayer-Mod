@@ -352,7 +352,7 @@ class DesktopShortcutCleanup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             desktop = Path(tmp) / 'Desktop'
             desktop.mkdir()
-            ours = desktop / 'X4 Online.lnk'
+            ours = desktop / "Silver's Multiplayer Mod.lnk"
             other = desktop / 'Other App.lnk'
             ours.write_bytes(b'lnk')
             other.write_bytes(b'other')
@@ -389,7 +389,7 @@ class DesktopShortcutCleanup(unittest.TestCase):
             (kit / 'release.json').write_text(json.dumps({'release': 'rk29'}), encoding='utf-8')
             desktop = tmp / 'Desktop'
             desktop.mkdir()
-            ours = desktop / 'X4 Online.lnk'
+            ours = desktop / "Silver's Multiplayer Mod.lnk"
             other = desktop / 'Keep Me.lnk'
             ours.write_bytes(b'lnk')
             other.write_bytes(b'other')

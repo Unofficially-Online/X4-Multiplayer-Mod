@@ -61,10 +61,10 @@ class LaunchWaitTests(Base):
         feed = self.stage()
         snap = self.read(feed.path)
         self.assertEqual((snap['kind'], snap['state'], snap['step'], snap['show']), ('launch', 'active', 'opening', True))
-        self.assertEqual(snap['title'], 'Starting X4 Online')
+        self.assertEqual(snap['title'], "Starting Silver's Multiplayer Mod")
         self.assertFalse(snap['hide_when_x4'])   # it stays (as the banner) until X4's menu is up
         self.assertEqual([step['label'] for step in snap['steps']],
-                         ['Opening X4 Online', 'Checking Steam, X4 and the installed files',
+                         ["Opening Silver's Multiplayer Mod", 'Checking Steam, X4 and the installed files',
                           "Setting up X4's multiplayer profile", 'Starting X4', 'X4 opens its main menu',
                           'The Multiplayer page'])
         self.assertTrue(snap['log'].endswith(f'second-{os.getpid()}.log'))
@@ -153,7 +153,7 @@ class StuckTests(Base):
         snap = t.snapshot()
         self.assertTrue(snap['stuck'])
         self.assertEqual(snap['left'], 'This is taking too long')
-        self.assertIn('This is taking too long: X4 Online is waiting for X4 to start.', snap['note'])
+        self.assertIn('This is taking too long: the mod is waiting for X4 to start.', snap['note'])
         self.assertIn(progress.STUCK['x4'][1], snap['note'])
         t.enter('menu')   # an event: not stuck any more
         self.assertNotIn('stuck', t.snapshot())
@@ -189,13 +189,13 @@ class FailureTests(Base):
         self.assertIn('Steam or X4 message', plain('no "Entering startmenu" in x4ls-c1.log after 180 s (a Steam ...)'))
         for text in ('X4 Foundations not found in any Steam library; pass --game', str(steamplay.game.NotFound('none'))):
             said = plain(text)
-            self.assertTrue(said.startswith('X4 Online could not find X4: Foundations on this PC.'), said)
+            self.assertTrue(said.startswith("Silver's Multiplayer Mod could not find X4: Foundations on this PC."), said)
             self.assertIn('Choose the X4 folder', said)
             self.assertNotIn('--game', said)
         old = steamplay.game.refusal('X4.exe', steamplay.game.BUILDS[0])
         self.assertIn('please update X4 in Steam', old)
         self.assertEqual(plain(f'x\nC:\\X4\\X4.exe is not the X4 build that is played (size 5): {old}\n'), old)
-        self.assertEqual(plain('lane 1 is in use: its X4 window is still open'), "An X4 window of X4 Online's is still open.")
+        self.assertEqual(plain('lane 1 is in use: its X4 window is still open'), "One of the mod's own X4 windows is still open.")
         self.assertEqual(plain('Traceback (most recent call last):\n  File "x.py", line 1\nValueError: bad'), 'ValueError: bad')
         # a path with "steam" in it is not a Steam problem
         self.assertEqual(plain(r'c:\program files (x86)\steam\steamapps\common\X4 Foundations: access denied'),
@@ -211,9 +211,9 @@ class FailureTests(Base):
         progress.end({'ended': 'X4 exited (1) before "Entering startmenu" in x4ls-c1.log', 'error': True})
         snap = self.read(stage.path)
         self.assertEqual(snap['state'], 'failed')
-        self.assertEqual(snap['title'], 'X4 Online could not start X4.')
+        self.assertEqual(snap['title'], "Silver's Multiplayer Mod could not start X4.")
         self.assertEqual(snap['failure']['lines'], ['X4 closed before its main menu came up.'])
-        self.assertIn('click the X4 Online icon again', snap['failure']['help'][0])
+        self.assertIn('click the "Silver\'s Multiplayer Mod" icon again', snap['failure']['help'][0])
         # the first stage, back after the lobby's end, keeps the lobby's own failure
         self.assertTrue(progress.stage_failed(stage, 'something else', 'output'))
         self.assertEqual(self.read(stage.path)['failure']['lines'], ['X4 closed before its main menu came up.'])
@@ -290,7 +290,7 @@ class StarterTests(Base):
         self.assertEqual((code, told, len(calls)), (1, [], 1))
         snap = self.read(stage.path)
         self.assertEqual((snap['state'], snap['title'], snap['failure']['title']),
-                         ('failed', 'X4 Online could not start X4.', 'X4 cannot be started for multiplayer.'))
+                         ('failed', "Silver's Multiplayer Mod could not start X4.", 'X4 cannot be started for multiplayer.'))
         self.assertEqual(snap['failure']['lines'][0], 'Steam is not running, or you are not signed in to Steam.')
 
     def test_a_report_can_say_why_no_x4_was_started(self):
@@ -346,13 +346,13 @@ class StarterTests(Base):
 
     def test_x4_running_in_the_own_profile_without_the_memory_is_said_truthfully(self):
         own = (77, r'C:\Steam\steamapps\common\X4 Foundations\X4.exe', '"X4.exe"')
-        code, snap, started, told, _ = self.play(self.kit(), x4s=[own], fits=False, again=r'C:\d\X4 Online.lnk')
+        code, snap, started, told, _ = self.play(self.kit(), x4s=[own], fits=False, again=r"C:\d\Silver's Multiplayer Mod.lnk")
         self.assertEqual((code, started, told, snap['state']), (0, [], [], 'failed'))
         self.assertEqual((snap['failure']['title'], snap['failure']['tone']), ('X4 is open.', 'info'))
         self.assertIn('less than 6 GB of memory free for a second X4', snap['failure']['lines'][0])
-        self.assertEqual(snap['failure']['help'], ['Close that X4, then press Try again (or click the X4 Online icon again).'])
-        self.assertEqual((snap['keep_s'], snap['again']), (0, r'C:\d\X4 Online.lnk'))   # stays; Try again = the icon
-        self.assertEqual(snap['title'], 'Starting X4 Online')   # a word for the player, not "this did not work"
+        self.assertEqual(snap['failure']['help'], ['Close that X4, then press Try again (or click the "Silver\'s Multiplayer Mod" icon again).'])
+        self.assertEqual((snap['keep_s'], snap['again']), (0, r"C:\d\Silver's Multiplayer Mod.lnk"))   # stays; Try again = the icon
+        self.assertEqual(snap['title'], "Starting Silver's Multiplayer Mod")   # a word for the player, not "this did not work"
         _, snap, started, _, _ = self.play(self.kit2(), x4s=[own], free=False)   # X4 does not let a second one start
         self.assertIn('does not let a second X4 start', snap['failure']['lines'][0])
 
@@ -432,7 +432,7 @@ class StarterTests(Base):
         ours = (78, str(view / 'X4.exe'), f'"{view}\\X4.exe" -personalfolderid 45850 -skipintro')
         code, snap, started, _, _ = self.play(kit, x4s=[ours])
         self.assertEqual((code, started), (0, []))
-        self.assertEqual(snap['failure']['title'], 'X4 Online is already open.')
+        self.assertEqual(snap['failure']['title'], "Silver's Multiplayer Mod is already open.")
         self.assertIn('look for X4 on the taskbar', snap['failure']['lines'][0])
         self.assertEqual(snap['keep_s'], progress.KEEP_UNTIL_CLOSED)   # 9 Dec: it closed itself after 10 s, unread
         # an X4 that has just crashed stands there for some seconds more: Try again, and the window says when
@@ -467,7 +467,7 @@ class StarterTests(Base):
         self.lobby_record(kit, [], launcher=4321)
         code, snap, started, _, _ = self.play(kit, alive=lambda pid: pid == 4321)
         self.assertEqual((code, started), (0, []))
-        self.assertEqual(snap['failure']['title'], 'X4 Online is already starting.')
+        self.assertEqual(snap['failure']['title'], "Silver's Multiplayer Mod is already starting.")
         # the record of a lobby that ended (its launcher gone): no word, X4 Online starts
         _, snap, started, _, _ = self.play(self.kit2(), alive=lambda pid: False)
         self.assertEqual(len(started), 1)
@@ -506,10 +506,10 @@ class StarterTests(Base):
     def test_x4_not_found_offers_choose_the_x4_folder(self):
         def missing():
             raise steamplay.game.NotFound('none')
-        code, snap, started, told, _ = self.play(self.kit(), locate=missing, again=r'C:\d\X4 Online.lnk')
+        code, snap, started, told, _ = self.play(self.kit(), locate=missing, again=r"C:\d\Silver's Multiplayer Mod.lnk")
         self.assertEqual((code, started, told), (1, [], []))   # no message box (9 Dec: "pass --game")
         failure = snap['failure']
-        self.assertEqual(failure['title'], 'X4 Online could not find X4: Foundations on this PC.')
+        self.assertEqual(failure['title'], "Silver's Multiplayer Mod could not find X4: Foundations on this PC.")
         self.assertTrue(failure['choose'])
         self.assertIn('install it through Steam or GOG, then press Try again', failure['help'][0])
         self.assertIn('press "Choose the X4 folder"', failure['help'][1])
@@ -539,7 +539,7 @@ class StarterTests(Base):
                                   fits=lambda: True, free_mutex=lambda pids: True, alive=lambda pid: False)
         snap = self.read(stage.path)
         self.assertEqual(code, 1)
-        self.assertEqual(snap['failure']['title'], 'X4 Online could not find X4: Foundations on this PC.')
+        self.assertEqual(snap['failure']['title'], "Silver's Multiplayer Mod could not find X4: Foundations on this PC.")
         self.assertTrue(snap['failure']['choose'])
         self.assertEqual(snap['again'], str(icon))
         self.assertNotIn('stopped', (kit / 'repo' / '.local' / 'helper.log').read_text(encoding='utf-8')
@@ -556,7 +556,7 @@ class StarterTests(Base):
         def gone():
             raise steamplay.game.NotFound('gone', Path(r'E:\X4 Foundations'))
         _, snap, started, _, _ = self.play(self.kit(), locate=gone)
-        self.assertEqual(snap['failure']['title'], 'X4 Online cannot find X4: Foundations any more.')
+        self.assertEqual(snap['failure']['title'], "Silver's Multiplayer Mod cannot find X4: Foundations any more.")
         self.assertIn(r'E:\X4 Foundations', snap['failure']['lines'][0])
         self.assertTrue(snap['failure']['choose'])
 
@@ -568,7 +568,7 @@ class StarterTests(Base):
         empty.mkdir()
         progresswin.write_choice(local / 'x4ls' / 'progress-start-1.json', empty)
         _, snap, started, _, _ = self.play(kit, locate=lambda: steamplay.game.locate(steam=self.folder / 'nosteam', local=local))
-        self.assertEqual(snap['failure']['title'], 'That folder is not an X4 X4 Online can use.')
+        self.assertEqual(snap['failure']['title'], 'That folder holds no X4 the mod can use.')
         self.assertIn('There is no X4.exe in', snap['failure']['lines'][0])
         self.assertTrue(snap['failure']['choose'])
         self.assertEqual(started, [])
@@ -590,7 +590,7 @@ class StarterTests(Base):
         (game_dir / 'X4.exe').write_bytes(b'MZ')
         steamplay.game.write_settings({'game': str(game_dir)}, local)
         _, snap, started, _, _ = self.play(kit, locate=lambda: steamplay.game.locate(steam=self.folder / 'nosteam', local=local))
-        self.assertEqual(snap['failure']['title'], 'This X4 cannot play with X4 Online yet.')
+        self.assertEqual(snap['failure']['title'], "This X4 cannot play with Silver's Multiplayer Mod yet.")
         self.assertIn('build 634655', snap['failure']['lines'][0])
         self.assertTrue(snap['failure']['choose'])
         self.assertEqual(started, [])
@@ -618,7 +618,7 @@ class StarterTests(Base):
             code = steamplay.play(kit, None, owner=lambda: None, x4s=broken, locate=lambda: (self.folder, 'steam'))
         snap = self.read(stage.path)
         self.assertEqual((code, told, snap['state']), (1, [], 'failed'))
-        self.assertEqual(snap['failure']['lines'][0], 'X4 Online stopped with a problem it did not expect.')
+        self.assertEqual(snap['failure']['lines'][0], "Silver's Multiplayer Mod stopped with a problem it did not expect.")
         self.assertIn('ValueError: bad table', snap['failure']['lines'][1])
 
     def test_the_helper_at_log_in_stays_quiet_without_x4(self):
@@ -678,29 +678,30 @@ class InstalledTests(Base):
         kit = self.kit()
         menu = self.folder / 'menu'
         menu.mkdir()
-        (menu / 'X4 Online.lnk').write_bytes(b'lnk')          # the helper alone: not the icon
-        (menu / 'X4 Online (play).lnk').write_bytes(b'lnk')   # the icon's twin in the Start menu
+        (menu / "Silver's Multiplayer Mod.lnk").write_bytes(b'lnk')          # the helper alone: not the icon
+        (menu / "Silver's Multiplayer Mod (play).lnk").write_bytes(b'lnk')   # the icon's twin in the Start menu
         started = []
         code = steamplay.installed(kit, ['--installed', '0.26.5', '--upgrade'], start=lambda path, owner: started.append(path),
                                    folders=(None, menu))
         self.assertEqual(code, 0)
         snap = self.read(started[0])
-        self.assertEqual((snap['state'], snap['title']), ('info', 'X4 Online 0.26.5 is installed'))
-        self.assertIn('start X4 Online with "X4 Online (play)" in the Start menu', snap['lines'][0])   # no icon there
+        self.assertEqual((snap['state'], snap['title']), ('info', "Silver's Multiplayer Mod 0.26.5 is installed"))
+        self.assertIn('start it with "Silver\'s Multiplayer Mod (play)" in the Start menu (open Start and type Silver)',
+                      snap['lines'][0])   # no icon there
         self.assertNotIn('icon', ' '.join(snap['lines']))
-        self.assertEqual(snap['button']['label'], 'Start X4 Online now')
-        self.assertEqual(snap['button']['open'], str(menu / 'X4 Online (play).lnk'))
+        self.assertEqual(snap['button']['label'], "Start Silver's Multiplayer Mod now")
+        self.assertEqual(snap['button']['open'], str(menu / "Silver's Multiplayer Mod (play).lnk"))
         desktop = self.folder / 'desktop'
         desktop.mkdir()
-        (desktop / 'X4 Online.lnk').write_bytes(b'lnk')
-        self.assertEqual(steamplay.installed_shortcut(steamplay.RELEASE, (desktop, menu)), desktop / 'X4 Online.lnk')
+        (desktop / "Silver's Multiplayer Mod.lnk").write_bytes(b'lnk')
+        self.assertEqual(steamplay.installed_shortcut(steamplay.RELEASE, (desktop, menu)), desktop / "Silver's Multiplayer Mod.lnk")
         steamplay.installed(kit, ['--installed', '0.26.5', '--upgrade'], start=lambda path, owner: started.append(path),
                             folders=(desktop, menu))
-        self.assertIn('the "X4 Online" icon on your desktop, or with "X4 Online (play)" in the Start menu',
+        self.assertIn('the "Silver\'s Multiplayer Mod" icon on your desktop, or with "Silver\'s Multiplayer Mod (play)" in the Start menu',
                       self.read(started[1])['lines'][0])
         self.assertIsNone(steamplay.installed_shortcut(steamplay.RELEASE, (None, self.folder)))
         self.assertEqual((kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).read_text().split(),
-                         ['0.26.5', steamplay.INSTALLED_MARK])
+                         ['0.26.5', steamplay.INSTALLED_MARK, steamplay.INSTALLED_NAMED])
 
     def test_the_installers_end_says_once_that_x4_was_not_found_yet(self):
         kit = self.kit()
@@ -716,13 +717,13 @@ class InstalledTests(Base):
         self.assertNotIn(steamplay.NOT_FOUND_YET, self.read(started[1])['lines'])
 
     def test_the_icon_is_said_to_have_moved_only_where_the_update_made_it_again(self):
-        moved = lambda *a, **k: 'another place' in ' '.join(progress.installed_snapshot('0.31.0', *a, upgrade=True, **k)['lines'])
-        for before in ('', None, '0.28.14', '0.29.6.2', '0.29.7', '0.29.7.3'):
-            self.assertTrue(moved(before), before)
-        for before in ('0.29.8', '0.30.0', '0.30.0-rc1', '1.0'):
-            self.assertFalse(moved(before), before)
-        self.assertFalse(moved('0.29.7', icon=False))   # the player deleted it, and it stays deleted
-        self.assertNotIn('another place', ' '.join(progress.installed_snapshot('0.31.0')['lines']))   # no update
+        """Under the new name it is another icon: said at the update from a version with the old one, and never again."""
+        moved = lambda *a, **k: 'another place' in ' '.join(progress.installed_snapshot('0.31.0', *a, **k)['lines'])
+        for before in ('', None, '0.28.14', '0.30.0'):
+            self.assertTrue(moved(before, upgrade=True, renamed=True), before)
+            self.assertFalse(moved(before, upgrade=True), before)
+        self.assertFalse(moved('0.29.7', upgrade=True, renamed=True, icon=False))   # the player deleted it, and it stays deleted
+        self.assertFalse(moved(renamed=True))   # no update
 
     def test_an_update_names_both_versions_and_the_moved_icon(self):
         kit = self.kit()
@@ -736,27 +737,28 @@ class InstalledTests(Base):
         steamplay.installed(kit, ['--installed', '0.26.5', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=located)
         snap = self.read(started[0])
-        self.assertEqual(snap['title'], 'X4 Online is updated: 0.26.4 to 0.26.5')
+        self.assertEqual(snap['title'], "Silver's Multiplayer Mod is updated: 0.26.4 to 0.26.5")
         self.assertIn('another place on your desktop', snap['lines'][-1])
         self.assertNotIn('button', snap)   # no shortcut found: no button
         # an update from a release that wrote no version note
         (kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).unlink()
         steamplay.installed(kit, ['--installed', '0.26.6', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=located)
-        self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated to 0.26.6')
+        self.assertEqual(self.read(started[-1])['title'], "Silver's Multiplayer Mod is updated to 0.26.6")
         # owner 19 Dec: a note of the 0.26.5 line (the version alone) went stale over the 0.27 installers that showed
         # nothing: no "from" out of it (not "updated: 0.26.5.10 to 0.27.2.3")
         (kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).write_text('0.26.5.10\n')
         steamplay.installed(kit, ['--installed', '0.27.2.3', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=located)
-        self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated to 0.27.2.3')
+        self.assertEqual(self.read(started[-1])['title'], "Silver's Multiplayer Mod is updated to 0.27.2.3")
         # the next update names it again: this install's note is trusted
         steamplay.installed(kit, ['--installed', '0.27.2.4', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=located)
-        self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated: 0.27.2.3 to 0.27.2.4')
+        self.assertEqual(self.read(started[-1])['title'], "Silver's Multiplayer Mod is updated: 0.27.2.3 to 0.27.2.4")
+        self.assertNotIn('another place', ' '.join(self.read(started[-1])['lines']))   # it was said with the one before
 
     def test_the_button_starts_only_an_installed_shortcut_through_explorer(self):
-        link = self.folder / 'X4 Online.lnk'
+        link = self.folder / "Silver's Multiplayer Mod.lnk"
         link.write_bytes(b'lnk')
         started = []
         self.assertTrue(progresswin.press({'button': {'open': str(link)}}, start=started.append))
@@ -810,8 +812,8 @@ class DrawingTests(Base):
     def test_a_failure_has_its_buttons_where_a_click_finds_them(self):
         t = progress.Tracker('launch', clock=self.clock)
         t.enter('checking')
-        t.fail(["X4 Online looks for X4 in the game folders this PC's Steam knows."], title='Not found', choose=True)
-        snap = dict(t.snapshot(), again=r'C:\d\X4 Online.lnk', log=r'C:\k\repo\.local\helper.log')
+        t.fail(["The mod looks for X4 in the game folders this PC's Steam knows."], title='Not found', choose=True)
+        snap = dict(t.snapshot(), again=r"C:\d\Silver's Multiplayer Mod.lnk", log=r'C:\k\repo\.local\helper.log')
         for scale in (1.0, 1.5, 2.0):
             width, height, _ = progresswin.render(snap, scale, False)
             boxes = snap['_buttons']
@@ -838,7 +840,7 @@ class ButtonTests(Base):
         return app
 
     def snap(self):
-        link = self.folder / 'X4 Online.lnk'
+        link = self.folder / "Silver's Multiplayer Mod.lnk"
         link.write_bytes(b'lnk')
         return {'kind': 'launch', 'state': 'failed', 'wait': 'launch-1', 'again': str(link),
                 'failure': {'title': 't', 'lines': [], 'help': [], 'choose': True}}

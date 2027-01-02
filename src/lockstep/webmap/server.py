@@ -36,7 +36,7 @@ class WebMapOptions:
     port: int = 8088
     base_path: str = ''
     dashboard_url: str = ''
-    title: str = 'X4 Online Live Map'
+    title: str = "Silver's Multiplayer Mod: live map"
     poll_seconds: float = 2.0
     peer_live_file: Path | None = None
     local_stop: bool = False
@@ -46,7 +46,7 @@ def render_ui_html(title: str, base_path: str, dashboard_url: str, *,
                    stop_token: str = '') -> bytes:
     template = UI_HTML_PATH.read_text(encoding='utf-8')
     cfg = {
-        'title': title or 'X4 Online Live Map',
+        'title': title or "Silver's Multiplayer Mod: live map",
         'basePath': normalize_base_path(base_path),
         'dashboardUrl': (dashboard_url or '').strip(),
         'stopToken': stop_token,

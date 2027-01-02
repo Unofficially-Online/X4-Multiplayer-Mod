@@ -1,5 +1,73 @@
 # The Multiplayer page: design (26 Nov 2026)
 
+## The pages since 1 January 2027 (the version behind 0.29.9.5)
+
+The owner's words of that evening are the plan: few things at once, plain words, what is set up once out of sight. Every
+request to the launcher is the one of before; new are `CLIP`, `SENDALL|0/1` and the field `autosave=<off|minutes>` of HOST
+and CONTINUE. Where a section further down says another thing about a screen named here, this one counts.
+
+| screen (X4's own menu page) | what stands on it |
+|---|---|
+| **Multiplayer** (`x4lan_lobby`) | JOIN WITH CODE, HOST A GAME, the list of public games and those on the own network ("your network"), Refresh. One line above the list only while something applies (`native.notice`: the first-time word on reports, Steam's restart, the game that still runs, the prepared game, an update) |
+| **Join with code** (X4's small window over it) | the field with the join code that is on the clipboard (`CLIP`, state `clip = {n, kind, code}`; an invite code or an address is named, never shown), Join, Back |
+| **Host a game** (`x4lan_lobby_host`) | the tabs New game and Continue a saved game; the game's name, start, autosave; who may join; company, relations, SETA; DLCs and mods; folded under More settings: own starts, dynamic sectors, direct connections. OPEN THE LOBBY or CONTINUE |
+| **Multiplayer settings** (`x4lan_lobby_settings`, the entry "Multiplayer" in X4's own Settings, before Privacy) | the player's name, chat key, map in the browser; the one switch for reports; Send report, the log; version, Steam's Play, the firewall, the saves folder |
+| **Multiplayer**, during a game (`x4lan_mp`) | one line on top: "In sync", or "Out of sync. Resyncs by itself in 4:12" with Resync now (the host; on a server without a player everybody); the join code; the players with colour, company and, when it applies, "slow connection", who waits at the door on top with LET IN, the host's Remove; Send credits (own companies: a dropdown, an amount, SEND); LEAVE; small: Restart from the last save (host), Send report, Advanced stats |
+| **Advanced stats** (`x4lan_mp_stats`) | every line of the sync view (step, digests, speed, where this PC's step goes, each player's numbers), the connection and the ways between the players, playing for, the object numbers of a long game; the map; the box on the screen; the address (hidden); Copy all (without the address and without names) |
+| **Who works out what** (`x4lan_mp_map`) | the galaxy's sectors in the colour of the player whose PC works them out, white where every PC does, and each player's bubble (below) |
+| **Send report** (`x4lan_mp_report`) | a few words, Send report, what became of it, the one switch |
+
+Gone from the page during a game, and where it is now: Open chat (the chat's keys), Save game (X4's own save menu and quick
+save, which save the session for everybody), Autosave and SETA (the Host menu, before the start), Resync in a game in sync
+(`/resync` in the chat).
+
+**Who works out what.** `UI.map_view` draws X4's own graph widget: a mark a sector, a line round each player's bubble (the
+convex hull of the sectors near them), a round mark where they are. `M.map_read` (`native_gate_syncview.lua`) reads
+`gate.path_parallel_status('map'[, FIRST])` once a second while the page is open and never otherwise: this PC's own copy of
+the table the split is made by, the same on every PC. Nothing of the simulation reads or waits for the page. A sector with one
+player in it or near it is that player's; where the bubbles of two touch, every PC works it out, and so it is for every
+sector at the start of a round and while somebody joins. A sector this player has not found has no name.
+
+**The box on the screen (Ctrl+Shift+S)** goes through three steps: the box, its first line alone, off. The box says whether the
+game is in sync, the steps and pictures of the last second, and a row a player: colour, name, at most one word ("everybody
+waits", "slow connection", "slow PC"), the ping. Whom everybody waits for comes from the relay's share of waiting, never from
+the milliseconds of a step. Its words are made once a second and X4 draws it anew only when one changed.
+
+**One switch for what goes out by itself** ("Send logs and problem reports", `SENDALL|0/1`, state `report_all = {on, left}`):
+the logs, the names in them, the save with the inputs, the logs to the host. Who had "Send logs automatically" off begins with
+everything off. Who had only one of the others off keeps that part off: the switch says "Partly on" and its mouse-over names
+the part; the first press then turns everything off. The four words of before (`AUTOREPORT`, `REPORTNAME`, `SAVEREPORT`,
+`HOSTREPORT`) are still understood. The chat is in no report any more, also in none sent by hand.
+
+**Autosave** (`autosavechoice.py`): every 20 minutes unless the host chose another interval, whose last choice is kept for the
+next new game (`player.json`, `autosave`). A saved game goes on with its own; one made before the host could choose takes the
+host's. A dedicated server has its own (`netkit.SERVER_SAVE_EVERY`, 20 as well), a native Linux X4 saves no running game.
+
+**The host's mods** (`native.mods_view`, the state's `mods_ask`, [MODS.md](MODS.md) "Accept and join"), by the owner's word of 1 January
+2027: the list (name, version, where each comes from, `!` at one with program code nobody of us has checked), one warning when a mod is
+marked, one small line that Steam keeps the Workshop mods when one has to be fetched, NO and YES, INSTALL AND JOIN. Unseen: the press is `GETMODS|<key>` of the list on the screen and counts 1.5 s after that list
+appeared at the earliest; keyboard and controller begin at NO, for a changed list again; a mod the launcher says nothing of (`program`)
+counts as marked when it has to come. What cannot come stands below in one line with what the player can do. What else a yes does
+(X4 starts once to fetch them, the place is kept) is the mouse-over of YES.
+
+**In the host's lobby** two amber rows stand above the code when there is something to say: what the code is good for
+(`code_note`, `homecode.py`; during the game too) and the launcher's warning (`notice`, `nethost.host_notice`).
+
+**Keyboard and controller** (`UI.give_focus`, `UI.note_focus`): a page opened anew begins at the first thing in it that can be pressed,
+never at one that changes the game for others (`UI.NOT_FIRST`); a page that is drawn again keeps the place it had. X4 alone would begin
+at the back arrow.
+
+**The sectors' map**: X4 has one graph a page with 200 points, and leaves out whole records that do not fit (`UI.map_share`: the sectors
+first, bubbles and marks share the rest). Its marks are `square` and `diamond`; `circle` comes out stretched.
+
+**Back into the game** (`lastgame.py`): a game joined through the lobby server is kept with its code (`player.json`, `last_game`, half a
+day at the most); while the server still knows it, the page's one line offers it (`state.last_game = {name, code}`, JOINCODE).
+
+Pictures: `x4ls lobby --page-preview tools/dev/page_preview_pages.json` shows every screen in a real X4's start menu; a state's
+`screen` names it.
+
+## The design of 26 November 2026
+
 The main-menu Multiplayer page (`tools/dev/native_gate_lobby.lua`) and the in-session "Multiplayer session" page
 (`tools/dev/native_gate_probe.lua`, block `mp_menu`) as X4 9.00 draws its own menus: a titled page, one short status
 line, sections, a real table of games, forms laid out as X4's options, a progress bar, X4's warning colours and icons.
@@ -194,7 +262,7 @@ right.
   column. A joinable game has a Join button (`JOINGAME|<id>`, `JOINLAN|<index>`, as now). A game that cannot be joined
   has no button: its reason in that column ("Other version" in `text_warning`, "Full", "No free slot", in
   `text_inactive`), its name in `text_inactive`, the reason in full as the row's mouse-over ("Made with another
-  release of X4 Online. Both players need the same release."). At most 30 rows per group, then "and N more".
+  release of Silver's Multiplayer Mod. Both players need the same release."). At most 30 rows per group, then "and N more".
 - **Refresh** is the `menu_reload` icon button on the GAMES header (`BROWSE`, as now; also once by itself when the page
   opens in idle without games). Before the first answer the groups say "Looking for games..." (the dots move), empty
   groups "Nobody is hosting right now." and "No games found on your network." in `text_inactive`.
@@ -233,14 +301,14 @@ right.
   turned off in this version while we fix them" (also at the end of the summary line); Players offers 2..8; HOST
   and CONTINUE carry no drop-in slots. Joining a game before it starts is unchanged. `drop_in = true` turns it all
   back on (x4ls host --drop-in, the test rigs' path, never went through the page).
-  **Since 0.29.6 every late friend comes in by a common load** (docs/NETPLAY.md, "A friend who joins a running game"): the
+  **Since 0.29.6 every late friend comes in by a common load, a "Hotjoin" on the screen** (docs/NETPLAY.md, "A friend who joins a running game"): the
   form's places, the list's rows and their tips say that the game reloads for everybody. The choice "Joining" and the words
   "the others play on" are drawn only where the state names a `join_way`, which it does not until 0.30.
 - **Steam** (zero-restart, `state.steam_play`, the config's `lobby.single`): a STEAM section at the bottom of the right
-  column. "Steam's Play starts X4 Online" as an On/Off button with a centred, coloured label, as X4's own On/Off
+  column. "Steam's Play starts Silver's Multiplayer Mod" as an On/Off button with a centred, coloured label, as X4's own On/Off
   options (`STEAMPLAY|1` / `STEAMPLAY|0`); with `pending` a line "Takes effect once Steam is closed." and, in a
   Steam-started X4 with Steam running, Restart Steam (`STEAMRESTART`). With `lobby.single` (X4 that Steam's Play
-  started through X4 Online) "Play single-player" is a button in the title area, right-aligned, where the player looks
+  started through the mod) "Play single-player" is a button in the title area, right-aligned, where the player looks
   for the way back to the own profile (`SINGLEPLAYER`); its mouse-over says that X4 starts again with the own profile.
 - **Inactive while busy.** In `starting` every control is inactive and the status says "Connecting to the multiplayer
   helper...".
@@ -318,9 +386,9 @@ Standard width, one column.
 - **Connection** (`network`), one plain line, the details as mouse-over:
   - direct: "Direct connection" (mouse-over: "Your router opened the ports by itself (UPnP)", NAT-PMP, PCP, or "a
     forwarded port");
-  - relay: "Through the X4 Online server" (mouse-over: "Other players cannot reach this PC directly, so the game runs
+  - relay: "Through the lobby server" (mouse-over: "Other players cannot reach this PC directly, so the game runs
     through the server. It works everywhere and adds a little delay.");
-  - relay with drop-in slots: "Through the X4 Online server (drop-in players join there)";
+  - relay with drop-in slots: "Through the lobby server (drop-in players join there)";
   - lan: "On your local network";
   - the ping as "· 38 ms"; `network.firewall = 'blocked'`: the warning row with Allow (`FIREWALL`).
 - **Game** (optional `game`): its name, Private/Public, the start.
@@ -347,7 +415,7 @@ Standard width. The start form is not drawn under an error: the notice says what
 - The title is the state's first line, the body the others, without "Cancel to go back." (the Back button is there).
 - Back sends `CANCEL` (the launcher goes idle, as now). Try again sends the page's last HOST or join request again
   (the page remembers it; nothing new for the launcher), shown only when there was one.
-- `nohelper`: "The multiplayer helper is not running", "Start X4 Online from the Windows Start menu, then open this
+- `nohelper`: "The multiplayer helper is not running", "Start Silver's Multiplayer Mod from the Windows Start menu, then open this
   page again." and Try again (the page reads the state again at once).
 
 ### Restart notice: restart
@@ -404,7 +472,7 @@ Standard width, through `X4LAN_MP_UI` when the lobby made the session, as before
 |  (v) Player 1    Host                          In the game    |
 |  (v) Player 2    You                           In the game    |
 |      Player 3    Drop-in slot                  Free           |
-| CONNECTION   Through the X4 Online server · 80 ms             |
+| CONNECTION   Through the lobby server · 80 ms                 |
 | PLAYING FOR  12:34                                            |
 |                                          [Leave the game]     |
 |                 Leave? The others play on without you.        |
@@ -490,8 +558,8 @@ Exceptions: the error notice (title and body from the lines), a `notice` the lau
 Hidden from the page, kept in the log and the mouse-overs: ports and protocols (UDP, TCP, UPnP, NAT-PMP, PCP), relay
 addresses, invite codes in full, tick numbers, exception names and file names. The launcher's error lines become plain
 in phase 2 where they are not: "Something went wrong in the launcher: KeyError: 'slot'" turns into "Something went
-wrong in X4 Online." with "The launcher's log has the details." (the exception goes to the log only); "The master
-server ..." reads "The X4 Online server ..."; a bare reason code such as `not_found` from the server is mapped to a
+wrong in Silver's Multiplayer Mod." with "The launcher's log has the details." (the exception goes to the log only); "The master
+server ..." reads "The lobby server ..."; a bare reason code such as `not_found` from the server is mapped to a
 sentence where one is known.
 
 Names from other players (game names) are drawn as plain text: `field()` already removes control characters, which
@@ -510,9 +578,9 @@ phase 2, each optional:
 - `slot`: this PC's slot in waiting and loading too (the session has it already).
 - `load_in`: in loading, the seconds to the common load of the status line (the page's own countdown, also through
   `session`).
-- `master = 'ok'|'down'|'none'`: whether the X4 Online server answers (idle and browsing).
+- `master = 'ok'|'down'|'none'`: whether the lobby server answers (idle and browsing).
 - `notice = {level = 'info'|'warning'|'error', text = '...'}`: a note the player must read in any phase (for example
-  "No X4 Online server for this release: games on your network, by invite code or by address only.").
+  "No lobby server for this release: games on your network, by invite code or by address only.").
 - `choices[].gamestart`: the start's id, for its image and description.
 
 The requests do not change (zero-restart's `SINGLEPLAYER`, `STEAMPLAY|0/1` and `STEAMRESTART` included). The page adds
@@ -619,8 +687,5 @@ two behaviours of its own: Try again (the last HOST or join request sent again) 
   greyed at "At the start" with the same tip while drop-in joins are off. Continue then adds `|players=N[|start=ID]
   [|starts=K:ID,...][|open=K,...]`. The lobby's slot list names a new place's start and "joins while the game runs"
   (`slot_info` rows' `start` and `open`).
-- **Save** (the in-session page, between Players and Connection, when the probe has `ticklog.save_status`): a name box
-  and **Save game**, the status line under it ("Saving the game on every player's PC...", "Saved (name).", "The game
-  could not be saved; try again in a moment."), and **Autosave** as a dropdown (Off, every 5/10/15/30/60 minutes) that
-  changes it for every player. A game that cannot save says "Saving is off in this game (a Linux PC)."
-  instead. Without X4's frame: two button rows (Save; Autosave: Change, cycling 10, 15, 30, 60, off).
+- **Save**: X4's own save menu and quick save in a session (docs/LAUNCHER.md, "A person's save"). Without X4's frame the page
+  during a game still has two button rows (Save; Autosave: Change, cycling 10, 15, 20, 30, 60, off).

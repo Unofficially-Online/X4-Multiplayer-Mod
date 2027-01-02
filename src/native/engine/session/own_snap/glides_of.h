@@ -24,6 +24,15 @@
  * sector was everybody's in 2,918 they slowed down on one PC and hung on the other. A look counts a wreck only as there, so
  * nothing said so. In near12-shots one lay elsewhere 1,300 steps after such a turn, where other ships look for a way round it.
  * So a wreck gets what moves it at its owner as a ship does, and one that slows down gets that as X4 makes it.
+ * ALSO ONE THAT LIES IN A DOCK (row 635). What lies in a dock of a ship that dies dies with it, and X4 asks of it, too, whether it
+ * moves just now: it slows down in its dock at the owner, where the big ship flew, and keeps the dock's controller elsewhere.
+ * It hangs in no zone, so until now it got nothing here. MEASURED (r60on-dayCr-0595wsp5-1, both logs and saves): the laser tower
+ * 803ba758d997f6b7 died in the dock of a freighter. Its owner had it slow down 230 m from the place where the dock's controller
+ * held it on the other PC, every turn was refused there ('pose_shape'), and sector 98fcb opened loud twice, each time behind
+ * eight rounds that all named this one thing. So a wreck in the dock its owner has it in gets that controller there, by the
+ * same functions X4 uses itself when something dies (READING, 0x516ae0). Not one that was told in another place: those numbers
+ * are of that. `sown_gl_in_dock`: wrecks that got it so, each PC's own number, 0 at the owner's; above 0 it was needed.
+ * `X4MP_DOCK_WRECKS=0`, the same on every PC: they get nothing, as before.
  * AND A SHIP THAT IS OUT OF ITS DOCK AND HAS HAD NO ORDER YET hangs in the zone by the controller of its way out: X4 leaves it
  * that at the end of the way, and its pilot's first order gives it another one (READING, 0x5423c0). Most get one at once. In an
  * owned sector the others let it out by a turn, and there something else held it, so nothing that was told of its way had a
@@ -34,7 +43,8 @@
  * that place. Counters: `sown_gl_outs`, and `sown_gl_outs_not`, whose goal is 0; `sown_gl_outs_last` names the last of these, what
  * moves it here and why. MEASURED (ten-0585-19-mods): three ships in 24,862 steps did not, the next turn had nothing against any of
  * them, and the log could not say why.
- * Not covered: a ship that steers or lies in a dock here and flies so at its owner, one that gains speed there and has another
+ * Not covered: a ship that lives and steers or lies in a dock here and flies so at its owner, a wreck that keeps the dock's
+ * controller at its owner and slows down here, one that gains speed there and has another
  * controller here (each is counted, and told again when it changes), and what is no ship (rests_of.h has a part of that). A
  * player's ship is each PC's own work.
  * Included by drives_of.h. */
@@ -79,6 +89,8 @@ enum { OWN_SNAP_HULL_ON = OWN_SNAP_REST_NOT + 1, OWN_SNAP_HULL_NOT };
 enum { OWN_SNAP_GLIDE_OUT = OWN_SNAP_HULL_NOT + 1, OWN_SNAP_GLIDE_OUT_NOT };
 /* And for a thing that was told inside of a ship and hangs in a zone here (rests_of.h): it moves on. */
 enum { OWN_SNAP_REST_INSIDE = OWN_SNAP_GLIDE_OUT_NOT + 1 };
+/* And for a wreck in a dock, beside OWN_SNAP_GLIDE_WRECK: it got its owner's controller there. */
+enum { OWN_SNAP_GLIDE_IN_DOCK = OWN_SNAP_REST_INSIDE + 1 };
 static void (*own_snap_glide_did)(int32_t) = x4sown_glides_did;
 /* Why a ship did not get the controller of its way out, added up: what moves it here does not give way; its owner has it in another
  * place; it is not whole; X4 gave it none. */
@@ -237,6 +249,21 @@ static void own_snap_hull_did(int is_on) {
     own_snap_glide_did(is_on ? OWN_SNAP_HULL_ON : OWN_SNAP_HULL_NOT);
 }
 
+/* What was told of `key` may be in the frame of another place than the one it hangs in here (own_snap_astray_note). */
+static int own_snap_is_astray(uint64_t key) {
+    uint32_t i = 0;
+    while (i < own_snap_astrays && i < OWN_SNAP_ASTRAY && own_snap_astray[i] != key) {
+        i++;
+    }
+    return i < own_snap_astrays;
+}
+static int own_snap_dock_wrecks_want = -1;
+/* The ship or its wreck (`ship`: which) with the key `key` lies in the dock `up`, and its wreck may get another controller. */
+static int own_snap_glide_in_dock(const unsigned char *up, uint32_t ship, uint64_t key) {
+    return ship == OWN_SNAP_DRIFT_SHIP && own_snap_zone_class(up, OWN_SNAP_DOCK_CLASS) && !own_snap_is_astray(key) &&
+           own_snap_env_flag("X4MP_DOCK_WRECKS", &own_snap_dock_wrecks_want, 1);
+}
+
 /* The ship `object`, no player's, or its wreck (`ship`: which) is moved as `p` says; 0: that can not be. */
 static int own_snap_glide_as(unsigned char *object, uint32_t ship, const join_pose_rec *p) {
     _Alignas(16) float place[16];
@@ -245,8 +272,12 @@ static int own_snap_glide_as(unsigned char *object, uint32_t ship, const join_po
     if (here == p->kind) {
         return 1;
     }
-    if (!join_read(object + OWN_SNAP_PARENT_OFFSET, &up, 8) || !up || !own_snap_zone_class(up, X4_ZONE_CLASS_ZONE) ||
-        !own_snap_glide_gives_way(here) || p->kind == X4_RVA_LINEAR_ACCELERATION_CONTROLLER_VTABLE) {
+    if (!join_read(object + OWN_SNAP_PARENT_OFFSET, &up, 8) || !up || !own_snap_glide_gives_way(here) ||
+        p->kind == X4_RVA_LINEAR_ACCELERATION_CONTROLLER_VTABLE) {
+        return 0;
+    }
+    const int in_dock = !own_snap_zone_class(up, X4_ZONE_CLASS_ZONE);
+    if (in_dock && !own_snap_glide_in_dock(up, ship, p->portable)) {
         return 0;
     }
     own_snap_glide_place(p, place);
@@ -254,6 +285,9 @@ static int own_snap_glide_as(unsigned char *object, uint32_t ship, const join_po
         return 0;
     }
     own_snap_glide_did(ship == OWN_SNAP_DRIFT_SHIP ? OWN_SNAP_GLIDE_WRECK : OWN_SNAP_GLIDE_MADE);
+    if (in_dock) {
+        own_snap_glide_did(OWN_SNAP_GLIDE_IN_DOCK);
+    }
     return 1;
 }
 
@@ -290,14 +324,6 @@ static void own_snap_glides_make(const join_tables *t) {
     }
 }
 
-/* What was told of `key` may be in the frame of another place than the zone it hangs in here (own_snap_astray_note). */
-static int own_snap_is_astray(uint64_t key) {
-    uint32_t i = 0;
-    while (i < own_snap_astrays && i < OWN_SNAP_ASTRAY && own_snap_astray[i] != key) {
-        i++;
-    }
-    return i < own_snap_astrays;
-}
 /* Before the dock records of `t` go in: every ship among them that is told to be on its way out, and hangs in the zone
  * here that its owner told, has the controller of such a way. A player's ship is each PC's own work. */
 static void own_snap_glides_out(const join_tables *t) {

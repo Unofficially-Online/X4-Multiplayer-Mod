@@ -173,18 +173,22 @@ class RowsForm(page.Page):
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
 class NativeForm(views.Views):
     """The views X4 draws."""
+    SHOWS = 'host'
 
     def test_the_rows_are_drawn_and_send_their_requests(self):
         lua, g = self.start()
         drawn = self.show(lua, g, state())
         self.clean(g)
         texts = drawn.texts()
-        self.assertIn('Your custom start', texts)
+        self.assertNotIn('Your custom start', texts)        # a joiner picks it in the lobby, the host here
         self.assertIn('Own starts', texts)
         self.assertIn("Host's custom start", texts)
         self.assertIn('Own start relations', texts)
         mine = next(c for c in drawn.of_type('dropdown') if [o.id for o in fake.lua_list(c.options)][:2] == ['none', 'card1'])
         self.assertEqual(g.props_of(mine.properties).startOption, 'card3')
+        drawn = self.show(lua, g, state(), more=False)      # folded: only what stands in the chosen start's way
+        self.assertNotIn('Own starts', drawn.texts())
+        self.assertTrue(any('Your selected custom start is Creative' in t for t in drawn.texts()), drawn.texts())
 
     def test_a_joiner_of_a_shared_company_reads_what_the_start_does_not_bring(self):
         lua, g = self.start()
@@ -238,8 +242,10 @@ class NativeForm(views.Views):
         drawn = self.show(lua, g, state(my_cards=empty_off, host_starts=custom_starts))
         self.clean(g)
         texts = drawn.texts()
-        self.assertTrue(any('Custom Game Editor' in t and 'not an in-game save' in t for t in texts))
-        self.assertTrue(any('Starts a blank Custom Game' in t for t in texts))
+        self.assertTrue(any('Starts a blank Custom Game' in t and 'under More settings' in t for t in texts))
+        drawn = self.show(lua, g, state(my_cards=dict(empty_off, rules={'rule': 'budget', 'budget': 0}), host_starts=custom_starts))
+        self.clean(g)
+        self.assertTrue(any('Custom Game Editor' in t and 'not an in-game save' in t for t in drawn.texts()))
 
     def test_hosting_waiting_room_shows_host_start_picker_and_rule_summary(self):
         lua, g = self.start()

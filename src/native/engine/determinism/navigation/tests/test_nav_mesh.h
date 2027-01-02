@@ -71,10 +71,14 @@ static void test_nmesh_frame_update(void) {
     }
     LeaveCriticalSection(&test_nmesh_mark_lock);
 }
-/* 0x205: a client's own map lets the object go while its mesh is made, its created identity with it. */
-static volatile LONG test_nmesh_ends, test_nmesh_left;
+/* 0x205: a client's own map lets the object go while its mesh is made, its created identity with it; or it ends and stays there (over: 1
+ * before, 2 behind it). */
+static volatile LONG test_nmesh_ends, test_nmesh_left, test_nmesh_over;
 static void test_nmesh_record(uint64_t id) {
     double t;
+    if (id == 0x205u) {
+        InterlockedCompareExchange(&test_nmesh_over, 2, 1);
+    }
     if (id == 0x205u && InterlockedCompareExchange(&test_nmesh_ends, 0, 0)) {
         InterlockedExchange(&test_nmesh_left, 1);
         world_portable_created = 0;
@@ -93,6 +97,14 @@ static int test_nmesh_exists(uint64_t id) {
 static uint64_t test_nmesh_opened, test_nmesh_handed;
 static int test_nmesh_is_owned(uint64_t id) {
     return (id & 0xf00u) == 0xb00u && id != test_nmesh_opened;
+}
+/* 0x205 has ended while its mesh was made, and the client's map has it still: each client's own to nmesh_is_owned, and in no sector. */
+static int test_nmesh_has_ended(uint64_t id) {
+    return id == 0x205u && InterlockedCompareExchange(&test_nmesh_over, 0, 0) == 2;
+}
+static int test_nmesh_lies_nowhere(uint64_t id) {
+    (void)id;
+    return 0;
 }
 /* Those of them that are about to be everybody's (nmesh_is_shared): 0xb80..0xbff, and one whose sector was handed over since. */
 static int test_nmesh_is_shared(uint64_t id) {
@@ -593,23 +605,32 @@ static void test_nav_mesh(void) {
     nmesh_is_owned = NULL;
     /* An object that ends while its mesh is made (26 Dec 2026, players' game bd1e6f: a dock area; the dead object had left
      * X4's map on one PC when the mesh came out, not on the other, and the receipts alone parted): it folds as it was at
-     * the take, so the client whose map let it go has the receipt of the one whose map did not. */
+     * the take, so the client whose map let it go has the receipt of the one whose map did not. And so has one on which it ended and
+     * is there still, though no plan waits for it any more (row 644; the third turn). */
     {
         char stays[64] = "";
         const LONG armed = created_armed, portable = world_portable_created;
         created_armed = 1;
         assert(created_live_add(0x205, CREATED_BIT | 0x205, 1));
-        for (unsigned ends = 0; ends < 2; ends++) {
+        for (unsigned turn = 0; turn < 3; turn++) {
+            const unsigned ends = turn == 1;
             test_nmesh_reset();
             world_portable_created = 1;
             InterlockedExchange(&test_nmesh_ends, (LONG)ends);
+            InterlockedExchange(&test_nmesh_left, 0);
+            InterlockedExchange(&test_nmesh_over, turn == 2);
+            nmesh_is_owned = turn == 2 ? test_nmesh_has_ended : NULL;
+            nmesh_lies_owned = turn == 2 ? test_nmesh_lies_nowhere : NULL;
             assert(nmesh_join_with(test_nmesh_cache, 30, 12.0, 1000));
             test_nmesh_request(0x205, 0);
             assert(nmesh_join_with(test_nmesh_cache, 31, 12.5, 2000) && test_nmesh_built_count == 1);
             assert(!nmesh_gone && !nmesh_unkeyed && nmesh_ended == ends && nmesh_receipt_builds == 1);
-            assert(nmesh_frame_text(text, sizeof(text)) && (!ends || !strcmp(text, stays)));
+            assert(nmesh_frame_text(text, sizeof(text)) && (!turn || !strcmp(text, stays)));
+            assert(turn != 2 || nmesh_is_owned(0x205));
             strcpy(stays, text);
         }
+        nmesh_is_owned = nmesh_lies_owned = NULL;
+        InterlockedExchange(&test_nmesh_over, 0);
         InterlockedExchange(&test_nmesh_ends, 0);
         InterlockedExchange(&test_nmesh_left, 0);
         created_live_remove(created_live_count - 1u);
@@ -1686,6 +1707,87 @@ static void test_nturn_opens(void) {
     nmesh_asides_back = back;
     nmesh_is_there = NULL;
 }
+/* A plan of everybody's in a sector that had an owner, asked for while this PC has one of its own in hand. THE FAULT, walkin633,
+ * step 5,956, with the switch off: it stayed in X4's set, to be taken as soon as this PC's own was done, in another step on each PC. Now
+ * it waits until nobody has one in hand, and goes back on every PC in one step. */
+static void test_nturn_reopened(void) {
+    const int agreed = nmesh_agreed, off = nmesh_reopened_off;
+    const uint64_t joined = nmesh_join_tick, common = 0x101, own = 0xb01, t = 7000, runs = nmesh_shuts,
+                   steps = nmesh_shut_steps, most = nmesh_shut_most, reports = nmesh_agree_reports,
+                   admissions = nmesh_agree_admissions, aside = nmesh_set_asides, back = nmesh_asides_back,
+                   opened = nmesh_asides_opened, reopened = nmesh_shut_reopened;
+    const unsigned silent = nmesh_agree_silent;
+    const nmesh_exists_fn exists = nmesh_exists;
+    uint64_t ready[GATE_CLIENTS_MAX];
+    uint8_t slots_seen[GATE_CLIENTS_MAX];
+    char hex[16];
+    memcpy(ready, nmesh_slot_ready, sizeof(ready));
+    memcpy(slots_seen, nmesh_slot_seen, sizeof(slots_seen));
+    nmesh_agreed = NMESH_APART;
+    nmesh_has_owner = test_nturn_has_owner;
+    nmesh_exists = test_nturn_exists;
+    nmesh_is_there = test_nmesh_exists;
+    test_nturn_owner = 1;
+    test_nmesh_opened = common;
+    test_nturn_fill(NULL, 0);
+    for (unsigned turn = 0; turn < 2; turn++) {
+        nmesh_reopened_off = !turn;
+        nmesh_common_run = 0;
+        nmesh_shut = nmesh_own_in_hand = 0;
+        test_nturn_hold(0, 0);
+        nmesh_in_turn(test_nturn_cache, t);
+        test_nturn_hold(own, NMESH_K_REGENERATE);
+        nmesh_in_turn(test_nturn_cache, t);
+        test_nturn_ask(test_nturn_cache, common, 1, 1);
+        nmesh_in_turn(test_nturn_cache, t + 1);
+        if (!turn) {
+            assert(nmesh_turn_of(common) == NMESH_GONE && nmesh_shuts == runs);
+            assert(test_nturn_n[1] == 1 && !nmesh_asides);
+            /* With the switch on a join would wait for this PC's own in front of it, but not while nobody has a sector. */
+            assert(!nmesh_common_waits_native(test_nturn_cache, 0));
+            nmesh_reopened_off = 0;
+            assert(nmesh_common_waits_native(test_nturn_cache, 0));
+            test_nturn_owner = 0;
+            assert(!nmesh_common_waits_native(test_nturn_cache, 0));
+            test_nturn_owner = 1;
+            test_nturn_erase(test_nturn_tree(1), &common);
+        }
+    }
+    nmesh_join_tick = t + 1;
+    assert(nmesh_turn_of(common) == NMESH_COMMON && nmesh_shut == t + 1 && nmesh_shuts == runs + 1);
+    assert(!test_nturn_n[1] && nmesh_asides == 1 && nmesh_shut_reopened == reopened + 1);
+    test_nturn_hold(0, 0);
+    nmesh_join_tick = t + 3;
+    test_nturn_agree(t + 4, test_nma_hex(t + 3, hex));
+    assert(nmesh_opens);
+    nmesh_in_turn(test_nturn_cache, t + 4);
+    assert(!nmesh_shut && nmesh_common_run && !nmesh_asides && test_nturn_n[1] == 1);
+    test_nturn_erase(test_nturn_tree(1), &common);
+    test_nturn_erase(test_nturn_tree(4), &common);
+    test_nmesh_opened = 0;
+    test_nturn_owner = 0;
+    nmesh_common_run = 1;
+    nmesh_opens = 0;
+    nmesh_shuts = runs;
+    nmesh_shut_steps = steps;
+    nmesh_shut_most = most;
+    nmesh_agree_reports = reports;
+    nmesh_agree_admissions = admissions;
+    nmesh_agree_silent = silent;
+    nmesh_set_asides = aside;
+    nmesh_asides_back = back;
+    nmesh_asides_opened = opened;
+    nmesh_shut_reopened = reopened;
+    memcpy(nmesh_slot_ready, ready, sizeof(ready));
+    memcpy(nmesh_slot_seen, slots_seen, sizeof(slots_seen));
+    memset(nmesh_slot_holds, 0, sizeof(nmesh_slot_holds));
+    nmesh_reopened_off = off;
+    nmesh_agreed = agreed;
+    nmesh_exists = exists;
+    nmesh_is_there = NULL;
+    nmesh_has_owner = NULL;
+    nmesh_join_tick = joined;
+}
 /* This PC's own plans wait until none of everybody's does, then go one by one through the last set (in_turn.h). The thread is
  * parked, nmesh_is_owned is the test's: 0xb00..0xbff are this PC's own. */
 static void test_nmesh_in_turn(void) {
@@ -1779,6 +1881,7 @@ static void test_nmesh_in_turn(void) {
     nmesh_in_turn(test_nturn_cache, 5);
     assert(test_nturn_is(sorted + 2, 2) && !nmesh_asides);
     test_nmesh_common_turn();
+    test_nturn_reopened();
 #ifdef X4_RUST_BRIDGE
     test_nmesh_put_off();
 #endif
@@ -2574,6 +2677,7 @@ static void test_nav_mesh_async(void) {
         /* One of everybody's behind it is taken in the step it is asked for, as where nobody had the other: the join waits
          * for that. */
         test_nma_geoms[0xb02] = test_nma_geoms[0x9a8] = 4;
+        const uint64_t took = nmesh_took, took_sum = nmesh_took_sum;
         held = test_nma_hold_until(own + 4);
         test_nmesh_request(0xb02, 0);
         test_nma_join(own + 3);
@@ -2584,6 +2688,8 @@ static void test_nav_mesh_async(void) {
                nmesh_stalls == stalls1 + 1 && nmesh_owned_builds == 2 && nmesh_owned_first == 1);
         assert(nmesh_b.id == 0x9a8 && nmesh_b.take == own + 4 && nmesh_ag_take == own + 4 && nmesh_b.judged &&
                !nmesh_b.owned);
+        /* It is counted with its step, and this PC's own before it is not. */
+        assert(nmesh_took == took + 1 && nmesh_took_sum != took_sum && !nmesh_took_reopened);
         TEST_NMESH_UNTIL(nmesh_tstate == NS_RELEASE_WAIT && nmesh_ready_take == own + 4);
         assert(nmesh_agree_text(own + 5, 3, ",,", 7, rc, sizeof(rc)) && nmesh_ag_take == own + 4);
         assert(nmesh_window_at(own + 5));

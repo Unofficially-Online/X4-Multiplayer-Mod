@@ -323,13 +323,11 @@ class FlowReports(FlowCase):
         with mock.patch.object(flow, 'game_over', lambda result, run_dir: seen.append(framegen.note())):
             netlobby.game_over(flow, {'outcome': 'played', 'exited': {'client1': 3}}, run, False, self.logs.append)
         self.assertTrue(seen[0].get('off'))
-        self.assertEqual(self.fields(flow)['framegen'], {'on': False})
         flow.game_over({'outcome': 'played', 'exited': {'client1': 3}}, run)
         self.assertIn(framegen.OFF_LINES[1], flow.state.view()[2])
         flow.request('FRAMEGEN|1')
-        self.assertTrue(wait_for(lambda: self.fields(flow)['framegen'] == {'on': True}))
-        self.assertEqual(framegen.note(), {})
-        self.assertEqual(self.fields(self.flow()).get('framegen'), None)
+        self.assertTrue(wait_for(lambda: framegen.note() == {}))   # an older page's word
+        self.assertNotIn('framegen', self.fields(flow))            # no page is told to draw a switch
 
     def test_turned_off_nothing_is_made_or_sent(self):
         self.send_on = False   # the player's off, from 0.27.0 on
@@ -575,11 +573,11 @@ class SettingsFile(unittest.TestCase):
 
     def test_a_file_shut_for_a_moment_is_read(self):
         with tempfile.TemporaryDirectory() as folder:
-            report.save_settings(folder, dict(report.load_settings(folder), auto=False, save=False))
+            report.save_settings(folder, dict(report.load_settings(folder), save=False))
             with self.shut(3), mock.patch.object(report.time, 'sleep'):
                 settings = report.load_settings(folder)
             self.assertNotIn('unread', settings)
-            self.assertEqual((settings['auto'], settings['save'], settings['host']), (False, False, True))
+            self.assertEqual((settings['auto'], settings['save'], settings['host']), (True, False, True))
 
     def test_a_file_that_stays_shut_turns_nothing_on(self):
         """It said "everything on", as if there were no file, and the next click wrote that over the player's "off"."""
@@ -861,6 +859,42 @@ class DesyncReports(FlowCase):
         whole = report.Scrubber()
         self.assertEqual(live + rest, whole.apply(backend.log.read_bytes().decode('utf-8')))   # nothing lost, nothing twice
         self.assertTrue(wait_for(lambda: report.queued(backend.local) == []))
+
+    def test_switched_off_between_the_parts_nothing_more_goes(self):
+        for word in ('SENDALL|0', 'AUTOREPORT|0'):
+            with self.subTest(word=word):
+                self.tearDown()
+                self.setUp()
+                flow, backend = self.player(2)
+                flow.client_line(2, SYNC_OUT)
+                flow.client_line(2, SPLIT_APART)
+                self.assertTrue(wait_for(lambda: len(self.master.sent) == 1))
+                flow.request(word)
+                backend.census(5400, 2, motion='7')
+                backend.census(7200, 3, motion='7')
+                self.assertTrue(wait_for(lambda: not flow.desync_job.thread.is_alive() if hasattr(flow.desync_job, 'thread') else flow.desync_job.idle.is_set()))
+                time.sleep(0.5)
+                self.assertEqual(len(self.master.sent), 1)
+                self.assertEqual((self.master.logs, report.queued(backend.local)), ({}, []))   # nor does anything wait to go
+
+    def test_switched_off_while_the_log_goes_it_stops_there(self):
+        flow, backend = self.player(2)
+        flow.client_line(2, SYNC_OUT)
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 1))
+        job, asked = flow.desync_job, []
+        self.assertTrue(job.idle.wait(10))
+
+        def send(path, entry, master, log, may_go=None, **_more):
+            asked.append(may_go())
+            flow.request('SENDALL|0')
+            asked.append(may_go())
+            return ('pending', 'R-1000')   # the zip went, its log did not
+        with mock.patch.object(report, 'send_entry', send):
+            self.assertEqual(flow.desync_part(job, 2, logs=True), ('sent', 'R-1000'))
+            self.assertEqual(asked, [True, False])
+            self.assertEqual(report.queued(backend.local), [])   # the rest is thrown away: nothing goes when it is switched on again
+            self.assertIsNone(flow.desync_part(job, 2, logs=True))
+        self.assertEqual(asked, [True, False])
 
     def test_turned_off_the_game_end_sends_nothing_a_report_by_hand_its_whole_log(self):
         flow, backend = self.player(2)

@@ -1,10 +1,13 @@
-//! Company vision's five sites (gate.company_vision(1), UI thread before the first tick): the pins, the stubs and
+//! Company vision's six sites (gate.company_vision(1), UI thread before the first tick): the pins, the stubs and
 //! the live-view test's trampoline on the module's own near page, then each site by one 16-byte compare-and-swap:
 //! the source test's call at the owner update, the SetKnown call at the live-view entry, the live-view test's entry,
-//! the owner test of Zone and Sector slot 129 (an object entered the space).
+//! the owner test of Zone and Sector slot 129 (an object entered the space). The sixth is a pointer, the entry of X4's
+//! table for stations that answers "has a snapshot": a picture's affair alone, so a session goes on without it
+//! (`view_pictures=2` in the COMPANY_VISION row).
 //! restore() puts X4's bytes back at every site that still holds ours.
 use core::ffi::CStr;
 
+use x4::data::station;
 use x4::patch;
 use x4::{Address, CText, image};
 
@@ -12,6 +15,7 @@ use super::c_api;
 use super::state::STATE;
 use super::types::*;
 use super::vision_apply;
+use crate::perf::switches;
 
 /// X4's source test the owner update calls: owned by the player faction (9.00 RVA).
 pub const SOURCE_TARGET: u32 = x4::data::object::proposed::function::OWNED_BY_PLAYER_FACTION.rva;
@@ -26,6 +30,10 @@ const SPACE_SITES: [u32; 2] = [
 const CREDIT_SITE: u32 = x4::data::object::site::ENTERED_LIVE_VIEW_SET_KNOWN_CALL.rva;
 /// The live-view test's entry (9.00 RVA).
 const VIEW_ENTRY: u32 = x4::data::object::site::IN_LIVE_VIEW_ENTRY.rva;
+/// X4's "has a snapshot" of a station (9.00 RVA).
+pub const SNAPSHOT_TARGET: u32 = station::proposed::rva::HAS_SNAPSHOT;
+/// The switch of `vision_apply::pictured`: `0` counts and holds no snapshot back (the red game); else it is on.
+const PICTURES_SWITCH: &CStr = c"X4MP_VISION_PICTURES";
 /// The SetKnown call as X4 has it: `call [rax+0x17b0]` (slot 758).
 const CREDIT_CALL: [u8; CREDIT_CALL_BYTES] = [0xff, 0x90, 0xb0, 0x17, 0x00, 0x00];
 /// The live-view test's first two instructions: `push rbx; sub rsp, 0x20`.
@@ -51,7 +59,7 @@ fn source_call_bytes(base: Address) -> Option<[u8; JUMP_BYTES]> {
     owner_call_bytes(base, SOURCE_SITE)
 }
 
-/// The five sites hold X4's bytes (the pins).
+/// The five sites in X4's code hold its bytes (the pins).
 fn pins(base: Address) -> bool {
     source_call_bytes(base).is_some()
         && SPACE_SITES.iter().all(|&site| owner_call_bytes(base, site).is_some())
@@ -67,7 +75,25 @@ fn call_to<const N: usize>(base: Address, rva: u32, target: Address) -> [u8; N] 
     out
 }
 
-/// gate.company_vision(1): the five sites ours; true installed (or already).
+/// X4's table for stations answers "has a snapshot" by our wrapper (`on`), or by X4's function again; false: something
+/// else stands there.
+fn swap_pictures(base: Address, on: bool) -> bool {
+    let entry = image::address_in(base, station::global::VTABLE.rva)
+        .offset(station::proposed::slot::HAS_SNAPSHOT.offset());
+    let x4 = image::address_in(base, SNAPSHOT_TARGET);
+    let ours = c_api::pictured_code().address();
+    let (from, to) = if on { (x4, ours) } else { (ours, x4) };
+    entry.load_plain::<Address>() == to || patch::swap_entry(entry, from, to)
+}
+
+/// `PICTURES_SWITCH` is 0.
+fn is_counting_alone() -> bool {
+    let mut text = [0; 8];
+    let length = switches::setting(PICTURES_SWITCH, &mut text) as usize;
+    text.get(..length) == Some(&b"0"[..])
+}
+
+/// gate.company_vision(1): the six sites ours; true installed (or already).
 pub fn arm() -> bool {
     if STATE.vision_installed.is_set() {
         STATE.vision_on.set(true);
@@ -131,6 +157,11 @@ pub fn arm() -> bool {
             return refuse(c"space_site");
         }
     }
+    STATE.pictures.set(match (swap_pictures(base, true), is_counting_alone()) {
+        (false, _) => PICTURES_REFUSED,
+        (true, true) => PICTURES_COUNTED,
+        (true, false) => PICTURES_KNOWN,
+    });
     STATE.vision_installed.set(true);
     STATE.vision_on.set(true);
     STATE.vision_why.set(CText::of(c"-"));
@@ -145,6 +176,10 @@ pub fn restore() {
     if base.is_null() {
         return;
     }
+    if matches!(STATE.pictures.get(), PICTURES_KNOWN | PICTURES_COUNTED) {
+        swap_pictures(base, false);
+    }
+    STATE.pictures.set(PICTURES_X4S);
     let ours = STATE.source_patched.get();
     if ours[0] == CALL && image::bytes_are_in(base, SOURCE_SITE, &ours) {
         let target = image::address_in(base, SOURCE_TARGET);

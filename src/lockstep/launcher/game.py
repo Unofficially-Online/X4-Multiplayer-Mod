@@ -21,8 +21,9 @@ import time
 import uuid
 import zlib
 
-from . import linuxplat, nocard, shop, wineplat
+from . import fardrive, linuxplat, nocard, shop, wineplat
 from .x4_builds import BUILDS
+from .modname import MOD_NAME
 
 # The X4.exe builds the lockstep gate accepts (x4_builds.py, generated with the gate's table): X4 9.00 Windows (Steam
 # build 23660954), its hotfix of 2 Dec 2026 (Steam build 27093066, X4 build 634655) and GOG's X4.exe of that hotfix (the
@@ -51,7 +52,11 @@ def library_paths(vdf_text):
 
 def lanes_root(install):
     """The lanes folder (client game views) of a command without --lanes: <the game's drive>\\x4ls-lanes (views must be on
-    the game's drive for hard links). linuxplat replaces it on Linux (no drive letters)."""
+    the game's drive for hard links; X4 on a drive without links: on the launcher's own, fardrive). linuxplat replaces it on
+    Linux (no drive letters)."""
+    far = fardrive.home(install)
+    if far is not None:
+        return fardrive.lanes(far)
     return Path(os.path.splitdrive(str(install))[0] + '\\x4ls-lanes')
 
 
@@ -71,9 +76,9 @@ class NotFound(SystemExit):
     def __init__(self, kind, folder=None):
         self.kind, self.folder = kind, folder
         if kind == 'gone':
-            text = f'X4: Foundations is no longer in the folder chosen for X4 Online ({folder})'
+            text = f'X4: Foundations is no longer in the folder chosen for {MOD_NAME} ({folder})'
         else:
-            text = ("X4 Online could not find X4: Foundations on this PC: it is in no Steam library of this PC's Steam and "
+            text = (f"{MOD_NAME} could not find X4: Foundations on this PC: it is in no Steam library of this PC's Steam and "
                     "not in GOG's list of installed games, and no X4 folder was chosen")
         super().__init__(text)
 
@@ -280,7 +285,7 @@ def known_folders(steam=None, local=None):
 def supported_text():
     """The X4 build X4 Online plays, in words a player reads."""
     from_shops = ' or '.join(shop.NAMES[name] for name in shop.NAMES if any(shop.of_build(b) == name for b in PLAYED_FILES))
-    return (f"X4 Online needs the current X4 version from {from_shops} (build {PLAYED['number']}); older versions are no "
+    return (f"{MOD_NAME} needs the current X4 version from {from_shops} (build {PLAYED['number']}); older versions are no "
             'longer supported.')
 
 
@@ -329,10 +334,10 @@ def refusal(exe, build):
     if old is None:
         update = (shop.said('update X4 in GOG Galaxy or verify its files there (Manage installation, Verify / Repair)')
                   if name == shop.GOG else 'let Steam update X4 or verify its files')
-        return (f"This PC's X4 is a version X4 Online does not know: please {update}, then try again. " + found
+        return (f"This PC's X4 is a version {MOD_NAME} does not know: please {update}, then try again. " + found
                 + supported_text())
-    return (f"This PC's X4 is newer than this X4 Online, which was made for X4 build {PLAYED['number']}: please install the "
-            'newest X4 Online, then try again.' + (' ' + found.strip() if found else ''))
+    return (f"This PC's X4 is newer than this version of {MOD_NAME}, which was made for X4 build {PLAYED['number']}: please install the "
+            'newest version of the mod, then try again.' + (' ' + found.strip() if found else ''))
 
 
 def check_folder(folder):
@@ -349,7 +354,7 @@ def check_folder(folder):
     try:
         build = exe_build(game / exe_name)
     except OSError as error:
-        return None, f'X4 Online could not read {exe_name} in {game} ({error.strerror or error}).'
+        return None, f'{MOD_NAME} could not read {exe_name} in {game} ({error.strerror or error}).'
     why = refusal(game / exe_name, build)
     return (None, f'{game}: {why}') if why else (game, None)
 
@@ -474,10 +479,44 @@ def clear_view_path(view, log=print, running=None):
 
 # X4 in a folder this Windows user may not change (GOG's offline installer, a folder an administrator made; Steam and GOG
 # Galaxy let every user write in theirs): Windows then makes no hard link to X4's files, and no view.
-NO_RIGHT = ('Your Windows user may not change the X4 folder {game}, and X4 Online has to link its files. Install X4 in a '
-            'folder of your own, or let an administrator give your user that right, then start X4 Online again.')
+NO_RIGHT = (f'Your Windows user may not change the X4 folder {{game}}, and {MOD_NAME} has to link its files. Install X4 in a '
+            'folder of your own, or let an administrator give your user that right, then start the mod again.')
 IN_USE = ('Another program is using the files of X4 in {game} just now: wait until {shop} has finished with X4 (an update, '
-          'a check of its files), then start X4 Online again.')
+          f'a check of its files), then start {MOD_NAME} again.')
+# X4 on a drive that holds no links at all (exFAT, FAT32: external drives): Windows says "Incorrect function" at the first
+# one (a player's report, 1 Jan 2027). One line each: the window shows the last line of an error.
+NO_LINKS = {shop.STEAM: (f"X4 is on a drive that can't hold the links {MOD_NAME} needs (usually exFAT). Move X4 to an NTFS "
+                         'drive: in Steam, right-click X4, Properties, Installed Files, Move install folder.'),
+            shop.GOG: (f"X4 is on a drive that can't hold the links {MOD_NAME} needs (usually exFAT). With GOG, install X4 on "
+                       'an NTFS drive.')}
+LINK_BITS = 0x00000080 | 0x00400000   # a drive's own word: it holds junctions (reparse points) | hard links
+
+
+def volume_of(path):
+    """(name of the file system, its features) of the drive `path` lies on, as Windows says; None where it does not."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    kernel, features = ctypes.windll.kernel32, ctypes.c_ulong()
+    root, name = ctypes.create_unicode_buffer(1024), ctypes.create_unicode_buffer(64)
+    if not kernel.GetVolumePathNameW(str(path), root, len(root)) or not kernel.GetVolumeInformationW(
+            root.value, None, 0, None, None, ctypes.byref(features), name, len(name)):
+        return None
+    return name.value, features.value
+
+
+def refuse_without_links(game, log, error=None):
+    """SystemExit with the player's way out when X4's drive holds no links. Without `error`: asked of the drive before the
+    first link, and only a drive that says it holds neither kind is refused. With `error`: a link Windows just refused as
+    unknown to the drive (1, 50). Never for NTFS: Wine calls its drives so and names no features."""
+    volume = volume_of(game)
+    if volume is not None and volume[0].upper() == 'NTFS' or error is None and (volume is None or volume[1] & LINK_BITS):
+        return
+    if error is not None and getattr(error, 'winerror', None) not in (1, 50):
+        return
+    log(f'{game}: no links on its drive ({f"{volume[0]}, features {volume[1]:#x}" if volume else "file system not known"})'
+        + (f': {error}' if error is not None else ''))
+    raise SystemExit(NO_LINKS[shop.GOG if shop.HERE == shop.GOG else shop.STEAM]) from None
 
 
 # A test only: these DLCs' folders in a view hold a content.xml X4 does not take (another extension's id), as if they were
@@ -498,16 +537,23 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
     empty_held(view.parent)
     if os.path.lexists(view):
         raise SystemExit(NOT_A_VIEW.format(view=view))
-    if os.path.splitdrive(str(game))[0].lower() != os.path.splitdrive(str(view.resolve()))[0].lower():
-        raise SystemExit(f'views must be on the game drive ({os.path.splitdrive(str(game))[0]}) for hard links')
+    far = fardrive.home(game)   # X4's drive holds no links: the view lies on ours, and its files come another way
+    if far is None:
+        if os.path.splitdrive(str(game))[0].lower() != os.path.splitdrive(str(view.resolve()))[0].lower():
+            raise SystemExit(f'views must be on the game drive ({os.path.splitdrive(str(game))[0]}) for hard links')
+        refuse_without_links(game, log)
     view.mkdir(parents=True)
     (view / MARKER).write_text(str(game) + '\n', encoding='utf-8', errors='backslashreplace')   # a folder of any name
     for entry in game.iterdir():
         if entry.name == 'extensions':
             continue
         if entry.is_dir():
-            junction(entry, view / entry.name)
-        else:
+            try:
+                junction(entry, view / entry.name)
+            except OSError as error:
+                refuse_without_links(game, log, error)
+                raise
+        elif far is None:
             try:
                 os.link(entry, view / entry.name)
             except PermissionError as error:   # Windows' error 5: no right; 32, 33: a file another program holds
@@ -517,6 +563,11 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
                 if code in (5, None):
                     raise SystemExit(NO_RIGHT.format(game=game)) from None
                 raise
+            except OSError as error:
+                refuse_without_links(game, log, error)
+                raise
+    if far is not None:
+        fardrive.lay_files(game, view, far, log)
     extensions = view / 'extensions'
     extensions.mkdir()
     listed, unknown = [], [name.strip() for name in os.environ.get(TEST_NOT_LOADED_ENV, '').split(',')]
@@ -543,6 +594,8 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
         junction(source, extensions / name)
     if os.environ.get(nocard.ENV):   # a server without a graphics card
         log(f'{view}: X4 draws nothing here ({", ".join(nocard.lay(view))} of X4 Online beside it)')
+    if far is not None:
+        fardrive.lay_library(view)
     return view
 
 

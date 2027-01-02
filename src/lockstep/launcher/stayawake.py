@@ -20,6 +20,8 @@ import signal
 import subprocess
 import sys
 
+from .modname import MOD_NAME
+
 ENV = 'X4MP_SERVER_AWAKE'
 CONTINUOUS, SYSTEM_REQUIRED = 0x80000000, 0x00000001   # ES_CONTINUOUS, ES_SYSTEM_REQUIRED (winbase.h)
 GRANTED_S = 2.0   # a systemd-inhibit that was refused, or whose tail knows no --pid, has ended by then
@@ -43,7 +45,7 @@ def linux(which=shutil.which, popen=subprocess.Popen):
     if not lock or not tail:
         return None
     try:
-        held_by = popen([lock, '--what=idle', '--who=X4 Online server', '--why=A multiplayer game runs on this PC', '--mode=block',
+        held_by = popen([lock, '--what=idle', f'--who={MOD_NAME} server', '--why=A multiplayer game runs on this PC', '--mode=block',
                          tail, f'--pid={os.getpid()}', '-f', '/dev/null'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:

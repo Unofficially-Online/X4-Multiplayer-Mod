@@ -3519,10 +3519,10 @@ static void test_own_snap_awake(void) {
 /* A ship that nobody steers (own_snap/glides_of.h): the ship 0x31 of the walk's world was thrown out of a tube at its owner, and
  * here it has the dock's controller still. */
 static __attribute__((aligned(16))) unsigned char test_osg_alone[0xc0];
-static unsigned test_osg_makes, test_osg_did[OWN_SNAP_REST_INSIDE + 1];
+static unsigned test_osg_makes, test_osg_did[OWN_SNAP_GLIDE_IN_DOCK + 1];
 static int test_osg_refuses;
 static void test_osg_count(int32_t what) {
-    assert(what >= 0 && what <= OWN_SNAP_REST_INSIDE);
+    assert(what >= 0 && what <= OWN_SNAP_GLIDE_IN_DOCK);
     test_osg_did[what]++;
 }
 /* The last ship that did not get the controller of its way out: what moves it here, and why. */
@@ -3712,6 +3712,55 @@ static void test_osg_out(unsigned char *ship, unsigned char *zone, unsigned char
     own_snap_glide_out_not = x4sown_glides_out_not;
     test_osg_makes = makes;
 }
+/* THE FAULT OF ROW 635: the wreck of the ship 0x31 lies in a dock, which holds it here; at its owner it slows down there. */
+static void test_osg_in_dock(const join_tables *t, join_pose_rec *pose, unsigned char *ship, unsigned char *docks) {
+    const uintptr_t held = (uintptr_t)X4P(DOCK_CONTROLLER_VTABLE), is_dock = 0x1070, is_ship = 0x1050;
+    const uint32_t wreck = OWN_SNAP_DRIFT_WRECK, lives = 0;
+    const own_snap_zone_rec elsewhere = {0x31, 0x7fff};
+    const own_snap_zone_who who = {ship, NULL, 0};
+    const unsigned makes = test_osg_makes, *const did = test_osg_did, wrecks = did[OWN_SNAP_GLIDE_WRECK],
+                   none = did[OWN_SNAP_GLIDE_NONE];
+    unsigned char *up = NULL, up_was[8], ship_was[8];
+    memcpy(&up, ship + OWN_SNAP_PARENT_OFFSET, 8);
+    memcpy(up_was, up, 8);
+    memcpy(ship_was, ship, 8);
+    memcpy(up, &is_dock, 8);
+    memcpy(docks, &held, 8);
+    memcpy(ship + JOIN_CONTROLLER, &docks, 8);
+    pose->kind = X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE;
+    pose->form = 0;
+    own_snap_dock_wrecks_want = 1;
+    own_snap_astrays = 0;
+    /* one that lives stays as it is */
+    memcpy(ship + OWN_SNAP_DRIFT_STATE, &lives, 4);
+    own_snap_glides_make(t);
+    assert(test_osg_makes == makes && did[OWN_SNAP_GLIDE_NONE] == none + 1 && own_snap_moved_by(ship) == DOCK_CONTROLLER_VTABLE);
+    /* and a wreck whose owner has it in another place */
+    memcpy(ship + OWN_SNAP_DRIFT_STATE, &wreck, 4);
+    memcpy(ship + X4_OFF_COMPONENT_CREATION_MODE, &wreck, 4);
+    memcpy(ship, &is_ship, 8);
+    own_snap_astray_note(&elsewhere, &who);
+    memcpy(ship, ship_was, 8);
+    assert(own_snap_is_astray(0x31));
+    own_snap_glides_make(t);
+    assert(test_osg_makes == makes && did[OWN_SNAP_GLIDE_NONE] == none + 2);
+    own_snap_astrays = 0;
+    /* and every one without the cure */
+    own_snap_dock_wrecks_want = 0;
+    own_snap_glides_make(t);
+    assert(test_osg_makes == makes && did[OWN_SNAP_GLIDE_NONE] == none + 3 && !did[OWN_SNAP_GLIDE_IN_DOCK]);
+    /* THE CURE: it slows down here, too, once */
+    own_snap_dock_wrecks_want = 1;
+    own_snap_glides_make(t);
+    own_snap_glides_make(t);
+    assert(test_osg_makes == makes + 1 && did[OWN_SNAP_GLIDE_NONE] == none + 3 && did[OWN_SNAP_GLIDE_IN_DOCK] == 1 &&
+           did[OWN_SNAP_GLIDE_WRECK] == wrecks + 1 &&
+           own_snap_moved_by(ship) == X4_RVA_LINEAR_DECELERATION_CONTROLLER_VTABLE);
+    own_snap_dock_wrecks_want = -1;
+    memcpy(ship + X4_OFF_COMPONENT_CREATION_MODE, &lives, 4);
+    memcpy(ship + OWN_SNAP_DRIFT_STATE, &lives, 4);
+    memcpy(up, up_was, 8);
+}
 static void test_own_snap_glides(void) {
     static __attribute__((aligned(16))) unsigned char owners[0xc0], docks[0xc0];
     unsigned char *const ship = test_osw[5].o, *const theirs = owners, *const here = docks, *zone = NULL;
@@ -3839,6 +3888,7 @@ static void test_own_snap_glides(void) {
     assert(test_osg_makes == 6 && test_osg_did_all(3, 2, 4) &&
            own_snap_moved_by(ship) == X4_RVA_STATIC_MOVEMENT_CONTROLLER_VTABLE);
     test_osg_out(ship, zone, docks);
+    test_osg_in_dock(&t, &pose, ship, docks);
     /* X4's code is not here: nothing is called */
     assert(!own_snap_glide_by_x4(ship, 0x31, pose.kind, NULL));
     world_class_count = classes;
@@ -5647,7 +5697,7 @@ static struct {
     uint64_t all[2], lists[OWN_SNAP_TOW_KIND][3], end[2], node[5], other[4];
     unsigned char controller[0xd0];
     unsigned begun, ended, stopped, claimed, emptied, unposted[2], posted[2];
-    unsigned is_rock, is_crate, held, took, taken;
+    unsigned is_rock, is_crate, held, took, taken, cut;
     uint64_t *waits; /* the count of what waits for the thing: X4 sets its end anew when a tow ends */
     uint64_t *ends;  /* and the moment of it */
     double due[2];
@@ -5666,7 +5716,23 @@ static void test_hold_does(unsigned char *ship, unsigned char *rock, uint64_t ke
     memcpy(rock + OWN_SNAP_PARENT_OFFSET, &ship, 8);
     test_tow.held++;
 }
+static void test_tow_cut(unsigned char *ship, unsigned char *end, uint64_t key) {
+    assert(ship == test_osw[5].o && key == 0x31 && end == (unsigned char *)test_tow.node + 0x10);
+    test_tow.end[0] = (uintptr_t)test_tow.end;
+    test_tow.cut++;
+}
+static void test_tow_stays(unsigned char *ship, unsigned char *end, uint64_t key) {
+    (void)ship;
+    (void)end;
+    (void)key;
+    test_tow.cut++;
+}
 static void test_tow_does(unsigned char *ship, unsigned char *thing, uint64_t key) {
+    if (ship == test_osw[7].o) { /* stands for a second ship: its rope is no matter here */
+        assert(key == 0x40 && thing == test_osw[8].o);
+        test_tow.begun++;
+        return;
+    }
     assert(ship == test_osw[5].o && key == 0x31 && (!thing || thing == test_osw[8].o));
     test_tow.end[0] = thing ? (uintptr_t)test_tow.node : (uintptr_t)test_tow.end;
     test_tow.begun += thing != NULL;
@@ -5753,6 +5819,7 @@ static void test_own_snap_tows(void) {
     assert(!own_snap_tow_guns(ship));
     kinds[6][1] = (uintptr_t)(guns + 2);
     own_snap_tow_does = test_tow_does;
+    own_snap_tow_cut = test_tow_cut;
     assert(own_snap_drives_tell(&t, NULL, 2, OWN_SNAP_TOWS, out) == 1);
     memcpy(&told, &out[0], sizeof(told));
     assert(told.key == 0x31 && told.mark == OWN_SNAP_TOW_MARK && !told.thing && !told.goes);
@@ -5989,6 +6056,72 @@ static void test_own_snap_tows(void) {
     memcpy(thing + 0x20, &was, 8);
     test_tow.waits = NULL;
     own_snap_tows_undone = 0;
+    const uint64_t second = 0x999;
+    /* THE FAULT (row 646, a round of 0.29.9.5): a second ship took the thing from the first one at their owner, and the first one
+     * kept its rope here. X4 sends what is on a ship's first rope after it, and the new load stayed behind */
+    for (int is_on = 0; is_on <= 1; is_on++) {
+        own_snap_old_want = is_on;
+        test_tow.begun = test_tow.ended = test_tow.cut = 0;
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        memcpy(thing + OWN_SNAP_PARENT_OFFSET, other, 8);
+        memcpy(&r, &told, sizeof(r));
+        r.key = 0x40;
+        r.thing = 0x41;
+        own_snap_tows_put(&r, 1, NULL);
+        assert(test_tow.begun == 1 && test_tow.ended == (unsigned)is_on && !test_tow.cut);
+        assert(own_snap_tow_of(ship) == (is_on ? NULL : thing));
+        memcpy(thing + OWN_SNAP_PARENT_OFFSET, zone, 8);
+        /* and so it stands when something else moves the thing: the next record of the ship, by which it tows nothing or the same
+         * thing anew, cuts the old rope, and leaves one that holds */
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        memcpy(controller, &drifts, 8);
+        own_snap_tows_put(&told, 1, test_osw[3].o); /* another sector's turn leaves it alone */
+        assert(!test_tow.cut);
+        own_snap_tows_put(&told, 1, NULL);
+        assert(test_tow.cut == (unsigned)is_on && test_tow.ended == (unsigned)is_on);
+        assert((test_tow.end[0] == (uintptr_t)test_tow.end) == (is_on != 0));
+        /* a save can bring it to its owner, too, which cuts it when it tells of the ship: when another ship has the thing. One
+         * that something else moves may be a good rope's (LEAD) */
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        test_tow.cut = 0;
+        (void)own_snap_drives_tell(&t, NULL, 2, OWN_SNAP_TOWS, out);
+        assert(!test_tow.cut);
+        memcpy(controller, &tows, 8);
+        memcpy(controller + OWN_SNAP_TOW_BY, &second, 8);
+        (void)own_snap_drives_tell(&t, NULL, 2, OWN_SNAP_TOWS, out);
+        assert(test_tow.cut == (unsigned)is_on);
+        /* and when the ship has another load: the new rope is behind the old one */
+        static unsigned char old[0x430];
+        uint64_t last[5] = {(uintptr_t)test_tow.end, 0, 0, 0, (uintptr_t)test_tow.other}, whose[4] = {0, 0, 0, (uintptr_t)old};
+        memcpy(controller + OWN_SNAP_TOW_BY, &by, 8);
+        test_tow.node[0] = (uintptr_t)last;
+        test_tow.node[OWN_SNAP_TOW_OTHER / 8u] = (uintptr_t)whose;
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        test_tow.cut = 0;
+        assert(own_snap_tow_of(ship) == thing);
+        (void)own_snap_drives_tell(&t, NULL, 2, OWN_SNAP_TOWS, out);
+        assert(test_tow.cut == (unsigned)is_on);
+        /* so the old one goes before a second ship's rope ends the good one, for X4 ends a ship's first (share-audit) */
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        test_tow.cut = test_tow.ended = 0;
+        own_snap_tow_gives_way(test_osw[7].o, thing);
+        assert(test_tow.cut == (unsigned)is_on && test_tow.ended == (unsigned)is_on);
+        test_tow.node[0] = (uintptr_t)test_tow.end;
+        test_tow.node[OWN_SNAP_TOW_OTHER / 8u] = (uintptr_t)test_tow.other;
+        test_tow.end[0] = (uintptr_t)test_tow.node;
+        r.key = 0x31;
+        own_snap_tows_put(&r, 1, NULL);
+        assert(test_tow.cut == (unsigned)is_on && test_tow.begun == 1 && own_snap_tow_of(ship) == thing);
+    }
+    /* what X4 does not cut is asked of it once a record */
+    own_snap_tow_cut = test_tow_stays;
+    test_tow.cut = 0;
+    memcpy(controller, &drifts, 8);
+    own_snap_tows_put(&told, 1, NULL);
+    assert(test_tow.cut == 1);
+    memcpy(controller, &tows, 8);
+    test_tow.end[0] = (uintptr_t)test_tow.end;
+    own_snap_old_want = -1;
     /* THE FAULT (s76-long): only the ship itself crossed, and what it tows came 21 steps later. It is among the objects of the
      * ship, behind its own, and those that have no room are counted all the same; and its zone is told */
     uint64_t under_ship[4] = {0};
@@ -6032,6 +6165,7 @@ static void test_own_snap_tows(void) {
     own_snap_tows_taken = taken;
     own_snap_tows_none = none;
     own_snap_tow_does = own_snap_tow_does_native;
+    own_snap_tow_cut = own_snap_tow_cut_native;
     own_snap_drive_now = own_snap_now;
     own_snap_drive_class = own_snap_is_class;
     join_evqt_type = type;
@@ -6447,6 +6581,10 @@ static void test_own_snap_sums(void) {
     char is[OWN_SNAP_BENDS_ROOM], changed[OWN_SNAP_BENDS_ROOM];
     own_snap_bends_columns(pieces, 2, bend, 1, is);
     assert(!strncmp(is, "2.1/", 4) && strlen(is) == 4 + OWN_SNAP_BENDS_PIECE + 1 + OWN_SNAP_BENDS_BEND);
+    /* but what X4 never writes of a piece is in none */
+    memset(pieces[1].entry + OWN_SNAP_BENDS_SET, 0xcd, sizeof(pieces[1].entry) - OWN_SNAP_BENDS_SET);
+    own_snap_bends_columns(pieces, 2, bend, 1, changed);
+    assert(!strcmp(is, changed));
     unsigned char *const bytes[3] = {pieces[1].entry + 0x18, pieces[1].spline + 0x18, bend[0].data + 0x18};
     const size_t column[3] = {4 + 3, 4 + 10 + 3, 4 + OWN_SNAP_BENDS_PIECE + 1 + 3};
     for (unsigned what = 0; what < 3; what++) {

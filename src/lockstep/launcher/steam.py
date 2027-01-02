@@ -17,12 +17,13 @@ import re
 import sys
 
 from . import shop, wineplat
+from .modname import MOD_NAME
 
 KEY = r'Software\Valve\Steam\ActiveProcess'
 APP_ID = '392160'
 YES, REFUSED, GONE = 'yes', 'refused', 'gone'   # reach(): what X4 will find
 LAYERS = r'Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
-NOT_HERE = ('Steam runs, but not yet for this Windows user. Wait until it shows your library, then start X4 Online again. If '
+NOT_HERE = (f'Steam runs, but not yet for this Windows user. Wait until it shows your library, then start {MOD_NAME} again. If '
             'another Windows user of this PC started it: close it there and start it here.')
 
 
@@ -88,7 +89,7 @@ def always_admin():
 def refused_words(pid):
     from . import steamwhy   # it reads this module
     level = (steamwhy.tried(steamwhy.token, pid) or (None,))[0]
-    return steamwhy.refused(level, always_admin(), 'start X4 Online again')
+    return steamwhy.refused(level, always_admin(), f'start {MOD_NAME} again')
 
 
 def closed_to_us():

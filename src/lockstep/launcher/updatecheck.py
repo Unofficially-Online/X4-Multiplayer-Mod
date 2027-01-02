@@ -26,6 +26,8 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+from . import roots
+
 REPO = 'Unofficially-Online/Silvers-Multiplayer-Mod'
 # Its names until 1 January 2027. GitHub leads from them to the new one, and an answer may still name one of them.
 OLD_REPOS = ('Unofficially-Online/X4-Multiplayer-Mod', 'Unofficially-Online/X4-Online')
@@ -43,7 +45,8 @@ MAX_RESPONSE_BYTES = 262144
 USER_AGENT = 'X4-Online-Launcher'
 
 _VERSION_RE = re.compile(
-    r'^(?:X4\s+Online\s+)?v?(\d+(?:\.\d+){1,4})(?:[-.]([A-Za-z0-9][A-Za-z0-9.\-]*))?$',
+    r"^(?:(?:Silver's\s+Multiplayer\s+Mod|X4\s+Online)\s+)?"   # a label may begin with the mod's name, or the one it had
+    r'v?(\d+(?:\.\d+){1,4})(?:[-.]([A-Za-z0-9][A-Za-z0-9.\-]*))?$',
     re.IGNORECASE,
 )
 _PRE_TOKEN_RE = re.compile(r'\d+|[A-Za-z]+')
@@ -199,7 +202,7 @@ def fetch_github_json(url: str, timeout_s: float = TIMEOUT_S):
             'User-Agent': USER_AGENT,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    with roots.urlopen(req, timeout=timeout_s) as resp:
         raw = resp.read(MAX_RESPONSE_BYTES)
     return json.loads(raw.decode('utf-8', errors='replace'))
 

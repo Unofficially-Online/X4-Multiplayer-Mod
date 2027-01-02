@@ -17,6 +17,7 @@ import sys
 import time
 
 from . import game, netcli, netplay, serverkeep, serverplaces, session, shop
+from .modname import MOD_NAME
 
 LANE, PORT = 7, 47020
 SETTINGS, PAGE, LOG, RUNNING, PLACES = 'start.json', 'page.lua', 'window.log', 'running.json', 'places.json'   # below .local/server
@@ -108,7 +109,7 @@ def questions(old, ask=input, say=print):
                   lambda t: t if 0 < len(t.encode('utf-8')) <= 40 and '|' not in t and t.isprintable() else None)
     public = answer(ask, 'Who may join: "code" (only who has the join code) or "all" (it stands in the public list)',
                     'all' if old.get('public') else 'code', lambda t: {'code': False, 'all': True}.get(t.lower()))
-    say('X4 Online sends a report with its logs when something goes wrong and at each game\'s end, as on a player\'s PC.')
+    say(f"{MOD_NAME} sends a report with its logs when something goes wrong and at each game's end, as on a player's PC.")
     reports = answer(ask, 'Send them (yes or no)', 'no' if old.get('reports') is False else 'yes',
                      lambda t: {'yes': True, 'no': False}.get(t.lower()))
     return {'game': str(where), 'friends': friends, 'own': own, 'mods': picked, 'name': name, 'public': public, 'reports': reports}

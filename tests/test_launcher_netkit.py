@@ -156,7 +156,7 @@ class JoinerFiles(unittest.TestCase):
         self.assertEqual(command[command.index('--snapshot') + 1], str((self.joined / 'session-save.xml.gz').resolve()))
         self.assertEqual([command[i + 1] for i, part in enumerate(command) if part == '--set'], fakes.SAFE_SETS)
         self.assertEqual(command[command.index('--players') + 1], '2')
-        self.assertEqual(command[command.index('--save-every') + 1], '10.0')
+        self.assertEqual(command[command.index('--save-every') + 1], '20.0')
         self.assertNotIn('--open', command)
         session_json = Path(command[command.index('--session') + 1])
         self.assertEqual(json.loads(session_json.read_text())['fixture'], ['1' * 16] * 12)
@@ -164,6 +164,10 @@ class JoinerFiles(unittest.TestCase):
         self.assertEqual(files.overlay, self.joined / 'overlay')
         again = netkit.joined_session(kit, self.joined, recipe, log=lambda text: None, run=fakes.fake_build(calls))
         self.assertEqual((len(calls), again.overlay), (1, files.overlay))   # built once: the next game reuses it
+        kit.release_info = dict(kit.release_info, release='99.0.0')   # a hotfix with the same gate DLL: its own scripts
+        for _ in range(2):
+            netkit.joined_session(kit, self.joined, recipe, log=lambda text: None, run=fakes.fake_build(calls))
+        self.assertEqual(len(calls), 2)
 
     def test_a_failed_build_says_so(self):
         kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))

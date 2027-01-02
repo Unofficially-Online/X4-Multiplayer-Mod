@@ -1822,6 +1822,8 @@ static const x4_function x4_fn_object_make_spaces_known = {0x6df090u, 0x0u, "", 
 #define X4_OFF_OBJECT_TRUE_OWNER 0x348u /* audited: the owner faction */
 #define X4_OFF_OBJECT_COVER 0x350u /* checked: Object +0x350: the cover owner (true owner +0x348) */
 #define X4_OFF_OBJECT_LIVE_VIEW 0x3c8u /* checked: live view flag; player view +0x3c9 */
+/* unverified: the set of the factions that know it: slot 755 asks it for one of them (0x6d3d50) */
+#define X4_OFF_OBJECT_KNOWN_TO 0x2e8u
 #define X4_OFF_OBJECT_INFLUENCES 0x3d8u /* checked: the object InfluenceList (comment only) */
 #define X4_OFF_OBJECT_SPAWN_SOURCE 0x3e0u /* checked: the RegionSpawnSource the object was spawned from */
 #define X4_RVA_OBJECT_VTABLE 0x2b36658u /* checked: vtable of U::Object */
@@ -10513,6 +10515,10 @@ static const x4_function x4_fn_station_work_out_size = {0x8013f0u, 0x0u, "", "st
 static const x4_function x4_fn_station_hack_module = {0x443850u, 0x0u, "", "station.hack_module"};
 /* unverified: U::Station vfunc 662: the bounds getter (lea rax,[rcx+0xc90]) */
 #define X4_RVA_STATION_GET_BOUNDS 0x7eb460u
+/* unverified: (station): slot 1001 of it: X4 keeps a snapshot of it, made as it left the live view (its time is at +0xb68) */
+#define X4_RVA_STATION_HAS_SNAPSHOT 0x7eb410u
+/* unverified: whether it has a snapshot: slot 799 (is it shown on the map) asks that of a station before the live view */
+#define X4_SLOT_STATION_HAS_SNAPSHOT 1001u
 #define X4_STATION_BOUNDS_SIZE 0x24u /* unverified: a bounding struct: centre, extents, radius */
 #define X4_OFF_STATION_BOUNDS_FOURTH 0xc60u /* checked: a bounding struct */
 #define X4_OFF_STATION_BOUNDS 0xc90u /* checked: the bounding struct the getter returns */
@@ -20476,6 +20482,8 @@ static inline int x4_object_is_handle(x4_object handle) {
 #define x4_object_read_cover_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_OBJECT_COVER, (out), (size))
 #define x4_object_read_live_view(handle, out, size) ((void)sizeof(x4_object_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_OBJECT_LIVE_VIEW), (out), (size)))
 #define x4_object_read_live_view_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_OBJECT_LIVE_VIEW, (out), (size))
+#define x4_object_read_known_to(handle, out, size) ((void)sizeof(x4_object_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_OBJECT_KNOWN_TO), (out), (size)))
+#define x4_object_read_known_to_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_OBJECT_KNOWN_TO, (out), (size))
 #define x4_object_read_influences(handle, out, size) ((void)sizeof(x4_object_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_OBJECT_INFLUENCES), (out), (size)))
 #define x4_object_read_influences_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_OBJECT_INFLUENCES, (out), (size))
 #define x4_object_read_spawn_source(handle, out, size) ((void)sizeof(x4_object_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_OBJECT_SPAWN_SOURCE), (out), (size)))

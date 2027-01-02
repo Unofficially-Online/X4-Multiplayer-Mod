@@ -106,9 +106,9 @@ class DiscordRpcFramingAndPrivacy(unittest.TestCase):
         serialized = json.dumps(act)
         self.assertNotIn('192.168.1.42', serialized)
         self.assertNotIn(raw_secret, serialized)
-        self.assertEqual(act['details'], "Playing Silver's X4 MP Mod · Own Companies")
+        self.assertEqual(act['details'], "Silver's Multiplayer Mod · Own Companies")   # Discord writes 'Playing' above it
         self.assertEqual(act['state'], 'Own Companies · In Sync')
-        self.assertEqual(act['assets']['large_text'], "Silver's X4 MP Mod")
+        self.assertEqual(act['assets']['large_text'], "Silver's Multiplayer Mod")
         self.assertEqual(act['party']['size'], [3, 4])
         self.assertEqual(act['timestamps']['start'], 1700000000)
 
@@ -186,7 +186,7 @@ class DiscordPresenceLifecycle(unittest.TestCase):
         # 2. Loading (phase change fires immediately even within 5 s)
         now[0] += 1.0
         self.assertTrue(client.update('loading', connected=2, max_players=4, session_id='secret-token-1'))
-        self.assertEqual(sent[-1][1]['args']['activity']['details'], "Silver's X4 MP Mod")
+        self.assertEqual(sent[-1][1]['args']['activity']['details'], "Silver's Multiplayer Mod")
         self.assertEqual(sent[-1][1]['args']['activity']['state'], 'Loading Shared Universe')
 
         # 3. Playing (Co-op, sets start timestamp + live sector & activity)
@@ -194,9 +194,9 @@ class DiscordPresenceLifecycle(unittest.TestCase):
         wall[0] = 1700000123.0
         self.assertTrue(client.update('playing', company='shared', connected=2, max_players=4, session_id='secret-token-1'))
         act_play = sent[-1][1]['args']['activity']
-        self.assertEqual(act_play['details'], "Playing Silver's X4 MP Mod · Co-op")
+        self.assertEqual(act_play['details'], "Silver's Multiplayer Mod · Co-op")
         self.assertEqual(act_play['state'], 'Co-op · In Sync')
-        self.assertEqual(act_play['assets']['large_text'], "Silver's X4 MP Mod")
+        self.assertEqual(act_play['assets']['large_text'], "Silver's Multiplayer Mod")
         self.assertEqual(act_play['timestamps']['start'], 1700000123)
 
         # 3b. Live activity + sector update while playing (after 5 s rate limit)
@@ -213,7 +213,7 @@ class DiscordPresenceLifecycle(unittest.TestCase):
         # 4. Resyncing
         now[0] += 1.0
         self.assertTrue(client.update('resyncing', connected=2, max_players=4, session_id='secret-token-1'))
-        self.assertEqual(sent[-1][1]['args']['activity']['details'], "Silver's X4 MP Mod")
+        self.assertEqual(sent[-1][1]['args']['activity']['details'], "Silver's Multiplayer Mod")
         self.assertEqual(sent[-1][1]['args']['activity']['state'], 'Resyncing Session')
 
         # 5. Clear sends empty SET_ACTIVITY + OP_CLOSE and closes transport
@@ -318,7 +318,7 @@ class SteamRichPresenceLua(unittest.TestCase):
           function GetCurTime() return 100.0 end
           X4LAN_SYNCVIEW.start{
             cfg = {native_gate_tick_hz = 30, token = 'secret_raw_token_999', company = 'shared'},
-            gate = gate, slot = 1, clients = 3, release = 'X4 Online 0.25'
+            gate = gate, slot = 1, clients = 3, release = "Silver's Multiplayer Mod 0.25"
           }
         ''')
         self.g = lua.globals()
@@ -334,7 +334,7 @@ class SteamRichPresenceLua(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(len(calls), 1)
         # 2 active digests out of 3 clients, fallback without live player globals
-        self.assertEqual(calls[0].status, "Silver's X4 MP Mod · Co-op · In Sync (2/3)")
+        self.assertEqual(calls[0].status, "Silver's Multiplayer Mod · Co-op · In Sync (2/3)")
         self.assertTrue(str(calls[0].group_id).startswith('x4_'))
         self.assertNotIn('secret_raw_token', str(calls[0].group_id))
         self.assertEqual(calls[0].group_size, 3)
@@ -354,7 +354,7 @@ class SteamRichPresenceLua(unittest.TestCase):
         self.g.clock = 17.0
         self.M.update()
         self.assertEqual(len(self.calls()), 3)
-        self.assertEqual(self.calls()[-1].status, "Silver's X4 MP Mod · Loading Shared Universe")
+        self.assertEqual(self.calls()[-1].status, "Silver's Multiplayer Mod · Loading Shared Universe")
 
         # Clear hook calls gate.steam_rich_presence_clear()
         self.assertTrue(self.M.steam_clear())

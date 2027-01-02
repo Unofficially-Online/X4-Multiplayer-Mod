@@ -88,6 +88,16 @@ static void test_fit_left_window(void) {
     }
     const unsigned turns = test_fit_rows(rows, sizeof(rows));
     assert(turns >= 1 && turns <= 3 && strstr(rows, " code=-1000001004 "));
+    /* It fits, and turns again a second later for good: the row comes when the ten seconds are over, not a minute later. */
+    test_fit.ask = PICTURE_SUBOPTIMAL;
+    picture_fit.turned = now;
+    picture_fit.state = picture_fit.said = PICTURE_FIT_YES;
+    test_fit_picture(&now, 1000);
+    assert(!test_fit_rows(rows, sizeof(rows)) && picture_fit.state == PICTURE_FIT_NO);
+    test_fit_picture(&now, PICTURE_FIT_TURN_MS);
+    test_fit_picture(&now, 20);
+    assert(test_fit_rows(rows, sizeof(rows)) == 1 && strstr(rows, "at=answer ") && strstr(rows, " answer=no_longer_fits "));
+    test_fit.ask = 0;
     /* Nobody reads: the newest eight stay, the others are counted. */
     for (unsigned i = 0; i < 20; i++) {
         picture_fit_before(now);

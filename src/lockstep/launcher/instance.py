@@ -10,6 +10,8 @@ import ctypes
 import time
 from ctypes import wintypes
 
+from .modname import MOD_NAME
+
 MUTEX_NAME = 'EGOSOFT_X4_INSTANCE'
 SystemExtendedHandleInformation = 64
 ObjectNameInformation, ObjectTypeInformation = 1, 2
@@ -73,7 +75,7 @@ def release_instance_mutex(pid):
     if not process:
         code = ctypes.get_last_error()   # 5: an X4 that Steam started has Steam's rights (steamwhy)
         raise OSError(f'cannot open process {pid}: {code}' +
-                      (' (denied: it has more rights than X4 Online)' if code == 5 else ''))
+                      (f' (denied: it has more rights than {MOD_NAME})' if code == 5 else ''))
     me, closed = kernel32.GetCurrentProcess(), 0
     try:
         for value in _handles(ntdll, pid):

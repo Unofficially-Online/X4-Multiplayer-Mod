@@ -9,6 +9,8 @@ not back yet; every PC, its own load."""
 import threading
 import time
 
+from . import joinwords
+
 TICK_S = 2.0   # the line's seconds are written again this often during one long call (an upload); the page needs <= 5 s
 
 HOST_SAVING = 'The host is saving the game'
@@ -61,14 +63,14 @@ def round_after(config):
 
 
 def line(words, seconds=None, on=True):
-    """The page's line: 'Resync: <words> (<n> s since the Resync).', or None when no resync runs (seconds None and none
-    running) or on is False: the caller shows its own words then."""
+    """The page's line: 'Resync: <words> (<n> s since the Resync).', for a friend who joins 'Hotjoin: <words> (<n> s so far).', or
+    None when no resync runs (seconds None and none running) or on is False: the caller shows its own words then."""
     if not on:
         return None
     seconds = since() if seconds is None else seconds
     if seconds is None:
         return None
-    return f'Resync: {words} ({int(seconds)} s since the Resync).'
+    return f'{joinwords.word()}: {words} ({int(seconds)} s {"so far" if joinwords.hot() else "since the Resync"}).'
 
 
 def with_line(words, *lines, seconds=None, on=True):

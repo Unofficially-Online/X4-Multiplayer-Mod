@@ -5,8 +5,8 @@ use std::{boxed::Box, vec, vec::Vec};
 use x4::Address;
 
 use super::stores::{
-    EACH, Thing, Things, each_apart, goes_on, kind_at_home, out_then, read_one, things_in, told, walk,
-    write_one,
+    EACH, Thing, Things, each_apart, goes_on, kind_at_home, nobodys, out_then, read_one, things_in, told,
+    walk, write_one,
 };
 use super::values::Reader;
 
@@ -100,6 +100,12 @@ fn drones_in_a_scripts_traffic_come_back_by_themselves() {
     // Five are out here, three of them in such traffic; two of the others are told to be out, or none, or more.
     assert_eq!([2, 0, 6].map(|wanted| out_then(5, 2, wanted)), [5, 3, 9]);
     assert_eq!(out_then(4, 4, 1), 1);
+}
+
+/// A ship whose cutting part has no drones and that has 24 out (row 628): those in no traffic that builds are nobody's.
+#[test]
+fn drones_out_for_nothing_are_nobodys() {
+    assert_eq!([(24, 0), (24, 6), (6, 6), (0, 3)].map(|(out, build)| nobodys(out, build)), [24, 18, 0, 0]);
 }
 
 /// THE FAULT (row 575): a ship counts its carriers as empty ones, and the one that flies to fetch a crate is another kind. Asked for that

@@ -212,6 +212,20 @@ class Md(unittest.TestCase):
         self.assertIn('not player.encyclopedia.researchables.{$Item}.exists', keep)
         self.assertIn('<add_encyclopedia_entry type="researchables" item="$Item"/>', keep)
 
+    def test_the_pages_tab_comes_back_to_a_world_that_lost_its_value(self):
+        # The value X4's story sets and the page's tab asks for, in the book of the player whose own story is that far.
+        core = (ROOT / 'tools' / 'dev' / 'native_gate_ui_build_core.lua').read_text(encoding='utf-8')
+        self.assertIn(f"K.RESEARCH_MARK='{ru.OPEN_MARK}'", core)
+        for k in ru.SLOTS:
+            cue = ET.fromstring(ru.slot_md(k)).find(".//cue[@name='Mark']")
+            self.assertEqual(cue.find('conditions/check_value').get('value'),
+                             f'@global.$X4LAN_Players.{{{k}}} == player.entity and '
+                             f'@md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch.state == cuestate.complete and '
+                             'not @player.entity.$x4ep1_hq_research_unlocked')
+            self.assertEqual([(e.get('name'), e.get('exact')) for e in cue.iter('set_value')],
+                             [('player.entity.$x4ep1_hq_research_unlocked', 'true')])
+        self.assertNotIn('"Mark"', ru.world_md())       # X4 keeps its own player's book
+
     def test_world_research_x4_takes_back_leaves_every_company(self):
         """X4LAN_ResearchP1 (X4's player's frames) writes what X4's player knows and has researched of WORLD; slot k's Forget
         takes out of its own list what X4's player no longer knows, and the research when X4's player's library lost it

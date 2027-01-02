@@ -627,11 +627,11 @@ class OptionBPlusTemplateTests(unittest.TestCase):
             self.assertEqual(built.sha256, save_sha)
             self.assertEqual(built.recipe['session']['late_slots'], [2, 3])
             self.assertNotIn('continue', built.recipe['session'])
-            # The autosave: every 15 minutes, with open places too (off there until 27 Dec); a native Linux host has none
+            # The autosave: every 20 minutes, with open places too (off there until 27 Dec); a native Linux host has none
             # (build_play_overlay refuses an interval there).
             (kit.root / 'native/libx4lan_gate_64.so').write_bytes(b'a native Linux gate')
-            for opened, rejoin, linux, minutes in (((), False, False, 15), ((2, 3), False, False, 15), ((), True, False, 15),
-                                                   ((3,), True, False, 15), ((2, 3), False, True, 0), ((), False, True, 0)):
+            for opened, rejoin, linux, minutes in (((), False, False, 20), ((2, 3), False, False, 20), ((), True, False, 20),
+                                                   ((3,), True, False, 20), ((2, 3), False, True, 0), ((), False, True, 0)):
                 with self.subTest(opened=opened, rejoin=rejoin, linux=linux), \
                         mock.patch.object(linuxplat, 'is_native_linux', lambda environ=None: linux):
                     builds.clear()

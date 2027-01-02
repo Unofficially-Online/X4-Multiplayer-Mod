@@ -30,9 +30,17 @@
      SO A TAKE-OFF THAT ONLY STOOD WAITING ENDS WITH ITS CAPTAIN: the ship stays in its dock, and whoever sat down takes off
      when they want to (row 603). X4's script lets a ship go when it is broken off in a dock with the player in it: that is
      meant for a take-off under way. In X4 alone the captain is gone before its player sits; here the first click does both
-     in one step since 29 December (docs/native/history/pilot_helm.md). GUESS, not measured: that this is the way the owner's
-     ship went up (UNDOCK_BROKEN_OFF with one above 0; UNDOCK_STEERED would be the other way, which this does not close).
-     native_gate_waits_end=false: as before. -->
+     in one step since 29 December (docs/native/history/pilot_helm.md). MEASURED (sit603-0595w24, the first sit-down): broken
+     off 66 steps behind the click, docked, and X4 would have let it go; it stayed.
+
+     AND A CAPTAIN WHO STILL STANDS THERE WHILE A PLAYER STEERS GOES ON WAITING, for player 1, too. He hears that he is to
+     leave only when he is done with what he does at his post. MEASURED (the same game, the second sit-down): he was there
+     for 20 s, the player sat down, and 218 steps later the half minute was over and he took off with the player in the
+     seat (UNDOCK_STEERED); he left 150 steps behind that. So whoever steers the ship counts as one on board who may want to
+     stay, and behind each of the two waits the script asks once more instead of going on, until he leaves or the player
+     gets up (UNDOCK_HOLDS, a row each time). Only for the ship's own captain: what undocks for a player in the seat is X4's
+     computer, which has no ship assigned.
+     native_gate_waits_end=false: both as before. -->
 <diff>
  <replace sel="/aiscript/attention/actions/do_if[3]/@value">$x4lan_who or $x4lan_aboard.count or (not player.occupiedship and $thisship.dock and not $thisship.isunit and not $thisship.islasertower and not $thisship.dock.isventureronly)</replace>
  <replace sel="/aiscript/attention/actions/do_if[3]/do_if[1]/@value">$x4lan_who or (not player.occupiedship and @$releasesignal.{1} and ($thisship != player.container) and not $skipwait and $thisship.isplayerowned and not $thisship.iscapitalship and not $thisship.commander)</replace>
@@ -67,7 +75,7 @@
   </do_if>
  </add>
  <replace sel="/aiscript/attention/actions/do_if[3]/do_if[2]/@value">not $skipwait and (($thisship == player.ship and not player.occupiedship) or $x4lan_aboard.count)</replace>
- <replace sel="/aiscript/attention/actions/do_if[3]/do_if[2]/run_script/param[2]/@value">if $thisship == player.ship then 10s else -1000h</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[2]/run_script/param[2]/@value">if $thisship == player.ship and $thisship != player.occupiedship then 10s else -1000h</replace>
  <add sel="/aiscript/attention/actions/do_if[3]/do_if[2]/wait/interrupt/conditions/check_any">
   <check_all>
    <event_object_signalled object="player.galaxy" param="'x4lan_player_moved'"/>
@@ -95,6 +103,13 @@
   </do_if>
  </add>
  <replace sel="/aiscript/on_abort/do_if[@value='$thisship.dock']/do_if/@value">$thisship == player.occupiedship and (not $x4lan_stands? or @global.$X4LAN_WaitsStay)</replace>
+ <add sel="/aiscript/attention/actions/do_if[3]" pos="after">
+  <do_if value="($x4lan_aboard.count or $skipwait) and not @global.$X4LAN_WaitsStay and global.$X4LAN_Players? and $thisship.dock and this.assignedcontrolled == $thisship and [@global.$X4LAN_Players.{1}.controlled, @global.$X4LAN_Players.{2}.controlled, @global.$X4LAN_Players.{3}.controlled, @global.$X4LAN_Players.{4}.controlled, @global.$X4LAN_Players.{5}.controlled, @global.$X4LAN_Players.{6}.controlled, @global.$X4LAN_Players.{7}.controlled, @global.$X4LAN_Players.{8}.controlled].indexof.{$thisship}">
+   <debug_text text="'[X4LAN] UNDOCK_HOLDS ship=%s skipwait=%s time=%s'.[$thisship.idcode, $skipwait, player.age]"/>
+   <set_value name="$skipwait" exact="false"/>
+   <resume label="start"/>
+  </do_if>
+ </add>
  <!-- Last: what is put in front of X4's block moves its number on by one. -->
  <add sel="/aiscript/attention/actions/do_if[3]" pos="before">
   <remove_value name="$x4lan_stands"/>
@@ -104,8 +119,8 @@
    <do_all exact="global.$X4LAN_Players.count" counter="$x4lan_i">
     <set_value name="$x4lan_e" exact="global.$X4LAN_Players.{$x4lan_i}"/>
     <set_value name="$x4lan_k" exact="if global.$X4LAN_PlayerSlots? then (global.$X4LAN_PlayerSlots.{$x4lan_i})i else $x4lan_i"/>
-    <do_if value="$x4lan_k gt 1 and @$x4lan_e.exists and not @$x4lan_e.controlled.isclass.ship and not @$x4lan_gone.indexof.{$x4lan_e}">
-     <do_if value="$x4lan_e.ship == $thisship">
+    <do_if value="@$x4lan_e.exists and not @$x4lan_gone.indexof.{$x4lan_e} and (($x4lan_k gt 1 and not @$x4lan_e.controlled.isclass.ship) or (@$x4lan_e.controlled == $thisship and this.assignedcontrolled == $thisship and not @global.$X4LAN_WaitsStay))">
+     <do_if value="$x4lan_e.ship == $thisship or @$x4lan_e.controlled == $thisship">
       <append_to_list name="$x4lan_aboard" exact="$x4lan_e"/>
      </do_if>
      <do_elseif value="not $x4lan_who and @$releasesignal.{1} and not $thisship.iscapitalship and not $thisship.commander and global.$X4LAN_Owners.{$x4lan_k} == $thisship.trueowner.id">

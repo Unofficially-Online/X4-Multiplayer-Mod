@@ -144,7 +144,7 @@ START_ROWS = ['header', 'x4lan_lobby_public', 'x4lan_lobby_players', 'x4lan_lobb
               'x4lan_lobby_host', 'header', 'x4lan_lobby_code', 'x4lan_lobby_joincode', 'x4lan_lobby_join',
               'header', 'x4lan_lobby_browse', 'x4lan_lobby_game_none', 'header', 'x4lan_lobby_lan_none']
 LINES = ['header'] * 6 + ['line']
-REPORT_ROWS = ['header', 'x4lan_report_note', 'x4lan_report_names', 'x4lan_report_send']   # Send report
+REPORT_ROWS = ['header', 'x4lan_report_note', 'x4lan_report_send']   # Send report
 HOSTING = ("{stamp = 5, phase = 'hosting', lines = {'Hosting'}, code = 'K7QX-3FNA', public = true, host = true, "
            "can_start = false, network = {mode = 'direct', mapping = 'upnp', public_ip_known = true, ping_ms = 38.4}, "
            "players = {{slot = 1, ready = true, host = true}, {slot = 2, ready = false}}}")
@@ -316,9 +316,9 @@ class Page(unittest.TestCase):
         self.frames(g, 40)
         self.open(g)
         ids = self.ids(g)
-        self.assertEqual(ids[-6:-4], ['header', 'x4lan_lobby_steamplay'])   # then Send report (REPORT_ROWS)
+        self.assertEqual(ids[-5:-3], ['header', 'x4lan_lobby_steamplay'])   # then Send report (REPORT_ROWS)
         switch = self.row(g, 'x4lan_lobby_steamplay')
-        self.assertEqual((switch.name, switch.value), ("Steam's Play starts X4 Online", 'Off'))
+        self.assertEqual((switch.name, switch.value), ("Steam's Play starts Silver's Multiplayer Mod", 'Off'))
         switch.callback()
         self.assertEqual(self.helper_requests(g)[-1], 'STEAMPLAY|1')
         g.helper_state = ("return {stamp = 3, phase = 'idle', lines = {}, "
@@ -380,14 +380,14 @@ class Page(unittest.TestCase):
         self.frames(g, 40)
         self.open(g)
         row = self.row(g, 'x4lan_lobby_x4copy')
-        self.assertEqual((row.name, row.value), ('X4 Online plays your X4 from Steam', 'Use X4 from GOG'))
+        self.assertEqual((row.name, row.value), ('Plays your X4 from Steam', 'Use X4 from GOG'))
         row.callback()
         self.assertEqual(self.helper_requests(g)[-1], 'X4COPY|gog')
         g.helper_state = "return {stamp = 4, phase = 'idle', lines = {}, x4_copy = {now = 'steam', next = 'gog'}}"
         self.frames(g, 40)
         self.open(g)
         row = self.row(g, 'x4lan_lobby_x4copy')
-        self.assertEqual((row.name, row.value), ('X4 Online plays your X4 from GOG from its next start on', 'Use X4 from Steam'))
+        self.assertEqual((row.name, row.value), ('Next start: your X4 from GOG', 'Use X4 from Steam'))
         row.callback()
         self.assertEqual(self.helper_requests(g)[-1], 'X4COPY|steam')
         self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
@@ -548,8 +548,8 @@ class Page(unittest.TestCase):
         self.assertEqual(self.ids(g).count('x4lan_lobby_continue_players'), 1)
         self.assertNotIn('x4lan_lobby_continue_slot', self.ids(g))
         first = self.row(g, 'x4lan_lobby_continue')
-        self.assertEqual(first.name, 'X4 game (Today 12:08): Saved: The_Void, terran1 · Shared company · Player 1, Player 2 · '
-                                     'played 0:18 · saved 2026-12-03 12:08 (The_Void)')   # no table of starts here: the id
+        self.assertEqual(first.name, 'X4 game (Today 12:08 PM): Saved: The_Void, terran1 · Shared company · Player 1, Player 2 · '
+                                     'played 0:18 · saved today 12:08 PM (The_Void)')   # no table of starts here: the id
         # Select game 3 from the compact list -> its checkpoints appear in the single details panel
         self.row(g, 'x4lan_lobby_continue_pick3').callback()
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
@@ -558,13 +558,13 @@ class Page(unittest.TestCase):
         choices, current = picker.value()
         options = [choices[i] for i in range(1, len(choices) + 1)]
         self.assertEqual(current, '0b64f7efb5c9bfa2')
-        self.assertEqual(options[1].text, 'Autosave · 2 players · played 0:10 · 1 Dec 19:22')
+        self.assertEqual(options[1].text, 'Autosave · 2 players · played 0:10 · 1 Dec 7:22 PM')
         self.assertIsNone(options[1].text2)
         picker.callback('x4lan_lobby_continue_save', '6ad259f6f154f860')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         self.open(g)
         self.assertEqual(self.row(g, 'x4lan_lobby_continue_save').value()[1], '6ad259f6f154f860')
-        self.assertIn('played 0:10 · saved 2026-12-01 19:22 (Autosave)', self.row(g, 'x4lan_lobby_continue').name)
+        self.assertIn('played 0:10 · saved 1 Dec 7:22 PM (Autosave)', self.row(g, 'x4lan_lobby_continue').name)
         self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|6ad259f6f154f860|X4 game')
         self.row(g, 'x4lan_lobby_continue_pick1').callback()
@@ -587,15 +587,15 @@ class Page(unittest.TestCase):
         for save in game['list']:
             save.update(names='PlayerOne, Player 2, Player 3', players=3, slot=1)
         game.update(names='PlayerOne, Player 2, Player 3', players=3, slot=1, slots=[
-            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 21:40', 'own': True},
-            {'slot': 2, 'name': 'PlayerTwo', 'when': '1 Dec 10:00', 'own': False},
+            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 9:40 PM', 'own': True},
+            {'slot': 2, 'name': 'PlayerTwo', 'when': '1 Dec 10:00 AM', 'own': False},
             {'slot': 3, 'name': '', 'when': '', 'own': False}])
         fields['player_name'] = {'name': 'PlayerOne', 'source': 'steam', 'from': 'from Steam'}
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
         self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name,
-                         'Player 1: PlayerOne (you), last played today 21:40 · Player 2: PlayerTwo, last played 1 Dec 10:00 · '
+                         'Player 1: PlayerOne (you), last played today 9:40 PM · Player 2: PlayerTwo, last played 1 Dec 10:00 AM · '
                          'Player 3: unknown (an older save)')
         name = self.row(g, 'x4lan_lobby_playername')
         self.assertEqual(name.label.text, 'Your name (from Steam)')

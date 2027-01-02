@@ -21,7 +21,7 @@ import time
 RUNS_FULL = 3        # rounds whose logs and journals stay, the running one included
 FAULTY_FULL = 3      # and of the rounds before them the newest that went wrong
 FAULT = 'server-fault.txt'
-SAVES_KEPT = 12      # saves a game made by itself (an autosave each 15 minutes, one at each common load), of each game,
+SAVES_KEPT = 12      # saves a game made by itself (an autosave each 20 minutes, one at each common load), of each game,
 OLDER = ((3600, 86400), (86400, 7 * 86400))   # and the newest of each hour of the last day, of each day of the last week
 HEAD = 64 << 10      # of X4's log in front of a later round's part
 LARGE = ('client*/engine-output.log', 'native-inputs.jsonl', 'native-barrier.json')

@@ -24,6 +24,13 @@
 //! has is left at X4's first value. An order about a deal the others have not heard of yet comes with the next list. An
 //! order a player gave that ends by itself within `EVERY` steps, while a list is on its way: the others see it until the
 //! queue changes again.
+//! A PLAYER'S OWN SHIP THAT ITS CREW FLIES IS TOLD, TOO, while its player walks about in it or is somewhere else. It was left out: who flies was
+//! asked by `level::pilot_of`, and that names the player whose ship it is, in the chair or not (row 627, where the same question was wrong). So
+//! the others saw the orders of the last hand-over on the map (READING, no game has shown it). Now it is asked of what steers the ship
+//! (`hand_models::flown`). `sown_ol_crew`, the owner's own: lists of such ships that were told, above 0 THE CASE CAME AND THIS STANDS.
+//! `X4MP_CREW_ORDERS=0`, the same on every PC: they are left out, as before.
+//! Beside it: while X4's docking computer flies, a player in the chair has no controls either, and for that time their ship is told as its
+//! crew's: a copy's list becomes the owner's, and nothing else (READING, share-audit).
 //! WHAT IT COSTS (`sown_ol_asked`, the ships that were looked up so far, each PC's own). Most ships belong to no player, and to
 //! find that out X4 is asked for each and its owner is read, two places in memory that are far away. MEASURED (line-late-0526,
 //! the call stacks of 60 s): with all ships of all PCs looked at like that this was a third of the time of all that `turns::go`
@@ -32,22 +39,30 @@
 //! (`doings`), and when it runs all are looked up in the `EVERY` steps from then on (`sown_ol_anew`: how often, each PC's own),
 //! so its orders are told as soon as ever. Not covered: X4 gives a ship to somebody without that action. Then the others see its
 //! orders up to `EVERY` times `ROUNDS` steps later, four seconds.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use x4::c::Opaque;
 use x4::{Address, Cell, Row, gate, lockstep, os};
 
 use super::events::count;
+use super::hand_models::{Flies, flown};
 use super::orders;
 use super::records::{self, Numbers};
 use super::values::{self, Reader};
 use super::{
     Decides, PLAN, built, decides, failed, hushed, leave, level, local, owner_now, pieces, pilot, told,
-    travel,
+    travel, turns,
 };
 use crate::determinism::attention::view_points;
 use crate::players::factions::faction_present;
 
+/// The switch of what a player's own ship does while its crew flies it.
+const CREW_SWITCH: &CStr = c"X4MP_CREW_ORDERS";
+/// See `CREW_SWITCH`.
+static BY_CREW: AtomicBool = AtomicBool::new(true);
+/// Lists of such ships that this PC told.
+static CREW: AtomicU64 = AtomicU64::new(0);
 /// Each ship is looked at every so many steps: half a second.
 pub(super) const EVERY: u64 = 12;
 /// One that is no player's only every so many times.
@@ -205,10 +220,11 @@ pub(super) fn forget() {
     TOLD.forget();
     [
         &LISTS, &UNSENT, &FULL, &DONE, &SUM, &LATE, &AGE, &PUT, &NEWER, &STALE, &ABSENT, &LOST, &PUT_US,
-        &LOOK_US, &ASKED, &ANEW, &ALL_UNTIL,
+        &LOOK_US, &ASKED, &ANEW, &ALL_UNTIL, &CREW,
     ]
     .into_iter()
     .for_each(|own| own.store(0, Relaxed));
+    BY_CREW.store(turns::number(CREW_SWITCH) != Some(0), Relaxed);
 }
 
 /// `ship` belongs to a player.
@@ -216,9 +232,20 @@ fn is_a_players(ship: &Address) -> bool {
     faction_present::is_a_players(Opaque::of_value(ship.value()))
 }
 
+/// The orders of a ship that is flown so are told: no player flies it. `slot`: whose ship it is, 0: nobody's. `by_crew`: one of a
+/// player's that its crew flies is told as well.
+pub(super) fn is_told(flies: Flies, slot: u32, by_crew: bool) -> bool {
+    slot == 0 || by_crew && flies == Flies::Crew
+}
+
+/// See `is_told`: of the live `ship`.
+fn is_no_players(ship: Address) -> bool {
+    is_told(flown(ship), level::pilot_of(ship), BY_CREW.load(Relaxed))
+}
+
 /// Its pilot flies `ship`, no player.
 fn has_its_pilot(ship: &Address) -> bool {
-    level::pilot_of(*ship) == 0 && pilot::of(*ship).is_some()
+    is_no_players(*ship) && pilot::of(*ship).is_some()
 }
 
 /// Every PC after each step.
@@ -251,7 +278,7 @@ pub(super) const fn rounds(tick: u64, all_until: u64) -> u64 {
 /// Tell the queues of some ships of this PC's own sectors that are others than told.
 fn tell(tick: u64) {
     let mut gone_out = [([0; 2], None::<&Known>); EACH];
-    let (mut many, mut used, mut first) = (0, 0, 0);
+    let (mut many, mut used, mut first, mut crews) = (0, 0, 0, 0);
     let has_way = records::free() > SPARE && pieces::small_ones_have_way();
     let is_own = |sector: u64| decides(sector) == Decides::Here;
     let round = [tick / EVERY, rounds(tick, ALL_UNTIL.load(Relaxed))];
@@ -293,6 +320,7 @@ fn tell(tick: u64) {
             first = key;
         }
         used += room.len();
+        crews += u64::from(level::pilot_of(ship) != 0);
         gone_out[many] = (sums, Some(known));
         many += 1;
     }
@@ -310,6 +338,7 @@ fn tell(tick: u64) {
         return count(&UNSENT);
     }
     LISTS.fetch_add(many as u64, Relaxed);
+    CREW.fetch_add(crews, Relaxed);
     for (sums, own) in gone_out[..many].iter().filter_map(|&(sums, own)| Some((sums, own?))) {
         own.went(sums, tick);
     }
@@ -367,7 +396,7 @@ fn put(slot: u32, [key, written, held]: [u64; 3], list: &[u8]) {
     let Some(ship) = leave::here(key).filter(|&ship| pilot::is_ship(ship)) else {
         return count(&ABSENT);
     };
-    if owner_now(local::sector_key(ship.value())) != slot || level::pilot_of(ship) != 0 {
+    if owner_now(local::sector_key(ship.value())) != slot || !is_no_players(ship) {
         return count(&STALE);
     }
     if orders::is_ordered_since(ship, key, written) {
@@ -388,6 +417,7 @@ fn put(slot: u32, [key, written, held]: [u64; 3], list: &[u8]) {
 pub(super) fn latest_fields(row: &mut Row<'_>) {
     row.u64("sown_ol_asked", ASKED.load(Relaxed));
     row.u64("sown_ol_anew", ANEW.load(Relaxed));
+    row.u64("sown_ol_crew", CREW.load(Relaxed));
 }
 
 /// The part of the `PERF_FRESH` row.

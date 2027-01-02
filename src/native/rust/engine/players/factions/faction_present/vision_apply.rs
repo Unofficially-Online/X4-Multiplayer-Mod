@@ -3,10 +3,11 @@
 //! company's "seen at tick" stamp (radar thread; the same contents on every PC); an object entering live view is
 //! known to the companies that see it (SIMULATION-AFFECTING: the main thread's event pass); the live-view test
 //! answers by the local company's stamps only on the UI thread inside a presentation frame, outside any simulation
-//! scope (presentation only). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
+//! scope (presentation only); there X4's snapshot of a station counts, too, only when that company knows the station
+//! (`pictured`). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
 //! Neither table is in a save: a player who joins gets them by `vision_even`.
 use x4::c::Opaque;
-use x4::data::{class_id, component, faction};
+use x4::data::{class_id, component, faction, object};
 use x4::lockstep::mix;
 use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Cell, Ordering};
 
@@ -520,8 +521,13 @@ pub fn credit(object: Opaque, faction_at: Opaque, flag: u8) {
         if !any && own_companies() {
             any = credit_covered_sim(at, player_addr, flag);
         }
-        if any || own_companies() {
-            return; // own companies: a find no company's radar sees or covers is nobody's (never player 1's alone)
+        if any {
+            return;
+        }
+        if own_companies() {
+            // own companies: a find no company's radar sees or covers is nobody's (never player 1's alone)
+            STATE.credited_nobody.fetch_add(1, Ordering::SeqCst);
+            return;
         }
     }
     c_api::set_known_flag(at, Address::new(faction_at.value()), flag);
@@ -737,6 +743,47 @@ pub fn live(object: Opaque) -> u8 {
     u8::from(is_ours)
 }
 
+/// X4's player faction now, NULL unknown.
+fn company_now() -> Address {
+    #[cfg(not(test))]
+    {
+        super::player_faction()
+    }
+    #[cfg(test)]
+    {
+        tests::test_company_now()
+    }
+}
+
+/// A frame of this PC's player in which X4's player faction is their own company, on this thread too: player 1's is that
+/// outside every scope, a later player's while their scope is open. Names are built for that company then.
+fn is_own_view() -> bool {
+    let company = view_company();
+    company == 1 || (company != 0 && c_api::open() != 0)
+}
+
+/// X4's player faction knows `thing`: the question by which X4 builds its name, or "Unknown Station".
+fn is_named(thing: Address) -> bool {
+    asked(Asked::Known);
+    let set = Opaque::of_value(thing.offset(object::proposed::KNOWN_TO).value());
+    let company = company_now();
+    company.is_null()
+        || c_api::known_call(c_api::known_original(), set, Opaque::of_value(company.value())) != 0
+}
+
+/// X4's "has a snapshot" of a station (fpres_pictured; presentation only): in a company's own view one counts only when
+/// that company knows the station; elsewhere, X4's own work above all, X4's answer.
+pub fn pictured(station: Opaque) -> u8 {
+    // X4's map draws a station with a snapshot before it asks for the live view. X4 keeps one for everybody, made as the
+    // station leaves the sight of any company's radar; to a player alone it is always of a station they know.
+    let x4 = c_api::pictured_call(station);
+    if x4 == 0 || !on() || !is_own_view() || is_named(Address::new(station.value())) {
+        return x4;
+    }
+    STATE.view_unnamed.fetch_add(1, Ordering::SeqCst);
+    if STATE.pictures.get() == PICTURES_COUNTED { x4 } else { 0 }
+}
+
 /// With company vision on, the "either" rule of "known to" is off: explored spaces stay per company so
 /// sectors do not leak onto another company's map; when company vision is off, shared knowledge stays on.
 pub fn either_allowed(_set: Opaque) -> bool {
@@ -794,6 +841,7 @@ pub fn clear() {
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()).chain(OWN_KNOWN.iter()) {
         t.store(0, Ordering::SeqCst);
     }
+    STATE.credited_nobody.store(0, Ordering::SeqCst);
     clear_pending();
     hold_to(0);
     COVER_KEY.store(0, Ordering::SeqCst);
@@ -807,16 +855,17 @@ mod tests {
     use core::ffi::c_void;
 
     use x4::c::{Opaque, c_int};
-    use x4::data::{class_id, component};
+    use x4::data::{class_id, component, object};
     use x4::sync::SrwLock;
     use x4::{Address, Cell, Ordering};
 
     use super::{
         COMPANY_FACTION, CREDITED, PENDING_LEN, SEEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
         credit_covered_sim_with, drain_known_with, either_allowed, live, look_anew, look_anew_at, on,
-        out_of_sight_at, pending, place, stamp_at, sum, view_company,
+        out_of_sight_at, pending, pictured, place, stamp_at, sum, view_company,
     };
     use crate::players::factions::faction_present::state::STATE;
+    use crate::players::factions::faction_present::types::{PICTURES_COUNTED, PICTURES_KNOWN};
 
     /// Synthetic canonical-scope flags read by `view_blocked_by_scope()` in Rust unit tests.
     #[derive(Clone, Copy)]
@@ -869,6 +918,33 @@ mod tests {
             || s.faction_view_open != 0
             || s.stock_scope_slot != 0
             || !s.on_ui_thread
+    }
+
+    /// X4's player faction of the unit tests.
+    static TEST_COMPANY: Cell<usize> = Cell::new(0);
+
+    /// Unit-test stand-in of `company_now()`.
+    pub(super) fn test_company_now() -> Address {
+        Address::new(TEST_COMPANY.get())
+    }
+
+    /// X4's answer whether a station has a snapshot.
+    static SNAPSHOT: Cell<u8> = Cell::new(0);
+
+    /// Test "has a snapshot" of a station.
+    extern "C" fn test_pictured(_station: *mut c_void) -> u8 {
+        SNAPSHOT.get()
+    }
+
+    /// The set `test_known` is asked for and the one faction in it.
+    static KNOWS: Cell<(usize, usize)> = Cell::new((0, 0));
+    /// Count of `test_known` calls.
+    static KNOWN_ASKED: Cell<usize> = Cell::new(0);
+
+    /// Test "known to" of one set and one faction.
+    extern "C" fn test_known(set: *mut c_void, faction: *mut c_void) -> u8 {
+        KNOWN_ASKED.set(KNOWN_ASKED.get() + 1);
+        u8::from((set as usize, faction as usize) == KNOWS.get())
     }
 
     /// Count of synthetic `test_live` calls.
@@ -1275,6 +1351,74 @@ mod tests {
             STATE.vision_on.set(was_vision);
             STATE.armed.set(was_armed);
             STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// X4's one snapshot of a station counts in a company's own view when that company knows the station. Without a
+    /// snapshot nobody is asked. X4's own work, one company for all and the switch's 0 have X4's answer.
+    #[test]
+    fn a_snapshot_counts_for_a_company_that_knows_the_station() {
+        const STATION: usize = 0x5000_0000;
+        const OURS: usize = 0x4001_0000;
+        const THEIRS: usize = 0x4002_0000;
+        TEST_LOCK.with_exclusive(|| {
+            let was = [&STATE.vision_on, &STATE.armed, &STATE.discover_on].map(|own| own.is_set());
+            let was_tests = (STATE.pictured_test.get(), STATE.known_test.get());
+            let was_view = (STATE.view_slot.get(), STATE.pictures.get(), TEST_VIEW_SCOPES.get());
+            [&STATE.vision_on, &STATE.armed, &STATE.discover_on].iter().for_each(|own| own.set(true));
+            STATE.pictured_test.set(Some(test_pictured));
+            STATE.known_test.set(Some(test_known));
+            STATE.view_slot.set(1);
+            STATE.pictures.set(PICTURES_KNOWN);
+            TEST_VIEW_SCOPES.set(TestViewScopes::default());
+            TEST_COMPANY.set(OURS);
+            clear();
+            COMPANY_FACTION[1].store(THEIRS as u64, Ordering::SeqCst);
+
+            // X4's answer, and the one company that knows the station: our answer, and how many were counted.
+            let asks = |x4: u8, company: usize| {
+                SNAPSHOT.set(x4);
+                KNOWS.set((STATION + object::proposed::KNOWN_TO, company));
+                let before = STATE.view_unnamed.load(Ordering::SeqCst);
+                let answer = pictured(Opaque::of_value(STATION));
+                (answer, STATE.view_unnamed.load(Ordering::SeqCst) - before)
+            };
+            assert_eq!(asks(1, OURS), (1, 0), "it has its name");
+            assert_eq!(asks(1, THEIRS), (0, 1), "another company alone knows it");
+            assert_eq!(asks(1, 0), (0, 1), "nobody knows it");
+            let asked = KNOWN_ASKED.get();
+            assert_eq!(asks(0, THEIRS), (0, 0));
+            assert_eq!(KNOWN_ASKED.get(), asked, "without a snapshot nobody is asked");
+            STATE.pictures.set(PICTURES_COUNTED);
+            assert_eq!(asks(1, THEIRS), (1, 1), "the red game counts alone");
+            STATE.pictures.set(PICTURES_KNOWN);
+
+            for scopes in [
+                TestViewScopes { sim_slot: 2, ..TestViewScopes::default() },
+                TestViewScopes { probe_frame: 1, ..TestViewScopes::default() },
+                TestViewScopes { replaying: 1, ..TestViewScopes::default() },
+                TestViewScopes { mission_faction_open: 1, ..TestViewScopes::default() },
+                TestViewScopes { on_ui_thread: false, ..TestViewScopes::default() },
+            ] {
+                TEST_VIEW_SCOPES.set(scopes);
+                assert_eq!(asks(1, THEIRS), (1, 0), "a step's work has X4's answer");
+            }
+            TEST_VIEW_SCOPES.set(TestViewScopes::default());
+            STATE.view_slot.set(0);
+            assert_eq!(asks(1, THEIRS), (1, 0), "nobody looks");
+            STATE.view_slot.set(1);
+            assert_eq!(asks(1, THEIRS), (0, 1));
+            clear();
+            assert_eq!(asks(1, THEIRS), (1, 0), "one company for all");
+
+            TEST_COMPANY.set(0);
+            STATE.view_slot.set(was_view.0);
+            STATE.pictures.set(was_view.1);
+            TEST_VIEW_SCOPES.set(was_view.2);
+            STATE.pictured_test.set(was_tests.0);
+            STATE.known_test.set(was_tests.1);
+            let states = [&STATE.vision_on, &STATE.armed, &STATE.discover_on];
+            states.iter().zip(was).for_each(|(own, was)| own.set(was));
         });
     }
 

@@ -195,7 +195,9 @@ static BEHIND: AtomicU64 = AtomicU64::new(0);
 static ABOARD: AtomicU64 = AtomicU64::new(0);
 /// Things in the list that were found otherwise than told, by looking through it.
 static SWEPT_OUT: AtomicU64 = AtomicU64::new(0);
-/// Changes on another thread than X4's own: must be none.
+/// Changes on another thread than X4's own, of a thing with a nearness of its own: the owner does not tell them, so there must be
+/// none. MEASURED in 18 games (row 640): all 146 rows with a change were a picture's effect our helpers had just made while they
+/// moved everybody's ships (`fm_o_create`); that is as near as what it hangs on, and nobody is told of it.
 static OTHER_THREAD: AtomicU64 = AtomicU64::new(0);
 
 /// Words of a thing up to its level, and it.
@@ -493,10 +495,14 @@ pub(crate) fn worked_out(object: Component, level: i32) {
     if !is_on() {
         return;
     }
+    let kind = kind_of(own);
     if !gate::on_frame_thread() {
-        return count(&OTHER_THREAD);
+        if kind != Kind::Inherits {
+            count(&OTHER_THREAD);
+        }
+        return;
     }
-    let is_wanted = match kind_of(own) {
+    let is_wanted = match kind {
         Kind::Outer => true,
         Kind::Inner => before.max(level) >= NEARBY,
         Kind::Inherits => rezoned::is_listed(own),
@@ -662,6 +668,9 @@ pub(super) fn begins(sector: u64) {
     for space in core::iter::once(own).chain(zones) {
         begin_with(space, sector);
     }
+    for player in players().filter(|own| local::sector_key(own.value()) == sector) {
+        rooms_around(player).for_each(|room| persons::come(room, sector));
+    }
     if decides(sector) == Decides::Here {
         around_player(sector);
     }
@@ -674,6 +683,7 @@ pub(super) fn begin(sector: u64, object: Address) {
         if here(object) > IN_SECTOR {
             spots::begin(sector, object);
         }
+        people_come(object, sector);
         if here(object) >= NEARBY && decides(sector) == Decides::Here {
             rooms_in(object, sector);
         }
@@ -807,6 +817,21 @@ fn rooms_around(player: Address) -> impl Iterator<Item = Address> {
     })
 }
 
+/// Every player there is now.
+fn players() -> impl Iterator<Item = Address> {
+    (1..=PLAYERS_MAX as u32).map(scans::player_in).filter(|own| !own.is_null())
+}
+
+/// Every PC in the same step: the ship or station at `own` comes under the owner of the sector `sector`, and so does who is near
+/// a player in it (`persons::come`). X4's look at who is near is everybody's until now.
+fn people_come(own: Address, sector: u64) {
+    if here(own) < NEARBY {
+        return;
+    }
+    persons::come(own, sector);
+    near_rooms(own, DEEP, false, &mut |room, _| persons::come(room, sector));
+}
+
 /// The owner: the rooms around this PC's player, who is in the sector `sector`, are told.
 fn around_player(sector: u64) {
     let slot = view_points::local_slot_now();
@@ -854,16 +879,20 @@ pub(super) fn enters(ship: Address, before: u64, sector: u64) {
     } else if is_kept {
         // It is the same everywhere until now, for all PCs worked it out.
         crossed::goes_on(ship);
-        persons::lets_go(ship);
+        persons::lets_go(ship, sector);
         begin_with(ship, sector);
+        people_come(ship, sector);
         let docked = pieces::under(ship, &MET).unwrap_or(0);
         let ships = MET[..docked].iter().filter_map(|own| registry::find(own.get())).map(Address::of);
-        ships
-            .filter(|&own| own != ship && kind_of(own) == Kind::Outer)
-            .for_each(|own| begin_with(own, sector));
-        let players = (1..=PLAYERS_MAX as u32).map(scans::player_in);
-        for player in players.filter(|&own| !own.is_null() && chain(own).any(|at| at == ship)) {
-            rooms_around(player).for_each(|room| begin_with(room, sector));
+        ships.filter(|&own| own != ship && kind_of(own) == Kind::Outer).for_each(|own| {
+            begin_with(own, sector);
+            people_come(own, sector);
+        });
+        for player in players().filter(|&own| chain(own).any(|at| at == ship)) {
+            rooms_around(player).for_each(|room| {
+                begin_with(room, sector);
+                persons::come(room, sector);
+            });
             if decides(sector) == Decides::Here {
                 // The ship the player is in, and the one that has it in its dock.
                 let is_aboard =

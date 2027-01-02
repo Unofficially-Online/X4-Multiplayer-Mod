@@ -469,7 +469,7 @@ def recipe_for(players, save_sha, dll_sha, session=None, open_slots=()):
             'minutes': 4660.0, 'full_logs': False, 'lua_block': 'Pause,Unpause,SaveGame', 'set': list(SAFE_SETS),
             'open': list(open_slots),
             'join_mode': 'report', 'window': [40, 72040], 'gate_dll_sha': dll_sha, 'snapshot_sha': save_sha,
-            'session': session, 'mixed_platform': False, 'save_every': 10.0}
+            'session': session, 'mixed_platform': False, 'save_every': 20.0}
 
 
 def session_dict(players, save_sha, save_path):

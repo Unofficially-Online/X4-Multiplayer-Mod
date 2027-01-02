@@ -8,7 +8,8 @@ players checked in from at this PC's lobby). Not reachable: the master runs the 
 goes on the clipboard; a public game is announced on the LAN with its code (landisco.Announcer).
 
 Without a master (none configured, or it does not answer): the LAN lobby, with a long invite code (X4MP-...) for a
-private game, and announced on the LAN for a public one. A joiner downloads the session from this PC's file service.
+private game, and announced on the LAN for a public one. A joiner downloads the session from this PC's file service. Such
+a game goes over to the master as soon as it answers, while nobody has joined (HostJob.host_home, homecode.py).
 """
 from dataclasses import replace
 import json
@@ -20,8 +21,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (failedjoin, hoststarts, hostswitches, joinchoice, letin, loadingchoice, loadview, lobby, mods, netdropin, netfiles, netkit,
-               netlan, netplay, netprep, nothere, perflog, resyncline, session, waitroom)
+from . import (autosavechoice, failedjoin, homecode, hoststarts, hostswitches, joinchoice, joinwords, letin, loadingchoice, loadview, lobby,
+               mods, netdropin, netfiles, netkit, netlan, netplay, netprep, nothere, perflog, resyncline, session, waitroom)
 
 MAPPING_LEASE_S = 3600
 VLAN_HOLD_S = 8                # the start waits at most this long for joiners' virtual-LAN check-ins (vlan_hold)
@@ -81,6 +82,13 @@ def master_lobby_first(master):
     return isinstance(health, dict) and health.get('lobby_first') == 1
 
 
+def server_trouble(error):
+    """Whether a master call failed for a reason that passes: no answer, one request too many from this address, an error of the
+    server's or of a proxy's own."""
+    status = int(getattr(error, 'status', 0) or 0)
+    return netplay.no_answer(error) or status in (408, 429) or status >= 500
+
+
 def game_summary_pending(name, public, base_start, players_max, opened=()):
     """Summary dict for a lobby-first game before the session files are built."""
     return {'name': netplay.clean_name(name), 'public': bool(public),
@@ -129,13 +137,20 @@ NEW_CODE_LOCK = threading.Lock()   # HostJob.new_code
 
 
 class ServerGone(Exception):
-    """Behind a resync: the game made ahead came to nothing, and the lobby server does not answer any more."""
+    """The lobby server had answered and does not any more: behind a resync, where the game made ahead came to nothing, and at a
+    first start that did not get its game there (host_there). note: Flow.master's, which knows why."""
+    def __init__(self, note=netplay.MASTER_SILENT):
+        super().__init__(str(note))
+        self.note = note
 
 
 class HostJob(netplay.Job):
     """One hosted game, from the session to the end of its session."""
     ASKS_IN = 'preparing'
     begun = False   # its session is on its way to the backend
+    listed = False  # the lobby server has the game, whole (at_the_server)
+    door = None     # homecode.Door while an open home lobby goes over to the server (go_over)
+    home = None     # {token, mapping, invite, where, fault, note, clip, tries} of a lobby without the server (host_lan)
 
     def run(self):
         self.on_end(self.tell_not_continued)   # the first of them: it runs after what gives this round's own game up
@@ -168,7 +183,7 @@ class HostJob(netplay.Job):
         master_asked = False
         if lobby_first_on() and self.request.kind == 'HOST' and not legacy and own is None:
             asked = time.monotonic()
-            master_pre, note_pre = self.flow.master()
+            master_pre, note_pre = self.flow.master(self.ask_master)
             master_asked = True
             if master_pre is not None:
                 dt = time.monotonic() - asked
@@ -220,13 +235,13 @@ class HostJob(netplay.Job):
         listed = time.time()
         if master is not None:
             try:
-                start, game = self.host_master(master, files, lobby_host, name, public)
+                start, game = self.host_there(master, files, lobby_host, name, public)
                 files = game.get('files') or files   # made again at the Start with the players' own custom starts (card_round)
-            except ServerGone:
-                master, note = None, netplay.MASTER_SILENT
+            except ServerGone as gone:
+                master, note = None, gone.note
         if master is None:
             self.x4_ready()
-            start, game = self.host_lan(files, lobby_host, name, public, note)
+            start, game = self.host_home(files, lobby_host, name, public, note)
             files = game.get('files') or files
         self.flow.log(f'host: listed, joined and started {ms_since(listed)} ms (press to here {ms_since(began)} ms)')
         if (opened or rejoin_of(files)) and start.relay is not None:   # this PC's own relay takes the late players
@@ -340,12 +355,14 @@ class HostJob(netplay.Job):
         self.check()
         self.flow.log(f'host: lobby-first opened {ms_since(began)} ms (0 s pre-capture)')
         listed = time.time()
+        shape = {'players': total, 'opened': opened, 'manifest': manifest}
         if master is not None:
-            start_obj, game = self.host_master(master, None, lobby_host, name, public,
-                                               players=total, opened=opened, manifest=manifest)
-        else:
-            start_obj, game = self.host_lan(None, lobby_host, name, public, note,
-                                            players=total, opened=opened, manifest=manifest)
+            try:
+                start_obj, game = self.host_there(master, None, lobby_host, name, public, **shape)
+            except ServerGone as gone:
+                master, note = None, gone.note
+        if master is None:
+            start_obj, game = self.host_home(None, lobby_host, name, public, note, **shape)
         files = game.get('files')
         effective_open = drop_in(files) if files is not None else tuple(game.get('open') or opened)
         self.flow.log(f'host: listed, joined and started {ms_since(listed)} ms (press to here {ms_since(began)} ms)')
@@ -382,16 +399,30 @@ class HostJob(netplay.Job):
                     self.config.kit, total, mode=mode, base_start=start, open_slots=opened, story=story,
                     install=install, game=install, seta=getattr(self.request, 'seta', ''),
                     relations=getattr(self.request, 'relations', ''), p2p=getattr(self.request, 'p2p', ''),
-                    rejoin=self.join_game(False), progress=self.session_progress, log=self.flow.log,
+                    save_every=self.autosave_minutes(), rejoin=self.join_game(False), progress=self.session_progress, log=self.flow.log,
                     cancelled=self.cancelled,
                 )
         if files is None:
             return self.session_files(False)
         return self.apply_session_rules(files, False)
 
+    def autosave_minutes(self):
+        """Every how many minutes this game saves itself (autosavechoice.py): the host's word, else a saved game's own."""
+        saved = getattr(self, 'saved', None) if self.request.kind == 'CONTINUE' else None
+        return autosavechoice.wanted(getattr(self.request, 'autosave', ''), saved)
+
+    def with_autosave(self, files, legacy):
+        if legacy:   # the kit's own session is played as it was made
+            return files
+        minutes = self.autosave_minutes()
+        if self.request.kind == 'HOST' and getattr(self.request, 'autosave', ''):
+            self.flow.keep_autosave(minutes)
+        return netkit.session_with_autosave(self.config.kit, files, minutes, self.flow.log)
+
     def apply_session_rules(self, files, legacy):
-        """Apply host rules (no time limit, SETA, p2p, company relations, rejoin slots) to built SessionFiles."""
+        """Apply host rules (no time limit, autosave, SETA, p2p, company relations, rejoin slots) to built SessionFiles."""
         files = netkit.session_unlimited(self.config.kit, files, self.flow.log)
+        files = self.with_autosave(files, legacy)
         if getattr(self.request, 'seta', '') and self.request.kind == 'HOST':
             files = netkit.session_with_seta(self.config.kit, files, self.request.seta, self.flow.log)
         if self.request.kind == 'HOST' and not legacy:
@@ -545,6 +576,7 @@ class HostJob(netplay.Job):
         """The session this game hosts (prepare) with the host's rules applied: no time limit, its SETA rule, its
         companies' relations, a join game's rejoin slots."""
         files = netkit.session_unlimited(self.config.kit, self.prepare(legacy), self.flow.log)
+        files = self.with_autosave(files, legacy)
         if getattr(self.request, 'seta', '') and self.request.kind == 'HOST':   # the host's SETA rule: the overlay's config
             files = netkit.session_with_seta(self.config.kit, files, self.request.seta, self.flow.log)
         if self.request.kind == 'HOST' and not legacy:   # direct connections between players, the host's choice (none: the
@@ -1934,7 +1966,7 @@ class HostJob(netplay.Job):
                     self.keys_to(lobby_host)
                     created = create()
             except errors as error:
-                raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from None
+                raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from error
             game = checked_created(created)
             dt_create = time.monotonic() - began
             self.net_row('create_game', dt_create, 'redone')
@@ -1968,11 +2000,12 @@ class HostJob(netplay.Job):
                 self.net_row('upload', time.monotonic() - began, 'redone')
             game['delta_pack'] = bool(getattr(self, 'uploaded_delta', False))
             game['full_uploaded'] = False
+        self.at_the_server()
         lobby_host.game_id = game['game_id']
         self.flow.game_seen(game['game_id'], self.own_slot(), total, 'host')
         lobby_host.code = game['code']
         self.flow.copy_text = game['code']
-        self.flow.backend.clipboard_set(game['code'])
+        self.hand_out(game)
         self.announce(public, game['code'], name, total)
         watch = netplay.LobbyWatch(master, game['game_id'], game['host_ticket'], errors, self.flow.log)
         self.on_end(watch.stop)
@@ -2029,10 +2062,13 @@ class HostJob(netplay.Job):
         while the game made ahead is there or its save still on the way: the server took that one moments ago, and on a slow
         line the question may wait behind the save (26 Dec, 1 Mbit/s up: 'does not answer', and the host began alone).
         Else it is asked for SERVER_SILENT_S when the others come to this PC's address (its own relay: they find the LAN's
-        lobby there), and as long as they look for the game when all they have is its code at the server."""
+        lobby there), and as long as they look for the game when all they have is its code at the server.
+        At a first start it is asked as often as a join's (homecode.ask_again: not by a PC that is not online): one answer
+        that came too late made a code that works in the host's home alone. Behind a Resync of a game without the server
+        once, as ever: its players come back to this PC's lobby."""
         ended = self.config.rejoin if self.resync_round() else {}
         if not ended.get('secret'):
-            return question()
+            return question() if getattr(self.config, 'rejoin', None) else self.ask_patiently(client, question, homecode.ask_again)
         ahead = _PRE_UPLOAD[0]
         if ahead is not None and ahead.game is not None and not ahead.cancelled.is_set() and (ahead.ok or not ahead.done.is_set()):
             self.not_asked = True
@@ -2360,7 +2396,7 @@ class HostJob(netplay.Job):
                     if name == netkit.SESSION_SAVE and getattr(error, 'code', '') == 'too_large':
                         raise netplay.JobFailed(*too_large_lines(saved, Path(path).stat().st_size, None),
                                                 f'The server says: {netplay.error_why(error)}') from None
-                    raise netplay.JobFailed(f'The upload of {name} failed:', netplay.error_why(error)) from None
+                    raise netplay.JobFailed(f'The upload of {name} failed:', netplay.error_why(error)) from error
             perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
                            bytes=sent, packed=packed_save, delta=used_delta, ok=True)
         finally:
@@ -2619,7 +2655,8 @@ class HostJob(netplay.Job):
                     outcome = self.ask_start(master, game, lobby_host)
                     game['start_retry'] = (outcome == 'retry')
             can = not pending and (full or partial_ok or bool(late))
-            self.show('hosting', *gone_lines(game), *hosting_lines(game, players, full), *takeover_lines(pending), code=game['code'],
+            self.show('hosting', *homecode.with_note(game, [*gone_lines(game), *hosting_lines(game, players, full)]),
+                      *takeover_lines(pending), code=game['code'], code_note=game.get('code_note'),
                       public=game['public'], takeovers=pending or None,
                       host=True, can_start=can, network=game['network'], players=self.named_rows(players),
                       game=game.get('summary'), away=netplay.away_rows(answer) or None,
@@ -2847,7 +2884,7 @@ class HostJob(netplay.Job):
         (parked_lines) and one row of the log. A host who waited for a friend's X4 read nothing of it (26 Dec: the game
         went on alone after START_AFTER_S)."""
         late = sorted({int(k) for k in getattr(start, 'stand_in', ()) or ()} - self.parked_before()) if self.resync_round() else []
-        game['not_back'] = tuple(late)
+        game['not_back'], game['not_back_from'] = tuple(late), joinwords.word()
         if late:
             self.flow.log(f'netplay: player(s) {", ".join(map(str, late))} did not come back after the Resync: the game goes '
                           'on without them')
@@ -3159,10 +3196,142 @@ class HostJob(netplay.Job):
         except netplay.master_error_types(self.net) as error:
             self.flow.log(f'netplay: the game was not deleted at the master: {netplay.error_why(error)}')
 
+    def show(self, phase, *lines, **fields):
+        """While an open lobby goes over to the server (go_over) its page stays as it is: the steps to there are not shown, and
+        their Cancel would have ended the whole game."""
+        if self.door is None:
+            super().show(phase, *lines, **fields)
+        else:
+            self.moved()
+
+    def to_server(self, master, files, lobby_host, name, public, shape, any_reason=False):
+        """(what host_master returns, None), or (None, why: a homecode.Fault) when the game did not get to the lobby server:
+        everything begun on the way is undone then. Only for a reason that passes (server_trouble), or for any_reason; another
+        error, and every one once the server has the game, is the job's as ever."""
+        self.listed, mark = False, len(self.cleanups)
+        try:
+            return self.host_master(master, files, lobby_host, name, public, **shape), None
+        except (netplay.JobFailed, *netplay.master_error_types(self.net)) as error:
+            kind = netplay.master_error_types(self.net)[0]
+            said = next((one for one in homecode.causes(error) if isinstance(one, kind)), None)
+            if self.listed or not (any_reason or said is not None and server_trouble(said)):
+                raise
+            fault = homecode.not_taken(error, said)
+        finally:
+            self.door = None
+        undone, self.cleanups[mark:] = self.cleanups[mark:], []
+        for action in reversed(undone):
+            try:
+                action()
+            except Exception as error:   # noqa: BLE001 - every one of them runs (Job.main)
+                self.flow.log(f'netplay: cleanup failed: {error}')
+        return None, fault
+
+    def host_there(self, master, files, lobby_host, name, public, **shape):
+        """A round at the lobby server, which has answered. A first start whose game does not get there after all (no answer any
+        more, one game too many from this address) goes on without it: ServerGone. Until 0.29.8 that was the end of hosting.
+        Not for a host with nobody at the page (auto_start): it would begin alone, without a code; its launcher tries again."""
+        if getattr(self.config, 'rejoin', None) or getattr(self.config, 'auto_start', False):
+            return self.host_master(master, files, lobby_host, name, public, **shape)
+        found, fault = self.to_server(master, files, lobby_host, name, public, shape)
+        if found is None:
+            self.home = {'tries': 1}   # the next question waits as behind a game it did not take
+            self.flow.log(f'netplay: the game did not get to the lobby server ({fault.raw}): hosted without it for now')
+            raise ServerGone(homecode.Silent(netplay.MASTER_SILENT, fault))
+        return found
+
     # without the master
+    def host_home(self, files, lobby_host, name, public, note, **shape):
+        """host_lan, and the game at the lobby server once that answers again while nobody has joined (homecode.ServerWatch)."""
+        typed = True
+        while True:
+            try:
+                return self.host_lan(files, lobby_host, name, public, note, typed=typed, **shape)
+            except homecode.ServerBack as back:
+                found, fault = self.go_over(back.client, files, lobby_host, name, public, shape)
+            if found is not None:
+                return found
+            note, typed = homecode.Silent(netplay.MASTER_SILENT, fault), False   # the same code: the clipboard is the player's by now
+
+    def go_over(self, master, files, lobby_host, name, public, shape):
+        """An open home lobby becomes a game of the lobby server: host_master on the same lobby, whose door stays answered
+        meanwhile (homecode.Door). Whoever comes with the home code later is sent to the new one (netlan.GameHost.refuse).
+        (None, why) when the server does not take the game: the home lobby goes on with its code. The page stays the lobby's all
+        the while, only its row changes (show)."""
+        self.flow.log('netplay: nobody is in the lobby: the game goes over to the lobby server')
+        going = homecode.going_note()
+        if self.current():
+            self.flow.state.say((going['text'], *self.flow.state.view()[2][1:]))
+        self.update(code_note=going, can_start=False)
+        announcer, self.announcer = getattr(self, 'announcer', None), None
+        if announcer is not None:   # it names a game without a join code
+            announcer.stop()
+        lobby_host.session_files, lobby_host.files, lobby_host.file_port = None, {}, 0
+        with homecode.Door(lobby_host, self.flow.log) as self.door:
+            found, fault = self.to_server(master, files, lobby_host, name, public, shape, any_reason=True)
+        if found is None:
+            self.home['tries'] = self.home.get('tries', 0) + 1
+            self.flow.log(f'netplay: the lobby server did not take the game ({fault.raw}): it stays a game at home, asked again in '
+                          f'{homecode.first_ask_s(self.home["tries"])} s')
+        return found, fault
+
+    def at_the_server(self):
+        """host_master: the server has the game, whole. The home lobby's door, when there is one, ends with that (go_over)."""
+        self.listed = True
+        door, self.door = self.door, None
+        if door is not None:
+            door.close()
+
+    def hand_out(self, game):
+        """The join code to the clipboard. Behind a home code only where nothing came on it since that lobby opened, or the home
+        code: the host may have copied something else. The page says that there is a new code either way (the state's code_note)."""
+        home = self.home or {}
+        given = home.get('invite')
+        copied = not given or str(self.flow.backend.clipboard_get() or '').strip() in (given, home.get('clip'))
+        if copied:
+            self.flow.backend.clipboard_set(game['code'])
+        if given:
+            game['code_note'] = homecode.back_note(copied)
+            self.flow.log('netplay: the game has a join code now' + ('' if copied else ' (the clipboard holds something else: left)'))
+
+    def ask_server_once(self):
+        """homecode.ServerWatch's question: (a client, None), or (None, why not)."""
+        client = netplay.server_client(self.flow)
+        try:
+            client.health()
+        except netplay.master_error_types(self.net) as error:
+            return None, homecode.fault_of(error)
+        return client, None
+
+    def watch_server(self):
+        """Goes on asking the lobby server while this home lobby is open (homecode.ServerWatch)."""
+        watch = homecode.ServerWatch(self.ask_server_once, self.flow.log, first_s=homecode.first_ask_s(self.home.get('tries', 0)))
+        self.on_end(watch.stop)
+        return watch.start()
+
+    def note_of_code(self, watch, game, lobby_host):
+        """The page's row about this home lobby's code, as it stands now. Where the server answers again the game goes there by
+        itself (ServerBack) while nobody is in the lobby or at its door and its session is still to be made: one that is made has a
+        save to send, minutes on a slow line, and one whose places are all joined while it runs may be refused. Those, and a game
+        with a friend in it, say how a friend elsewhere comes in; not where the server has refused this very game."""
+        home, client = self.home, watch.client if watch is not None else None
+        empty = not (lobby_host.players or lobby_host.pending or lobby_host.away_rows() or game.get('start_asked'))
+        goes = watch is not None and empty and bool(game['session_pending']) and not game['joinable']
+        if client is not None and goes and master_lobby_first(client):
+            watch.stop()
+            raise homecode.ServerBack(client)
+        if client is not None and not home['fault'].refusal:
+            return homecode.again_note(home['where'])
+        if client is None and watch is not None and watch.fault is not None:
+            home['fault'] = watch.fault
+        waits = 'over' if goes else 'tell' if watch is not None and not home['fault'].refusal else ''
+        home['note'] = homecode.home_note(home['fault'], home['where'], waits)
+        return home['note']
+
     def host_lan(self, files, lobby_host, name, public, note, typed=True, players=0, opened=None, manifest=None):
         port = self.config.port
-        token = secrets.token_hex(16)
+        home = self.home = self.home or {}   # of this lobby's time before, when it comes back (go_over)
+        token = home.setdefault('token', secrets.token_hex(16))
         kept = str((getattr(self.config, 'rejoin', None) or {}).get('token') or '')
         if netplay.HEX32.fullmatch(kept):   # the round after a restart: the ended round's token still lets its players in
             token = kept
@@ -3178,8 +3347,10 @@ class HostJob(netplay.Job):
         nat_mod = self.net.get('nat')
         self.lan_file_ext_port = 0
         if not self.config.advertise and not netplay.no_direct() and nat_mod is not None:
-            self.show('preparing', 'Opening the game\'s ports on the router...')
-            mapping, _stop = self.map_ports(port, port)
+            if 'mapping' not in home:
+                self.show('preparing', 'Opening the game\'s ports on the router...')
+                home['mapping'], _stop = self.map_ports(port, port)
+            mapping = home['mapping']
         ext_ip = getattr(mapping, 'external_ip', None) if mapping is not None else None
         is_priv = getattr(nat_mod, 'is_private', None)
         ext_public = bool(ext_ip and (not callable(is_priv) or not is_priv(ext_ip)))
@@ -3203,9 +3374,17 @@ class HostJob(netplay.Job):
             network = {'mode': 'lan', 'mapping': 'none',
                        **({'offline_lan_only': True} if not self.config.advertise else {}),
                        **({'drop_in': len(opened)} if opened else {})}
-        invite = lobby.invite(address, invite_port, token)
+        invite = home['invite'] = lobby.invite(address, invite_port, token)
+        silent = note == netplay.MASTER_SILENT   # there is a lobby server, and it did not answer
+        shut = network.get('firewall') == 'blocked'   # the router let the port in, this PC's own firewall does not
+        if silent:
+            home['fault'] = homecode.fault_in(note)
+            home['where'] = ('shut' if shut else 'long' if mapped_ok else
+                             'home' if homecode.home_address(address, self.net) else 'other')
         self.flow.copy_text = invite
-        if typed:
+        if silent and home['where'] in homecode.HINTS:   # not for everybody: it is sent on purpose, by Copy, or not at all
+            home.setdefault('clip', str(self.flow.backend.clipboard_get() or '').strip())
+        elif typed:
             self.flow.backend.clipboard_set(invite)
         if not pending:
             self.offer_files(files, lobby_host, token)
@@ -3215,10 +3394,14 @@ class HostJob(netplay.Job):
                           f'(port {udp_ext} TCP+UDP); invite code:\n  {invite}')
         else:
             self.flow.log(f'netplay: hosting on the LAN (port {port} TCP+UDP); invite code:\n  {invite}')
+        if silent and home['where'] in homecode.HINTS:
+            self.flow.log('netplay: this code is not for a friend elsewhere: '
+                          + ('this PC\'s firewall is in the way' if shut else 'the router opened no port')
+                          + f'; the lobby server: {home["fault"].refusal or home["fault"].words}')
         game = {'invite': invite, 'address': address, 'public': public, 'players_max': total, 'name': name,
                 'network': network,
                 'joinable': joinable, 'session_pending': pending, 'manifest': manifest, 'files': files,
-                'code': invite, 'note': note,
+                'code': invite, 'note': '' if silent else note, 'code_note': None,
                 'summary': dict(game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
                                 if pending else game_summary(name, public, files), address=address),
                 'continued': getattr(self, 'saved', None) is not None, 'host_slot': self.own_slot(),
@@ -3226,6 +3409,9 @@ class HostJob(netplay.Job):
                 'new_slots': self.new_slot_rows(files) if files is not None else {},
                 'open_note': getattr(self, 'open_note', ''), 'open': opened}
         lobby_wait_t0 = time.monotonic()
+        # (behind a Resync the players are on their way to this very lobby; a router that lets them in gives a code that works)
+        watch = (self.watch_server() if silent and home['where'] != 'long' and not self.config.advertise
+                 and not getattr(self.config, 'rejoin', None) else None)
         while True:
             self.check()
             lobby_host.poll()
@@ -3244,6 +3430,8 @@ class HostJob(netplay.Job):
             if command is not None and command.kind == 'MOVE':
                 self.move(game, lobby_host, command.slot, command.to)
             self.log_lobby(game, lobby_host.rows())
+            if silent and (command is None or game['code_note'] is None):
+                game['code_note'] = self.note_of_code(watch if command is None else None, game, lobby_host)
             pending_takeover = self.takeovers(game, lobby_host.rows(), command, lobby_host)
             if pending_takeover and command is not None and command.kind == 'START':
                 command = None   # factions: a company changes hands only by the host's Allow (names-1)
@@ -3317,8 +3505,10 @@ class HostJob(netplay.Job):
                       takeovers=pending_takeover or None, code=invite, invite=invite, public=public, host=True,
                       can_start=can, network=game['network'], players=lobby_host.rows(), game=game['summary'],
                       away=lobby_host.away_rows() or None, slot_info=getattr(lobby_host, 'slot_info', None) or None,
-                      slot_move=True, late_joins=game['late_joins'], **host_notice(game))
+                      slot_move=True, late_joins=game['late_joins'], code_note=game['code_note'] or False, **host_notice(game))
             self.sleep(LOOP_S)
+        if watch is not None:
+            watch.stop()
         perflog.record('host', 'lobby_wait_to_start', (time.monotonic() - lobby_wait_t0) * 1000.0,
                        mode='lan', players=total, pending=pending)
         gone = lobby_host.gone_at_start() if joinable else ()
@@ -3455,7 +3645,9 @@ class HostJob(netplay.Job):
             line, network = session_network_line(start, game), game.get('network')
             if door is not None and (network or {}).get('alone'):
                 line, network = ALONE_WITH_A_ROOM, {**network, 'room': True}
-            fields = {'code': game.get('code'), 'public': game.get('public'), 'host': True, 'network': network,
+            # (during the game the page says it, too, while the code is for the home alone; nobody is asked to host again there)
+            at_home = (game.get('code_note') or {}).get('home') and (getattr(self, 'home', None) or {}).get('note')
+            fields = {'code': game.get('code'), 'public': game.get('public'), 'host': True, 'network': network, 'code_note': at_home or False,
                       'players': players, 'slot': start.slot, 'arm_at': start.arm_at}
             left = netplay.load_in(netplay.local_arm(start))
             if left > 0:   # before the load: the page counts the last seconds 3, 2, 1 (also from 'session')
@@ -3770,7 +3962,7 @@ MOVE_OLDER_SERVER = ('The server cannot move players yet (needs an update): play
 # at the join (netplay.late_over_old_server).
 OPEN_NOTES = {'host': 'New players join at the start, with everyone: players who join while the game runs need player 1 '
                       'of this game as the host.',
-              'lan': 'New players join at the start, with everyone: players who join while the game runs need the X4 Online '
+              'lan': 'New players join at the start, with everyone: players who join while the game runs need the lobby '
                      'server, which this PC does not reach.',
               'server': 'Everyone joins at the start: the lobby server cannot yet bring a player of this version into a '
                         'running game.'}
@@ -3994,8 +4186,8 @@ def parked_lines(start, game, room=False):
     parked = [k for k in parked if k not in late]
     lines = []
     if late:
-        lines += [f'{", ".join(player_name(game, k) for k in late)} did not come back after the Resync: the game went on '
-                  'without them.', NOT_BACK_HELP]
+        lines += [f'{", ".join(player_name(game, k) for k in late)} did not come back after the {game.get("not_back_from") or "Resync"}: '
+                  'the game went on without them.', NOT_BACK_HELP]
     if parked:
         who = nothere.listed((game.get('names') or {}).get(k) or f'player {k}' for k in parked)
         lines.append(f'Playing without {who} (their ships stay where they were, safe; '
@@ -4311,11 +4503,14 @@ def lan_lines(game, lobby_host, full=False):
         header = f'Hosting directly via {method} port forwarding (port {p}, TCP+UDP).'
     else:
         header = f'Hosting on the local network (port {lobby_host.port}, TCP+UDP).'
+    about = game.get('code_note') or {}   # the lobby server did not answer (homecode.home_note)
     lines = [header,
-             f'Invite code (on the clipboard): {game["invite"]}',
+             f'Invite code ({"press Copy" if about.get("home") else "on the clipboard"}): {game["invite"]}',
              f'Joined: {names} ({len(lobby_host.players) + 1} of {lobby_host.clients}).',
              'Every player is ready: Start the game when you are.' if full else
              'Start the game once every player has joined and is ready.']
+    if about.get('home'):
+        lines[0] = about['text']
     if net.get('offline_lan_only') and net.get('mode') == 'lan':
         lines.append(f'Local network only: automatic port forwarding did not succeed '
                      f'(enable UPnP/NAT-PMP, forward port {lobby_host.port} TCP+UDP, '
@@ -4337,6 +4532,8 @@ def lan_lines(game, lobby_host, full=False):
         lines[-1] = PARTIAL_START
     if game.get('note'):
         lines.append(game['note'])
+    if about and not about.get('home'):
+        lines.append(about['text'])
     return lines
 
 

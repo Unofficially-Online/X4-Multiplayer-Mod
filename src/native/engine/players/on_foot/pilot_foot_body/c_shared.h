@@ -30,7 +30,7 @@ static struct {
     int installed;
     int lock_installed;
     volatile LONG64 lock_updates, lock_changed, lock_faults;
-    volatile LONG64 asks, slot_asks, opened, other_room, too_far;
+    volatile LONG64 asks, slot_asks, opened, other_room, too_far, early;
     int nobody_installed; /* pilot_foot_doors/c_kept_nobody.h */
     volatile LONG64 nobody_asks, nobody_held;
 } pfdoor_counts;
@@ -47,6 +47,7 @@ static struct {
 #define pfdoor_opened pfdoor_counts.opened
 #define pfdoor_other_room pfdoor_counts.other_room
 #define pfdoor_far pfdoor_counts.too_far
+#define pfdoor_early pfdoor_counts.early /* answered yes for somebody on their way (pilot_foot_doors/ahead.h) */
 static void pfdoor_install(int on);
 /* players/on_foot/pilot_foot_agent.h: a slot's player keeps its own crowd agent. */
 static int pfagent_installed;

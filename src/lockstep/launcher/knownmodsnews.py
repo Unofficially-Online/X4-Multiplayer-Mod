@@ -15,14 +15,13 @@ code, no part of a session, and nothing here turns a mod off or stops a join."""
 import json
 import os
 from pathlib import Path
-import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import knownmods, updatecheck
+from . import knownmods, roots, updatecheck
 
 URL = f'https://github.com/{updatecheck.REPO}/releases/download/mods-list/known_mods.json'
 HOSTS = ('github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com')
@@ -52,7 +51,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 def opener(https=None):
     """What opens the address: https alone (nothing here can open http, ftp or a file), with the PC's proxy if it has one."""
     made = urllib.request.OpenerDirector()
-    for handler in (urllib.request.ProxyHandler(), https or urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+    for handler in (urllib.request.ProxyHandler(), https or roots.Handler(),
                     urllib.request.HTTPErrorProcessor(), urllib.request.HTTPDefaultErrorHandler(), Redirects(),
                     urllib.request.UnknownHandler()):
         made.add_handler(handler)

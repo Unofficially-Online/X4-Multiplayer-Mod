@@ -148,13 +148,15 @@ pub(super) fn place_of(parent: u64, place: [f32; 3]) -> u32 {
 }
 
 /// The place in X4's crowd of the live `person`, who is as `now`: the crowd is that of a room they are in, not always of what they
-/// hang on.
+/// hang on. A ship whose bridge is its one room has the plan of that floor itself (MEASURED, r60on-server4-0595wsp5-1: NAV_MESH_ROW
+/// has c0149, the ship, and no look of the whole game saw an agent of its crew).
 fn agent_of(person: Address, now: Person) -> Option<Agent> {
     let index = person.offset(entity::CROWD_AGENT_INDEX).load_plain::<i32>();
     if index < 0 {
         return None;
     }
-    let mut rooms = attention::chain(person).skip(1).filter(|&own| attention::may_have_floor(own));
+    let has_floor = |own: &Address| attention::may_have_floor(*own) || pilot::is_ship(*own);
+    let mut rooms = attention::chain(person).skip(1).filter(has_floor);
     rooms.find_map(|room| agent_in(room, index, attention::runtime_of(person), now))
 }
 

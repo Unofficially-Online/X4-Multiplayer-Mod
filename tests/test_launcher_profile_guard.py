@@ -346,7 +346,7 @@ class BrokenDocumentsFolder(unittest.TestCase):
             broken_desktop = Path(tmp) / 'OneDrive' / 'Desktop'
             menu = Path(tmp) / 'StartMenu'
             menu.mkdir(parents=True)
-            menu_lnk = menu / 'X4 Online (play).lnk'
+            menu_lnk = menu / "Silver's Multiplayer Mod (play).lnk"
             menu_lnk.write_bytes(b'lnk')
             real_is_file = Path.is_file
 

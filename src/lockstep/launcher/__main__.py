@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from . import console, extension, game, netcli, profile, session, shop, steam, steamwhy
+from .modname import MOD_NAME
 
 
 def doctor(args):
@@ -299,7 +300,7 @@ def main(argv=None):
     wm.add_argument('--local-stop', action='store_true', help='allow stopping this map from its direct 127.0.0.1 page')
     wm.add_argument('--base-path', default='', help='URL path prefix when hosted behind a reverse proxy (e.g. /x4map)')
     wm.add_argument('--dashboard-url', default='', help='optional top-bar link URL (e.g. /x4agents/)')
-    wm.add_argument('--title', default='X4 Online Live Map', help='map page title')
+    wm.add_argument('--title', default=f'{MOD_NAME}: live map', help='map page title')
     wm.add_argument('--poll-seconds', type=float, default=2.0, help='background file watch interval in seconds (default 2.0)')
 
     lb = sub.add_parser('lobby', help='open X4 in its main menu and choose there: Multiplayer, Host a game or Join a game '
@@ -475,7 +476,7 @@ def main(argv=None):
     co.add_argument('--gamedata', type=Path, help="this PC's unpacked game data (default: the launcher's tree of the X4 found, "
                                                   'unpacked once)')
     co.add_argument('--game', type=Path, help="this PC's X4 folder (default: Steam's libraries, then the folder chosen in "
-                                              'X4 Online)')
+                                              f'{MOD_NAME})')
 
     n = sub.add_parser('snapshot', help='capture a starting snapshot (new game + 12-ship gate fixture)')
     n.add_argument('--out', type=Path, required=True, help='new .xml.gz file')

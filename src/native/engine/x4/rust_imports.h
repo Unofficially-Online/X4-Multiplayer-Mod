@@ -17683,10 +17683,10 @@ X4_API int64_t x4pfbody_c_locks_faults(void);
 X4_API int64_t x4pfbody_c_locks_faults(void) {
     return pflock_faults;
 }
-X4_API void x4pfbody_c_doors_counts(int64_t (*out)[5]);
-X4_API void x4pfbody_c_doors_counts(int64_t (*out)[5]) {
+X4_API void x4pfbody_c_doors_counts(int64_t (*out)[6]);
+X4_API void x4pfbody_c_doors_counts(int64_t (*out)[6]) {
     (void)out;
-    (void)((*out)[0] = pfdoor_asks, (*out)[1] = pfdoor_slot_asks, (*out)[2] = pfdoor_opened, (*out)[3] = pfdoor_other_room, (*out)[4] = pfdoor_far);
+    (void)((*out)[0] = pfdoor_asks, (*out)[1] = pfdoor_slot_asks, (*out)[2] = pfdoor_opened, (*out)[3] = pfdoor_other_room, (*out)[4] = pfdoor_far, (*out)[5] = pfdoor_early);
 }
 X4_API int x4pfbody_c_agent_installed(void);
 X4_API int x4pfbody_c_agent_installed(void) {
@@ -18507,7 +18507,7 @@ X4_API int x4mpp_c_word_delivery(void) {
 X4_API void x4mpp_c_set_armed(int on);
 X4_API void x4mpp_c_set_armed(int on) {
     (void)on;
-    (void)(mpp_armed = on);
+    (void)((mpp_armed = on) && hudev_news_install());
 }
 X4_API uint64_t x4mpp_c_issued(void);
 X4_API uint64_t x4mpp_c_issued(void) {
@@ -18789,7 +18789,7 @@ X4_API uint64_t x4mpp_c_mix(uint64_t x) {
 }
 X4_API void x4mpp_c_waypoint_restore(void);
 X4_API void x4mpp_c_waypoint_restore(void) {
-    amw_restore();
+    (amw_restore(), hudev_news_restore());
 }
 X4_API void x4mpp_c_discovery_restore(void);
 X4_API void x4mpp_c_discovery_restore(void) {
@@ -18799,7 +18799,7 @@ X4_API int x4mpp_c_waypoint_status(char *out, size_t capacity);
 X4_API int x4mpp_c_waypoint_status(char *out, size_t capacity) {
     (void)out;
     (void)capacity;
-    return amw_status(out, capacity);
+    return hudev_news_status(out, capacity);
 }
 X4_API int x4mpp_c_discovery_status(char *out, size_t capacity);
 X4_API int x4mpp_c_discovery_status(char *out, size_t capacity) {
@@ -71697,7 +71697,7 @@ X4_API uint8_t x4nmesh_c_join_here(unsigned i) {
 X4_API int x4nmesh_c_join_owned(unsigned i);
 X4_API int x4nmesh_c_join_owned(unsigned i) {
     (void)i;
-    return nmesh_is_owned && nmesh_is_owned(nmesh_join_ids[i]);
+    return nmesh_comes_out_owned(nmesh_join_ids[i]);
 }
 X4_API int x4nmesh_c_exists_now(uint64_t id);
 X4_API int x4nmesh_c_exists_now(uint64_t id) {

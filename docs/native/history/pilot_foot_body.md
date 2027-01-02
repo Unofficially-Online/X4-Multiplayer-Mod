@@ -127,7 +127,8 @@ arrival's docking 0x731560, the permission's time-out), the autopilot's upkeep, 
 the world tree (Positional::Move of what it sits in). Two things made that wrong for a slot 2..N:
 - it ran outside every scope, so it read X4's own player's flight bank: the whole docking part sits behind the flight
   control byte (0x712160), slot 1's;
-- it ran only while P_k's body was in the tree, and every body is parked while anybody is off its seat or docked.
+- it ran only while P_k's body was in the tree, and every body was parked while anybody was off its seat or docked (since then
+  docked counts as seated, see above: a player on foot alone parks them).
 
 Two scripted clients: with player 1 docked, player 2's autopilot took a target and the ship never moved (its Move did
 not run at all: the timer module counted one player object a tick); with player 1 parked in space, player 2's ship

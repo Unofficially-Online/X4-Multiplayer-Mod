@@ -68,7 +68,7 @@ ROWS_MAX = 16 * MIB              # the X4 log's gate rows in a game-end record (
 # the host will never take it: dropped ('mac' is not final: the host's launcher may not know the game again yet)
 FINAL_CODES = ('kind', 'size', 'zip', 'full', 'request')
 HOST_LINE = ("When something goes wrong, and at each game's end, your game's logs for that moment go to this game's "
-             "host (names and paths are taken out; never a save). Switch: Send problem data to the host.")
+             "host (names and paths are taken out; never a save). Switch: Send logs and problem reports.")
 NAME_KEEP = re.compile(r'[^A-Za-z0-9_-]+')
 EVENT_DIR = re.compile(r'\d{8}-\d{6}-(desync|stop|crash|error|end)(?:-step(\d+)|-player(\d+))?(?:-\d+)?')
 

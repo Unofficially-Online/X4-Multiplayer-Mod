@@ -54,7 +54,7 @@ class Binary(unittest.TestCase):
                 steamlib.read_binary(broken)
 
     def test_the_shortcut_id_is_steams(self):
-        exe, name = '"C:\\X4 Online\\python\\pythonw.exe"', 'X4 Online'
+        exe, name = '"C:\\X4 Online\\python\\pythonw.exe"', 'Some Game'
         expected = (zlib.crc32((exe + name).encode()) | 0x80000000) - (1 << 32)
         self.assertEqual(steamlib.shortcut_appid(exe, name), expected)
         self.assertLess(expected, 0)                                   # the top bit set: an int32 below zero
@@ -65,7 +65,7 @@ class Binary(unittest.TestCase):
             original = shortcuts_file([OTHER])
             (config / 'shortcuts.vdf').write_bytes(original)
             exe, kit = 'C:\\X4 Online\\python\\pythonw.exe', 'C:\\X4 Online'
-            args = ('X4 Online', exe, kit, '"C:\\X4 Online\\helper.pyw" --play')
+            args = ("Silver's Multiplayer Mod", exe, kit, '"C:\\X4 Online\\helper.pyw" --play')
             self.assertTrue(steamlib.add_shortcut(config, *args, icon='D:\\X4\\X4.exe'))
             self.assertFalse(steamlib.add_shortcut(config, *args, icon='D:\\X4\\X4.exe'))   # once
             root = steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())
@@ -73,16 +73,17 @@ class Binary(unittest.TestCase):
             self.assertEqual(list(entries), ['0', '1'])
             ours = entries['1'][1]
             self.assertEqual((ours['AppName'][1], ours['Exe'][1], ours['StartDir'][1], ours['LaunchOptions'][1], ours['icon'][1]),
-                             ('X4 Online', f'"{exe}"', f'"{kit}"', '"C:\\X4 Online\\helper.pyw" --play', 'D:\\X4\\X4.exe'))
+                             ("Silver's Multiplayer Mod", f'"{exe}"', f'"{kit}"', '"C:\\X4 Online\\helper.pyw" --play', 'D:\\X4\\X4.exe'))
             self.assertEqual(steamlib.int32_of(ours['AllowOverlay']), 1)
-            self.assertEqual(steamlib.int32_of(ours['appid']), steamlib.shortcut_appid(f'"{exe}"', 'X4 Online'))
+            # the id is counted with the first name the entry ever had: the player's picture hangs on it
+            self.assertEqual(steamlib.int32_of(ours['appid']), steamlib.shortcut_appid(f'"{exe}"', steamlib.OLD_NAMES[0]))
             self.assertEqual(entries['0'], (steamlib.MAP, OTHER))      # the player's own entry as it was
             self.assertEqual((config / 'shortcuts.vdf.x4online-backup').read_bytes(), original)
-            self.assertTrue(steamlib.add_shortcut(config, 'X4 Online', exe, kit, '"C:\\X4 Online\\helper.pyw" --play --x'))
+            self.assertTrue(steamlib.add_shortcut(config, "Silver's Multiplayer Mod", exe, kit, '"C:\\X4 Online\\helper.pyw" --play --x'))
             self.assertEqual(len(steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())['shortcuts'][1]), 2)
-            self.assertTrue(steamlib.remove_shortcut(config, 'X4 Online', exe))
+            self.assertTrue(steamlib.remove_shortcut(config, "Silver's Multiplayer Mod", exe))
             self.assertEqual((config / 'shortcuts.vdf').read_bytes(), original)   # exactly as before
-            self.assertFalse(steamlib.remove_shortcut(config, 'X4 Online', exe))
+            self.assertFalse(steamlib.remove_shortcut(config, "Silver's Multiplayer Mod", exe))
             # a user without a shortcuts.vdf yet: one is made
             other = config / 'other'
             other.mkdir()
@@ -96,22 +97,22 @@ class Binary(unittest.TestCase):
             old_kit = 'C:\\Users\\p\\AppData\\Local\\X4 Online'
             new_exe = 'D:\\Games\\MyX4\\python\\pythonw.exe'
             new_kit = 'D:\\Games\\MyX4'
-            self.assertTrue(steamlib.add_shortcut(config, 'X4 Online', old_exe, old_kit, f'"{old_kit}\\helper.pyw" --play'))
-            self.assertTrue(steamlib.add_shortcut(config, 'X4 Online', new_exe, new_kit, f'"{new_kit}\\helper.pyw" --play'))
+            self.assertTrue(steamlib.add_shortcut(config, "Silver's Multiplayer Mod", old_exe, old_kit, f'"{old_kit}\\helper.pyw" --play'))
+            self.assertTrue(steamlib.add_shortcut(config, "Silver's Multiplayer Mod", new_exe, new_kit, f'"{new_kit}\\helper.pyw" --play'))
             entries = steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())['shortcuts'][1]
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries['0'][1]['Exe'][1], f'"{new_exe}"')
             self.assertEqual(entries['0'][1]['StartDir'][1], f'"{new_kit}"')
-            self.assertTrue(steamlib.remove_kit_shortcuts(config, 'X4 Online', old_kit))
+            self.assertTrue(steamlib.remove_kit_shortcuts(config, "Silver's Multiplayer Mod", old_kit))
             self.assertEqual(steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())['shortcuts'][1], {})
 
     def test_others_entries_are_renumbered_as_steam_numbers_them(self):
         exe = 'C:\\X4 Online\\python\\pythonw.exe'
         root = {'shortcuts': (steamlib.MAP, {})}
-        root, _ = steamlib.with_shortcut(root, 'X4 Online', exe, 'C:\\X4 Online', '--play')
+        root, _ = steamlib.with_shortcut(root, "Silver's Multiplayer Mod", exe, 'C:\\X4 Online', '--play')
         root = {'shortcuts': (steamlib.MAP, {'0': (steamlib.MAP, OTHER), **{'1': root['shortcuts'][1]['0']},
                                              '2': (steamlib.MAP, dict(OTHER, AppName=(steamlib.STRING, 'Second')))})}
-        root, changed = steamlib.without_shortcut(root, 'X4 Online', exe)
+        root, changed = steamlib.without_shortcut(root, "Silver's Multiplayer Mod", exe)
         self.assertTrue(changed)
         self.assertEqual([entry[1]['AppName'][1] for entry in root['shortcuts'][1].values()], ['Some Emulator', 'Second'])
         self.assertEqual(list(root['shortcuts'][1]), ['0', '1'])
@@ -189,7 +190,7 @@ class Setup(unittest.TestCase):
         self.steam[0] = False
         self.assertTrue(self.setup.apply())
         for config in self.configs:
-            self.assertEqual([e[1]['AppName'][1] for e in self.entries(config).values()], ['X4 Online'])
+            self.assertEqual([e[1]['AppName'][1] for e in self.entries(config).values()], ["Silver's Multiplayer Mod"])
             self.assertEqual(self.entries(config)['0'][1]['LaunchOptions'][1], f'"{self.kit / "helper.pyw"}" --play')
             self.assertIsNone(self.options(config))                     # X4's own Play untouched
         self.assertTrue(self.setup.apply())

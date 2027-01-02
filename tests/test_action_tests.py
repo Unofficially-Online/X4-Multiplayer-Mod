@@ -1235,6 +1235,32 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(lua.eval("MAP.contextMenuData.orders.o1"), -20)          # the station's sell offer: the ship buys
         self.assertEqual(lua.eval("MAP.contextMenuData.orders.o2"), 5)
 
+    def test_a_pages_button_by_its_words_and_its_edit_box(self):
+        lua, g = self.client()
+        lua.execute('''
+          pressed={}
+          local function button(text,off) return {type='button',properties={active=not off,text={text=text}},handlers={onClick=function() pressed[#pressed+1]=type(text)=='function' and text() or text end}} end
+          OPT={name='OptionsMenu',optionsFrame={content={{type='table',rows={{button('Copy'),button('SEND',true)},
+            {{type='editbox',properties={},handlers={onTextChanged=function(_,x) pressed[#pressed+1]='text '..x end,
+              onEditBoxDeactivated=function(_,x,_,yes) pressed[#pressed+1]='done '..x..' '..tostring(yes) end}},button(function() return 'Advanced stats' end)}}}}}}
+          tools.menu=function(name) return name=='OptionsMenu' and OPT or nil end
+          rows=run({{0,'frame_click','OptionsMenu','optionsFrame'},{1,'frame_click','OptionsMenu','optionsFrame','Advanced stats'},
+            {2,'frame_click','OptionsMenu','optionsFrame','SEND'},{3,'frame_click','OptionsMenu','optionsFrame',1},
+            {4,'frame_click','OptionsMenu','optionsFrame','Leave'},{5,'frame_type','OptionsMenu','optionsFrame','50000'}},6)''')
+        self.assertEqual(values(g.rows), ['0 frame_click true buttons=3 1:Copy 2:off:SEND 3:Advanced_stats', '1 frame_click true clicked 3:Advanced_stats',
+                                          '2 frame_click true off 2:off:SEND', '3 frame_click true clicked 1:Copy',
+                                          '4 frame_click true no_button buttons=3 1:Copy 2:off:SEND 3:Advanced_stats', '5 frame_type true typed'])
+        self.assertEqual(values(g.pressed), ['Advanced stats', 'Copy', 'text 50000', 'done 50000 true'])
+        # a button whose state is a function (SEND is dead while the amount is more than the account holds)
+        lua.execute('''
+          pressed={};enough=false
+          OPT.optionsFrame.content[1].rows[1][1].properties.active=function() return enough end
+          local click={{0,'frame_click','OptionsMenu','optionsFrame','Copy'}}
+          dead=run(click,1);enough=true;alive=run(click,1)''')
+        self.assertEqual(values(g.dead), ['0 frame_click true off 1:off:Copy'])
+        self.assertEqual(values(g.alive), ['0 frame_click true clicked 1:Copy'])
+        self.assertEqual(values(g.pressed), ['Copy'])
+
     def test_the_top_level_bar_and_back_ops_press_the_helpers_routes(self):
         """interact: a click on the HUD's top level bar is Helper.scrollTopLevelInternal on the open menu with the entry's
         index (when the bar offers it); Back is Helper.closeMenu 'back'; the dock menu's reading names its ship and whether
@@ -3852,6 +3878,42 @@ class SyncVerdictTests(unittest.TestCase):
         check = self.Check()
         action_tests.watch_check(check, known, [('mapvis_secsim',)], 'factions')
         self.assertEqual([(m, o) for m, o, _ in check.results], [('readings', False)])   # what is known stays compared
+
+    def test_the_open_maps_stations_are_counted_out_of_x4s_own_list(self):
+        lua, g = ChainTests.client(self)
+        lua.execute('''
+          MAP={name='MapMenu',shown=true,holomap=5,renderedComponents={{id=1,name='Wharf'},{id=2,name='Unknown Station'},{id=3,name='Scout'}}}
+          tools.menu=function(name) return name=='MapMenu' and MAP or nil end
+          tools.env.ReadText=function(page,line) return page==20109 and line==5201 and 'Unknown Station' end
+          tools.C=setmetatable({IsComponentClass=function(id,class) return class=='station' and id<3 end},{__index=tools.C})
+          rows=run({{0,'map_stations'}},1);MAP.shown=false;closed=run({{0,'map_stations'}},1)''')
+        self.assertEqual(values(g.rows), ['0 map_stations true drawn=2 unnamed=1 objects=3'])
+        self.assertEqual(values(g.closed), ['0 map_stations true no_map'])
+
+    def station_names(self, finder, above, among, swap=False):
+        """The marks that failed, for what the two maps said (drawn, unnamed) in the two looks."""
+        action_tests.set_players(2)
+        line = lambda pair: [{'tick': 9, 'ok': True, 'text': 'drawn=%d unnamed=%d objects=40' % pair}]
+        mine, others = {'steps': {'above_map': line(finder)}}, {'steps': {'above_map': line(above), 'among_map': line(among)}}
+        check = self.Check()
+        action_tests.StationNames.report(check, {1: others, 2: mine} if swap else {1: mine, 2: others}, SimpleNamespace(swap=swap))
+        return [mark for mark, ok, _ in check.results if not ok]
+
+    def test_a_station_of_another_company_alone_is_not_on_the_map_without_its_name(self):
+        for swap in (False, True):
+            self.assertEqual(self.station_names((7, 0), (0, 0), (5, 0), swap), [])
+            self.assertEqual(self.station_names((7, 0), (7, 7), (7, 2), swap), ['above_named', 'among_named'])   # the owner's map
+            self.assertEqual(self.station_names((0, 0), (0, 0), (0, 0), swap), ['found', 'among_drawn'])         # no scene at all
+
+    def test_the_finder_is_gone_before_the_other_player_looks(self):
+        for swap in (False, True):
+            a = SimpleNamespace(swap=swap)
+            warps = [e for e in action_tests.StationNames.plan(a)[0] if e[1] == 'sector_warp']
+            finder = 2 if swap else 1
+            self.assertEqual([e[2] for e in warps], [finder] * 5 + [3 - finder] * 2)
+            self.assertEqual(warps[4][3], action_tests.StationNames.AWAY)
+            self.assertEqual([e[0] for e in warps], sorted(e[0] for e in warps))
+            self.assertGreaterEqual(warps[5][5], 80000)      # above the middle, beyond a ship's radar
 
     def test_mapvis_the_player_factions_scout_has_its_way_known_before_its_order(self):
         # mv5b: player 1's company is X4's player faction (autopilot over known gates only): the scout never left

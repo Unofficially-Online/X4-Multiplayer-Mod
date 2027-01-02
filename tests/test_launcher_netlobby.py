@@ -418,7 +418,7 @@ class Backend(unittest.TestCase):
         self.assertIn('Then a second X4 prepares and saves a new game for 2 players (about 2 minutes); a small window says so.',
                       lines)
         self.assertIn('X4 comes back by itself, straight into the game. The game is kept: hosting it again starts at once.', lines)
-        self.assertIn('X4 Online has started a second X4 to prepare and save a new game for 2 players (about 2 minutes, '
+        self.assertIn("Silver's Multiplayer Mod has started a second X4 to prepare and save a new game for 2 players (about 2 minutes, "
                       '6-8 GB of memory). It closes itself.', self.notices[0])
         self.assertEqual(self.notices[-1], 'closed')                                       # gone once the session is made
 

@@ -73,6 +73,9 @@ static uint64_t nmesh_shared_builds, nmesh_shared_late;
 /* Plans one PC had in hand as its own when their sector was handed over or opened: agreed on from that step on (owned.h). */
 static uint64_t nmesh_handed;
 static uint64_t nmesh_cuts; /* this PC's own that were left off, and are made anew (owned.h) */
+/* Everybody's plans that were taken, those of them in a sector that had an owner, and one number of whose they were and in which
+ * step each was: the same on every PC, or X4's scripts hear of a floor in other steps (owned.h). */
+static uint64_t nmesh_took, nmesh_took_reopened, nmesh_took_sum;
 /* Whose turn it is (in_turn.h), under the lock: everybody's plans are under way (`common_run`), or they wait
  * since the step `shut` (0: they do not) until every PC has said that it has none in hand (`opens`). */
 static int nmesh_common_run, nmesh_opens;
@@ -96,6 +99,14 @@ static uint64_t nmesh_asides_lost; /* of the latter, those that X4 wants all the
 static uint64_t nmesh_asides_opened; /* and of the former, those whose sector had opened, which were thrown away before */
 /* X4MP_PLANS_OPENED=0: they are thrown away as before, for a counter-proof. */
 static int nmesh_opened_off;
+/* X4MP_PLANS_ENDED=0: the plan of a thing that has ended is one of everybody's as before, for a counter-proof. And so often one was
+ * found that is this PC's own for that (in_turn.h): each PC's own number. */
+static int nmesh_ended_off;
+static volatile LONG64 nmesh_plans_over;
+/* X4MP_PLANS_REOPENED=0: what lies in a sector that had an owner is not seen as everybody's, as before, for a counter-proof. And so
+ * often everybody's began to wait for the plan of such a thing first (in_turn.h): the same on every PC. */
+static int nmesh_reopened_off;
+static uint64_t nmesh_shut_reopened;
 /* Status counters, under the lock: the build ones by the cache's thread, the join ones by the main thread. */
 static uint64_t nmesh_generated, nmesh_regenerated, nmesh_join_builds, nmesh_free_builds, nmesh_waited,
         nmesh_deferrals, nmesh_held_deferred, nmesh_joins, nmesh_join_passes, nmesh_join_us,

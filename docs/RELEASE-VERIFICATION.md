@@ -1,4 +1,4 @@
-# X4 Online Pre-Release Verification Gate
+# Silver's Multiplayer Mod Pre-Release Verification Gate
 
 Unified pre-release desync, crash, performance, privacy, and gameplay-behavior regression suite composed on top of the existing harnesses (`action_tests.py`, `feature_matrix.py`, `station_walk_test.py`, `station_build_test.py`, `test_missions.py`, `x4ls.py`, `check_gate_options.py`, `probe_globals_check.py`, `check.py`, and `make_linux_package.py`).
 

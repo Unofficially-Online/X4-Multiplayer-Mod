@@ -39,8 +39,10 @@ const IN_LINE: usize = 40;
 const LINE: [usize; 2] = [256, 1400];
 /// Where a request names the space of its points (READING: 0xebdcc0 resolves it).
 const SPACE: usize = 0x18;
-/// X4's numbers of how big a thing is: half of its size, then its middle.
-const BOUNDS: usize = 12;
+/// X4's numbers of how big a thing is: half of its size, its middle, half its diagonal. X4 keeps three more words behind them and
+/// never writes those. MEASURED (yardstill-0595w18-off): with them in the number two destroyers were unlike in 15 of 15 ways, and
+/// their sizes were alike in all 212 looks.
+const BOUNDS: usize = 9;
 
 /// See `SWITCH`.
 static IS_ON: AtomicBool = AtomicBool::new(true);
@@ -101,7 +103,7 @@ fn fold(words: &[u32]) -> u32 {
     (all ^ all >> 32) as u32
 }
 
-/// The first three of each four words: X4 leaves in the fourth what was there.
+/// The first three of each four words, and a last one that stands alone: X4 leaves in the fourth what was there.
 fn threes<const ALL: usize>(words: &[u32; ALL]) -> u32 {
     let mut out = [0; ALL];
     for (at, &own) in words.iter().enumerate() {
@@ -313,6 +315,17 @@ mod tests {
             if own == moved { 77 } else { own as u32 }
         };
         asked(Address::new(at(&request) as usize), |id| id * 16, lies)
+    }
+
+    /// What X4 never writes of a size does not count; half the diagonal does.
+    #[test]
+    fn a_size_is_what_x4_writes() {
+        let size: [u32; BOUNDS] = core::array::from_fn(|at| at as u32 + 1);
+        for at in 0..BOUNDS {
+            let mut other = size;
+            other[at] += 1;
+            assert_eq!(threes(&other) == threes(&size), at % 4 == 3);
+        }
     }
 
     /// Something that stands elsewhere changes its own number and the one of all places, and nothing else.

@@ -2009,6 +2009,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_foot_transport();
     test_pilot_foot_doors();
     test_pilot_foot_door_why();
+    test_pilot_foot_door_comes();
     test_pilot_foot_door_locks();
     test_pilot_foot_people();
     test_pilot_foot_people_look();

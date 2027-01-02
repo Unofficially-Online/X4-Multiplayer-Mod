@@ -261,7 +261,7 @@ class StateForTheViews(unittest.TestCase):
         job.thread.join(5)
         _, phase, lines, _ = flow.state.view()
         self.assertEqual(phase, 'error')
-        self.assertEqual(lines[:2], ('Something went wrong in X4 Online.', "The launcher's log has the details."))
+        self.assertEqual(lines[:2], ("Something went wrong in Silver's Multiplayer Mod.", "The launcher's log has the details."))
         self.assertFalse([line for line in lines if 'KeyError' in line])
         self.assertTrue([row for row in logs if "Broken failed at 'starting': KeyError: 'slot'" in row], logs)
 

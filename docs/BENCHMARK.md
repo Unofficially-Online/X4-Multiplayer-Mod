@@ -1,30 +1,30 @@
 # Comparing two versions on your PC, while you work
 
-This measures how fast two versions of X4 Online run the same save on your PC, while you go on working.
+This measures how fast two versions of Silver's Multiplayer Mod run the same save on your PC, while you go on working.
 
 **What it does to your X4:** it starts X4 by itself, without sound and in windows behind your other windows, plays six
 games one after the other, and closes X4 after each. Keyboard and mouse stay yours. Your own saves, settings and
-installed X4 Online are not changed.
+your installed version of the mod are not changed.
 
 **Never compare a game in the background with a visible one.** Compare only what one run of this tool measured.
 
 ## What you need
 
 - X4: Foundations on Steam, with Steam running.
-- X4 Online installed.
-- This tool: it is in the `repo` folder of an X4 Online that has this page (`docs\BENCHMARK.md`), or in the download
+- Silver's Multiplayer Mod installed.
+- This tool: it is in the `repo` folder of a version of the mod that has this page (`docs\BENCHMARK.md`), or in the download
   `X4-Online-benchmark.zip`. Unpack the zip into a folder of its own, for example `C:\x4-benchmark`.
-- The installers (`X4-Online-<version>-windows.msi`) of the two versions you want to compare, from the
+- The installers (`X4-Online-<version>-windows.msi`, older ones without `-windows`) of the two versions you want to compare, from the
   [releases page](https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases). They are only unpacked, not
-  installed: your installed X4 Online stays as it is.
-- A multiplayer save. Host a game from your busy save with X4 Online, save in it, and close it. If the two versions are
+  installed: your installed copy of the mod stays as it is.
+- A multiplayer save. Host a game from your busy save with the mod, save in it, and close it. If the two versions are
   not the same age, make the save with the **older** one: a version may not read a newer one's save.
 
-Nothing else: Python is part of X4 Online.
+Nothing else: Python is part of the mod.
 
 ## The command
 
-Close X4 and X4 Online. Open the Start menu, type `powershell`, press Enter, and paste this. Change the two file names on
+Close X4 and Silver's Multiplayer Mod. Open the Start menu, type `powershell`, press Enter, and paste this. Change the two file names on
 the last line first. With the zip, also make the second line say where you unpacked it: `$t = "C:\x4-benchmark"`.
 
 ```powershell
@@ -34,7 +34,7 @@ $t = "$x\repo"
   --a "$HOME\Downloads\X4-Online-0.29.0.2.msi" --b "$HOME\Downloads\X4-Online-0.30.0-windows.msi"
 ```
 
-If you installed X4 Online into another folder, put that folder on the first line.
+If you installed the mod into another folder, put that folder on the first line.
 
 - `--save newest` takes your newest multiplayer save. For another one, give its file: `--save "D:\...\name.xml.gz"`.
 - `--solo 1` starts one X4. Leave it out to play both players on this PC: two X4 then run at once, with twice the memory.
@@ -74,15 +74,15 @@ no saves, no folder names and no player names.
 - These games have their own X4 folder view (`x4ls-lanes-background` on the drive X4 is on), because Windows remembers
   that they are muted. Your own games keep their sound.
 - They play in an X4 profile of their own (folder `45863` in `Documents\Egosoft\X4`, with two players also `45864`).
-  Your normal profile and the one X4 Online plays in are not used: saves, settings, loadouts and station plans stay.
-- X4 Online sends nothing from these games: no reports, no logs.
+  Your normal profile and the one Silver's Multiplayer Mod plays in are not used: saves, settings, loadouts and station plans stay.
+- The mod sends nothing from these games: no reports, no logs.
 
 ## What it leaves on your PC
 
 About 1 GB, all of it yours to delete when no benchmark runs:
 
 - In the tool's folder (`repo` or where you unpacked the zip): `.local\perf-bench` (the unpacked versions, a copy of your
-  save, the results) and `.local\x4ls` (X4's unpacked data). In the X4 Online folder keep `.local\x4ls`. An update or
-  removal of X4 Online does not take these folders away.
+  save, the results) and `.local\x4ls` (X4's unpacked data). In the folder `X4 Online`, the mod's own, keep `.local\x4ls`. An update or
+  removal of Silver's Multiplayer Mod does not take these folders away.
 - The X4 profiles `45863` and `45864` named above.
 - Windows' volume mixer remembers that X4 in the folder of these games is muted. That touches no other X4.

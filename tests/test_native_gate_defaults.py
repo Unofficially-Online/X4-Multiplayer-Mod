@@ -301,9 +301,10 @@ class TableTests(unittest.TestCase):
         keys = set(re.findall(r'native_gate_[a-z0-9_]+', PROBE)) - set(files)
         known = set(defaults.ON_KEYS) | set(defaults.DIAGNOSTIC_KEYS) | set(defaults.EXCLUDED_KEYS) | set(defaults.TUNING_KEYS) | set(defaults.TABLE['session'])
         self.assertEqual(sorted(keys - known), [])
-        # the chat reads the first four (native_gate_chat.lua: the kept colour, say_told, say_left_out, start); Play42P sets the last, nothing reads it
-        self.assertEqual(sorted(known - keys), ['native_gate_chat_again', 'native_gate_chat_told', 'native_gate_left_out', 'native_gate_not_here',
-                                                  'native_gate_world_timing_fields'])
+        # the chat reads the first five (native_gate_chat.lua: the kept colour, the chosen one, say_told, say_left_out, start); Play42P sets
+        # the last, nothing reads it
+        self.assertEqual(sorted(known - keys), ['native_gate_chat_again', 'native_gate_chat_color', 'native_gate_chat_told', 'native_gate_left_out',
+                                                  'native_gate_not_here', 'native_gate_world_timing_fields'])
 
     def test_waiting_feedback_uses_the_probe_defaults(self):
         for key in ('native_gate_stall_notice', 'native_gate_stall_echo'):

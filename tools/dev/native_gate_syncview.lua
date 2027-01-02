@@ -2,15 +2,18 @@
 -- here is read by the simulation, the wire or the declared state; it reads the gate's counters and the relay's sync view
 -- (gate.sync_view: the relay's NGSYNC once a second) and draws them.
 --
--- What a player sees: Escape -> Multiplayer session has a "Sync & network" section (X4LAN_MP_UI.sync_rows, from
--- M.lines), and Ctrl+Shift+S toggles a small box at the top right of the HUD with the same lines in a fixed-width font:
+-- What a player sees: Ctrl+Shift+S toggles a small box at the top right of the HUD (the owner, 1 Jan 2027: plain words, in
+-- the look of the Multiplayer pages): 'In sync' or 'Out of sync, resyncs in 4:12'; the steps and pictures of the last second;
+-- a row a player with colour, name, a word only when it matters, and the ping. An amber row: everybody waits for that player.
+-- Pressed again it is its first line alone, for a video; then it is off. Every number there is stands on the page Advanced
+-- stats (Escape -> Multiplayer session; X4LAN_MP_UI.stats_view, from M.stats_lines):
 --   IN SYNC  step 12 345 (compared 12 340)   or   OUT OF SYNC since step 12 001  (mismatches 3)
 --   digests  1:3fa9c1d2  2:3fa9c1d2   (every client's short world digest of the compared step, from the relay)
 --   game 06:51.2   steps/s 30.0 / 30   fps 58
 --   window k 2  pilot 4   relay | direct | LAN (region)   (the connection's kind, never an address: M.mode_text)
 --   players: slot, name in the slot's colour, ping
---   uptime 06:52   X4 Online 0.24.0 (gate 1a2b3c4d)
--- The box (not the page) also has the performance: speed, whom the game waits for, where this PC's step goes (below).
+--   uptime 06:52   Silver's Multiplayer Mod 0.24.0 (gate 1a2b3c4d)
+--   the performance: speed, whom the game waits for, where this PC's step goes (below), measured while that page is open
 -- The box is off by default; native_gate_sync_view = {overlay = true} shows it from the start (showcase, streaming).
 -- The verdict is the relay's: it compares every client's digest of every step. A relay of an older release sends no
 -- sync view: "sync unknown (older relay)". Rows: SYNCVIEW_START, SYNCVIEW_SHOWN, SYNCVIEW_TOGGLE, SYNCVIEW_FRAME_ERROR,
@@ -29,6 +32,11 @@ M.VIEW_TYPE = 'syncview'
 M.FONT = 'Zekton bold fixed'   -- one width per character: digits stay in place from one frame to the next
 M.FONTSIZE = 9
 M.ROW_HEIGHT = 16
+M.BOX_WIDTH = 300              -- the box, 1080p pixels; its columns: colour, name, word, ping
+M.BOX_COLUMNS = {20, 102, 118}
+M.BOX_HEAD, M.BOX_ROW = 24, 20
+M.BOX_S = 1                    -- the box's words are made again this often, and X4 draws it anew only when one is another
+M.BOX_GOOD, M.BOX_BAD = {r = 16, g = 44, b = 36, a = 92}, {r = 58, g = 46, b = 18, a = 92}   -- behind the first line; behind who is waited for
 M.WIDTH = 544                  -- 1080p pixels (Helper.scaleX scales them with X4's UI scale): ~73 characters + inner pad
 M.MARGIN = 16
 M.REFRESH_S = 0.25             -- the view's numbers are read again this often
@@ -55,7 +63,7 @@ M.NET_DEESCALATE_S = 2.0       -- sustained warn seconds to de-escalate bad -> w
 M.NET_WIDTH = 92               -- compact 1080p px width (icon + short metric pill)
 M.NET_ICON_SIZE = 16           -- icon px (1080p, scaled with Helper.scaleY)
 M.NET_ROW_HEIGHT = 20          -- row px (1080p)
-M.MOD_NAME = "Silver's X4 MP Mod"
+M.MOD_NAME = "Silver's Multiplayer Mod"   -- UI.NAME of the Multiplayer page once more: a session may run without that file
 M.PRESENCE_POLL_S = 5.0        -- seconds between read-only live sector/activity UI queries
 M.PRESENCE_LOG_S = 5.0         -- minimum seconds between PRESENCE_STATE bridge log rows
 M.STEAM_REFRESH_S = 15.0       -- minimum seconds between identical Steam Rich Presence refreshes
@@ -252,10 +260,10 @@ end
 --   back      (31 Dec, the owner's round on a server: told 'real, stays' at 3,430, alike again from 3,740 on, and the page
 --             said OUT OF SYNC for as long as they played.) Only where sectors have owners: there a part of a ship may come
 --             late to one PC and be put right by its owner. A split told as 'stays' that is then equal for HEAL_STEPS
---             compared steps, and at the next census step as well, is told as in sync again, once in a game: the next one
---             stays. An unlike step meanwhile begins the count anew; a save, a join or a resync meanwhile ends it
---             (X4LAN_SPLIT_ENDS): it stays apart. For this
---             view it is 'healed' with healed_split.back; its row says kind=back, for it is no heal to who counts splits.
+--             compared steps, and at the next census step as well, is told as in sync again, BACK_MAX times within half an
+--             hour (1 Jan; once in a game before: a second one stood on the page while the games were equal): the next one
+--             within that time is 'often', a game that keeps parting, and stays. An unlike step meanwhile begins the count
+--             anew; a save, a join or a resync meanwhile ends it (X4LAN_SPLIT_ENDS): it stays apart. For this view it is 'healed' with healed_split.back; its row says kind=back, for it is no heal to who counts splits.
 --             (The world census is compared at its own steps alone: one that is unlike inside the split is one unlike step like
 --             any other, and the steps behind it are alike although the world is not.)
 --   checking  until one of those: nothing told yet (two to four seconds).
@@ -267,12 +275,25 @@ M.HEAL_STEPS = M.SHIP_ROUND + 1
 M.CHECK_MAX_STEPS = 600
 M.FLAP_SPLITS = 3
 M.FLAP_STEPS = 1800
+M.BACK_MAX = 3
+M.BACK_WITHIN_S = 1800
 M.CENSUS_STRIDE = 1800
 
 -- A save of a person's, of the clock or a milestone, a join, a resync: what the PCs were at that step goes on from there.
 M.ends = 0
 function X4LAN_SPLIT_ENDS(why)
   M.ends, M.ended_by = M.ends + 1, why
+end
+
+-- So many splits told as apart came back within the last half hour.
+local function backs_lately(st)
+  local now, count = tonumber(M.now()) or 0, 0
+  for _, at in ipairs(st.backs or {}) do
+    if now - at < M.BACK_WITHIN_S then
+      count = count + 1
+    end
+  end
+  return count
 end
 
 -- The split told as apart is equal again (the rule's 'back'): 'healed', or 'apart' as before.
@@ -283,7 +304,7 @@ local function comes_back(st, sync, stride)
   end
   local n = tonumber(sync.mismatches) or 0
   local split = type(sync.split) == 'table' and sync.split or nil
-  if st.came_back or (a.ends or M.ends) ~= M.ends then
+  if (a.ends or M.ends) ~= M.ends then
     a.final = true
     return 'apart'
   end
@@ -297,6 +318,9 @@ local function comes_back(st, sync, stride)
   if stride > 0 and math.floor(c / stride) <= math.floor(a.last / stride) then
     return 'apart'   -- the world itself has not been compared since
   end
+  st.backs = st.backs or {}
+  st.backs[#st.backs + 1] = tonumber(M.now()) or 0
+  -- came_back: the newest one's start; the probe's split_gate holds the checks that would end the session from then on
   st.came_back, st.base, st.open, st.apart = a.start, n, nil, nil
   st.healed_split = {start = a.start, last = a.last, steps = a.steps, exact = a.exact, back = true}
   st.kind = 'healed'
@@ -339,7 +363,7 @@ function X4LAN_SPLIT_JUDGE(st, sync, stride)
   if o.exact and stride > 0 and o.start % stride == 0 then
     why = 'census'
   elseif (sync.diverged and c or o.last) - o.start >= M.CHECK_STEPS then
-    why = 'stays'
+    why = backs_lately(st) >= M.BACK_MAX and 'often' or 'stays'
   elseif not sync.diverged and c - o.last >= M.HEAL_STEPS then
     st.healed = st.healed or {}
     st.healed[#st.healed + 1] = o.start
@@ -446,7 +470,20 @@ local function palette(slot)
   return type(c) == 'table' and c or nil
 end
 
--- The lines of the view (the session page's section and the overlay): {label, text, color, slot}.
+M.color = palette
+-- A player's line is slow (the word on the session page; the numbers are on Advanced stats): there and back in SLOW_MS or more.
+M.SLOW_MS = 180
+function M.slow(slot)
+  local view = M.read()
+  local sync = type(view) == 'table' and view.sync or nil
+  if not sync or sync.age > M.STALE_S then
+    return false
+  end
+  local ms = tonumber(sync.net and sync.net[slot]) or tonumber(sync.rtt and sync.rtt[slot])
+  return ms ~= nil and ms >= M.SLOW_MS
+end
+
+-- The lines of the view (Advanced stats and the overlay): {label, text, color, slot}.
 function M.lines(view)
   local out = {}
   local text, color = M.verdict(view)
@@ -634,9 +671,9 @@ function M.read()
   return view
 end
 
--- ---- performance (6 Dec, the Ctrl+Shift+S box only) ---------------------------------------------------------------
+-- ---- performance (6 Dec; since 1 Jan 2027 the page Advanced stats only) ---------------------------------------------------------------
 -- What the game's speed is, whom it waits for and where this PC's step goes, in ms, the biggest part first. Everything
--- here is read from counters the gate and the relay keep anyway, and only while the box is on (M.on): closed, it costs
+-- here is read from counters the gate and the relay keep anyway, and only while that page is open: closed, it costs
 -- the one test of M.on in M.update. Open, one gate.frame_timing and one gate.render_split per step (the last step's
 -- values), and once a second the sums; every figure is a second's mean. M.perf.cost_us: what that takes per UI frame
 -- (SYNCVIEW_STATUS perf_us=), and it counts as the mod's own time.
@@ -796,7 +833,7 @@ function M.perf_second()
   add('Radar', path and radar)
   add('Preparing the picture', mean('slot10'))
   add('Traffic and asteroid fields', joined)
-  add('X4 Online itself', mod)
+  add('The mod itself', mod)
   add('Waiting for the other players', others, true)
   add('Spare time at this speed', idle - others, true)
   local sum = 0
@@ -882,6 +919,11 @@ function M.perf_verdict(view)
 end
 
 -- The box's lines: the verdict, the performance, then the session's lines; M.lines alone until there are figures.
+-- Every line of the page Advanced stats. Asking for them keeps the performance measured (M.update) for two seconds more.
+function M.stats_lines()
+  M.watch_until = M.now() + 2
+  return M.box_lines(M.read())
+end
 function M.box_lines(view)
   local lines = M.lines(view)
   local now = M.perf and M.perf.now
@@ -1625,6 +1667,13 @@ function M.signature()
     local net = M.net or {}
     return 'net|' .. tostring(net.state) .. '|' .. tostring(net.cause) .. '|' .. tostring(net.label)
   end
+  if not M.stall and M.box then
+    local parts = {M.box.head, M.box.right, M.box.sub}
+    for _, player in ipairs(M.box.players) do
+      parts[#parts + 1] = player.name .. '|' .. player.word .. '|' .. player.ping
+    end
+    return table.concat(parts, '\n')
+  end
   local parts = {}
   for i = 1, M.ROWS do
     local row = M.rows and M.rows[i]
@@ -1706,10 +1755,136 @@ local function build_net_icon(m)
   M.net_icon_kind = tostring(net.state) .. ':' .. tostring(net.cause or '')
 end
 
+-- ---- the box --------------------------------------------------------------------------------------------------------
+-- What it says, once a second: {state = 'good' | 'apart' | 'silent', head, right, sub, waited, players = {{slot, name, word, ping}}}.
+function M.box_read(view, t)
+  local sync = view.sync
+  local fresh = sync ~= nil and sync.age <= M.STALE_S
+  local box = {state = 'good', head = 'In sync', right = '', sub = '', players = {}}
+  if (M.split_state or {}).kind == 'apart' then
+    box.state, box.head = 'apart', 'Out of sync'
+    local ok, s = pcall(M.resync_state or tostring)
+    local okl, left = pcall(M.resync_left or tostring)
+    if ok and type(s) == 'table' and s.running then
+      box.right = 'the resync runs'
+    elseif okl and type(left) == 'number' then
+      left = math.max(0, math.ceil(left))
+      box.right = left > 0 and string.format('resyncs in %d:%02d', math.floor(left / 60), left % 60) or 'resyncs now'
+    end
+  elseif not fresh then
+    box.state, box.head = 'silent', 'No word from the others'
+  end
+  local was = M.box_rate
+  M.box_rate = {at = t, step = tonumber(view.step) or 0, frames = M.frames or 0}
+  if M.size == 'line' then
+    return box
+  end
+  if was and t > was.at then
+    local span = t - was.at
+    box.sub = string.format('%d steps a second   |   %d pictures', math.floor((M.box_rate.step - was.step) / span + 0.5),
+      math.floor((M.box_rate.frames - was.frames) / span + 0.5))
+  end
+  -- whom everybody waits for: a game inside a long step, else who held the game back the most in the last seconds (the relay's
+  -- <held>, never the ms of a step: a slow PC nobody waits for slows nobody)
+  if fresh then
+    local most = M.SLOW_HELD
+    for slot, held in pairs(sync.held or {}) do
+      if held >= most then
+        box.waited, most = slot, held
+      end
+    end
+    box.waited = M.busy_other(view) or box.waited
+  end
+  for slot = 1, tonumber(view.clients) or 0 do
+    local ms = fresh and (tonumber(sync.net and sync.net[slot]) or tonumber(sync.rtt and sync.rtt[slot])) or nil
+    local word = ''
+    if slot == view.slot and fresh and sync.own_line then
+      word = 'connection lost'
+    elseif box.waited == slot then
+      word = 'everybody waits'
+    elseif slot ~= view.slot and ms and ms >= M.SLOW_MS then
+      word = 'slow connection'
+    elseif fresh and sync.rate and sync.rate.why == 'a' and sync.rate.slot == slot and sync.rate.hz < M.FULL_HZ then
+      word = 'slow PC'
+    end
+    box.players[slot] = {slot = slot, name = M.name_in(view, slot), word = word,
+      ping = slot ~= view.slot and ms and string.format('%d ms', ms) or ''}
+  end
+  return box
+end
+M.FULL_HZ = 30   -- steps a second from which on nobody's PC is called slow
+
+-- The parts the frame is built by: another shape is another frame.
+function M.box_shape(box)
+  return table.concat({M.size or 'full', box.state, tostring(box.waited), #box.players}, ' ')
+end
+
+local function build_box(m)
+  local width = math.floor(scaled(M.BOX_WIDTH))
+  local x = math.floor((Helper.viewWidth or 1920) - width - scaled(M.MARGIN))
+  local y = math.floor(scaled(M.MARGIN))
+  if m.frames and m.frames[M.LAYER] then
+    Helper.clearDataForRefresh(m, M.LAYER)
+  end
+  local tall = math.max(100, math.floor((Helper.viewHeight or 1080) - y))   -- (as tall as the view first: see build)
+  local frame = Helper.createFrameHandle(m, {layer = M.LAYER, x = x, y = y, width = width, height = tall, standardButtons = {},
+    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = false, keepHUDVisible = true,
+    keepCrosshairVisible = true, enableDefaultInteractions = false, closeOnUnhandledClick = false, viewHelperType = M.VIEW_TYPE})
+  frame:setBackground('solid', {color = color('optionsmenu_cell_background') or nil})
+  local tbl = frame:addTable(4, {tabOrder = 0, x = 0, y = 0, width = width, highlightMode = 'off', reserveScrollBar = false, borderEnabled = false})
+  for index, wide in ipairs(M.BOX_COLUMNS) do
+    tbl:setColWidth(index, math.floor(scaled(wide)), false)
+  end
+  local function text(row, col, span, read, size, colour, extra)
+    local cell = row[col]
+    if span > 1 then
+      cell = cell:setColSpan(span) or cell
+    end
+    local p = {font = 'Zekton outlined', fontsize = size, x = 6, y = 2, color = color(colour)}
+    for key, value in pairs(extra or {}) do
+      p[key] = value
+    end
+    cell:createText(function() local ok, said = pcall(read) return ok and tostring(said or '') or '' end, p)
+  end
+  local good = M.box.state == 'good'
+  local row = tbl:addRow(false, {bgColor = good and M.BOX_GOOD or M.BOX_BAD})
+  text(row, 1, 2, function() return M.box.head end, 11, good and 'text_positive' or 'text_warning',
+    {font = 'Zekton bold outlined', minRowHeight = M.BOX_HEAD, x = 8, y = 4})
+  text(row, 3, 2, function() return M.box.right end, 10, 'text_normal', {halign = 'right', y = 5})
+  if M.size ~= 'line' then
+    row = tbl:addRow(false, {})
+    text(row, 1, 4, function() return M.box.sub end, 9, 'text_lowlight', {minRowHeight = M.BOX_ROW, x = 8, y = 4})
+    local icon = math.floor(scaled(10))
+    for index, player in ipairs(M.box.players) do
+      row = tbl:addRow(false, {bgColor = M.box.waited == player.slot and M.BOX_BAD or nil})
+      local c = palette(player.slot) or {r = 255, g = 255, b = 255}
+      row[1]:createIcon('solid', {width = icon, height = icon, x = math.floor(scaled(8)), y = math.floor(scaled(5)), scaling = false,
+        color = {r = c.r, g = c.g, b = c.b, a = 100}})
+      text(row, 2, 1, function() return M.box.players[index].name end, 10, 'text_normal', {minRowHeight = M.BOX_ROW})
+      text(row, 3, 1, function() return M.box.players[index].word end, 9, 'text_warning', {y = 3})
+      text(row, 4, 1, function() return M.box.players[index].ping end, 9, 'text_lowlight', {halign = 'right', y = 3})
+    end
+  end
+  M.geometry = string.format('x=%d y=%d w=%d view=%sx%s ui=%s size=%s players=%d', x, y, width, tostring(Helper.viewWidth),
+    tostring(Helper.viewHeight), tostring(Helper.uiScale), tostring(M.size or 'full'), #M.box.players)
+  frame.properties.height = tbl:getVisibleHeight()
+  local minimized = Helper.minimizedMenu   -- frame:display() closes a minimized menu: the overlay must not do that
+  Helper.minimizedMenu = nil
+  local ok, why = pcall(frame.display, frame)
+  Helper.minimizedMenu = minimized
+  if not ok then
+    error(why, 0)
+  end
+  M.frame, M.shown_mode, M.net_icon_kind = frame, 'box', nil
+end
+
 local function build()
   local m = menu()
-  if not M.stall and not M.on and M.want_net_icon() then
-    return build_net_icon(m)
+  if not M.stall then
+    if not M.on and M.want_net_icon() then
+      return build_net_icon(m)
+    end
+    return build_box(m)
   end
   local width = math.floor(scaled(M.WIDTH))
   local x = math.floor((Helper.viewWidth or 1920) - width - scaled(M.MARGIN))
@@ -1771,7 +1946,7 @@ local function build()
     error(why, 0)
   end
   M.frame = frame
-  M.shown_mode = M.stall and 'stall' or 'box'
+  M.shown_mode = 'stall'
   M.net_icon_kind = nil
 end
 
@@ -1821,15 +1996,18 @@ function M.hide(at_once)
   return true
 end
 
+-- Off, the box, its first line alone, off.
 function M.toggle(by)
-  M.on = not M.on
-  log('SYNCVIEW_TOGGLE on=' .. tostring(M.on) .. ' by=' .. tostring(by or 'key'))
+  M.size = not M.on and 'full' or M.size ~= 'line' and 'line' or nil
+  M.on = M.size ~= nil
+  M.box, M.box_at, M.box_built, M.box_rate, M.read_at = nil, nil, nil, nil, nil   -- there at the press, not a moment later
+  log('SYNCVIEW_TOGGLE on=' .. tostring(M.on) .. ' size=' .. tostring(M.size or '-') .. ' by=' .. tostring(by or 'key'))
   if M.shown then
     M.hide()
   end
 end
 
--- Ctrl+Shift+S (the gate's gate.ui_key: X4's UI Lua reaches no user32): a press toggles the box once.
+-- Ctrl+Shift+S (the gate's gate.ui_key: X4's UI Lua reaches no user32): a press goes on to the box's next size once.
 local function down(vk)
   if M.keys then
     return M.keys(vk)
@@ -1958,31 +2136,31 @@ function M.update()
   end
   if M.cfg.native_gate_sync_view == false then return end
   M.poll_key()
-  if not M.on then
+  local watched = M.watch_until ~= nil and M.now() < M.watch_until   -- the page Advanced stats is open
+  if not watched then
     M.perf = nil   -- closed: nothing is measured
+  end
+  if not M.on and not watched then
     return M.draw()
   end
   local g = M.gate
   local clock = g and type(g.qpc_us) == 'function' and g.qpc_us or nil
   local start = clock and clock()
-  if not M.perf then
-    M.perf_reset()
+  if watched then
+    if not M.perf then
+      M.perf_reset()
+    end
+    pcall(M.perf_sample)
+    pcall(M.perf_second)
   end
-  pcall(M.perf_sample)
-  pcall(M.perf_second)
   M.draw()
-  if start and M.perf then
-    M.perf.self_us = M.perf.self_us + (clock() - start)
-    M.perf.updates = M.perf.updates + 1
-  end
-end
-
--- The box as tall as its lines: one built for another count is built again.
-function M.fit_rows()
-  local rows = math.max(M.MIN_ROWS, M.rows and #M.rows or 0)
-  if rows ~= M.ROWS then
-    M.ROWS = rows
-    M.refit = M.shown and M.shown_mode ~= 'net_icon' and not M.hide() or nil
+  if start then
+    local took = clock() - start
+    M.cost_us, M.cost_n = (M.cost_us or 0) + took, (M.cost_n or 0) + 1
+    if M.perf then
+      M.perf.self_us = M.perf.self_us + took
+      M.perf.updates = M.perf.updates + 1
+    end
   end
 end
 
@@ -1998,13 +2176,21 @@ function M.draw()
       if M.net_enabled() then
         pcall(M.net_poll, t, M.view, M.wait_ms)
       end
-      local ok, rows = pcall(M.box_lines, M.view)
-      M.rows = ok and rows or M.lines(M.view)
-      if not ok and not M.perf_failed then
-        M.perf_failed = true
-        log('SYNCVIEW_FRAME_ERROR performance ' .. tostring(rows))
+      if M.on and (not M.box or not M.box_at or t - M.box_at >= M.BOX_S or t < M.box_at) then
+        M.box_at = t
+        local ok, box = pcall(M.box_read, M.view, t)
+        if ok then
+          M.box = box
+        elseif not M.box_failed then
+          M.box_failed = true
+          log('SYNCVIEW_FRAME_ERROR box ' .. tostring(box))
+        end
+        local shape = M.box and M.box_shape(M.box)
+        if shape ~= M.box_built then
+          M.box_built = shape
+          if M.shown and M.shown_mode == 'box' then M.hide() end   -- built again below
+        end
       end
-      M.fit_rows()
     end
   end
   local game = in_game()
@@ -2015,7 +2201,7 @@ function M.draw()
       pcall(M.steam_update, t, M.view, game)
     end
   end
-  local want_mode = game and (M.on and 'box' or M.want_net_icon() and 'net_icon' or nil) or nil
+  local want_mode = game and (M.on and M.box and 'box' or M.want_net_icon() and 'net_icon' or nil) or nil
   local icon_kind = want_mode == 'net_icon' and (tostring(M.net.state) .. ':' .. tostring(M.net.cause or '')) or nil
   local owner = layer_owner()
   if M.shown and (owner == 'none' or owner == 'other') then
@@ -2056,14 +2242,17 @@ function M.status()
   log(string.format('SYNCVIEW_STATUS frames=%d fps=%s ctypes=%s on=%s shown=%s shows=%d layer=%d:%s%s', M.frames,
     fps and string.format('%.0f', fps) or '-', tostring(M.ctypes() or '-'), tostring(M.on == true),
     tostring(M.shown == true), M.shows or 0, M.LAYER, layer_text(),
-    M.perf and M.perf.cost_us and string.format(' perf_us=%.0f', M.perf.cost_us) or ''))
+    (M.cost_n or 0) > 0 and string.format(' perf_us=%.1f', M.cost_us / M.cost_n) or ''))
+  M.cost_us, M.cost_n = nil, nil
 end
 
 -- o: {cfg, gate, slot, clients, release, network = function() -> the lobby state's network}
 function M.start(o)
   M.cfg, M.gate, M.slot, M.clients = o.cfg or {}, o.gate, o.slot, o.clients
   local spec = type(M.cfg.native_gate_sync_view) == 'table' and M.cfg.native_gate_sync_view or {}
-  M.on = spec.overlay == true
+  M.on = spec.overlay == true or spec.overlay == 'line'
+  M.size = M.on and (spec.overlay == 'line' and 'line' or 'full') or nil
+  M.box, M.box_at, M.box_built, M.box_rate = nil, nil, nil, nil
   M.network = o.network
   M.release = o.release
   M.frames, M.started_at, M.started = 0, M.now(), true
@@ -2073,6 +2262,141 @@ function M.start(o)
   log('SYNCVIEW_START overlay=' .. tostring(M.on) .. ' key=Ctrl+Shift+S sync_view=' ..
     tostring(o.gate ~= nil and type(o.gate.sync_view) == 'function'))
   return M
+end
+
+-- ---- who works out what (the page 'Who works out what'; UI.map_view) --------------------------------------------------
+-- The split as this PC has it: gate.path_parallel_status('map'[, FIRST]), 200 sectors a call: 'known=152 first=0
+-- 98fcb/2/0/1200/340/3/2 ...' = the sector's runtime ID on this PC in hex / the player whose PC works it out (0: every PC) /
+-- 1 while it is being handed over / the step it has been so since / objects it had at the split / players near it / players
+-- in it (sums of bits). It reads what every PC has; nothing of the simulation reads or waits for it. Asked only while the
+-- page is open, at most once a second. Returns nil, 'off' in a game that shares no sectors, nil, 'wait' while nobody has one.
+M.MAP_S = 1
+function M.map_rows()
+  local f = M.gate and M.gate.path_parallel_status
+  if type(f) ~= 'function' then
+    return nil
+  end
+  local rows, first, known = {}, 0, nil
+  repeat
+    local ok, text = pcall(f, 'map', first)
+    local n = ok and type(text) == 'string' and tonumber(text:match('known=(%d+)')) or nil
+    if not n or n == 0 then
+      return nil
+    end
+    known = n
+    for id, slot, opening, since, weight, near, here in text:gmatch('(%x+)/(%d+)/(%d+)/(%d+)/(%d+)/(%d+)/(%d+)') do
+      if tonumber(id, 16) > 0 then   -- 0: not known here yet
+        rows[#rows + 1] = {id = id, slot = tonumber(slot), opening = opening == '1', since = tonumber(since), weight = tonumber(weight),
+          near = tonumber(near), here = tonumber(here)}
+      end
+    end
+    first = first + 200
+  until first >= known or first > 2000
+  return rows
+end
+
+-- Each sector's place on X4's map, once: its cluster's in the galaxy, sectors of one cluster close together round it.
+function M.map_places(rows)
+  local f = M.ffi_lib()
+  if not f then
+    return nil
+  end
+  if not M.map_cdef then
+    M.map_cdef = true
+    for _, line in ipairs({'typedef struct { const float x; const float y; const float z; const float yaw; const float pitch; const float roll; } UIPosRot;',
+      'typedef uint64_t UniverseID;', 'UniverseID GetContextByClass(UniverseID componentid, const char* classname, bool includeself);',
+      'UIPosRot GetPositionalOffset(UniverseID positionalid, UniverseID spaceid);', 'bool IsKnownToPlayer(UniverseID componentid);'}) do
+      pcall(f.cdef, line)   -- declared by X4's own menus or the probe already: that one stays
+    end
+  end
+  M.map_at = M.map_at or {}
+  local clusters = {}
+  for _, row in ipairs(rows) do
+    local place = M.map_at[row.id]
+    if not place then
+      local id = tonumber(row.id, 16)
+      local ok, cluster, c, s = pcall(function()
+        local cluster = f.C.GetContextByClass(id, 'cluster', false)
+        return tostring(cluster), f.C.GetPositionalOffset(cluster, f.C.GetContextByClass(id, 'galaxy', false)), f.C.GetPositionalOffset(id, cluster)
+      end)
+      if ok then
+        place = {cluster = cluster, cx = tonumber(c.x), cy = tonumber(c.z), dx = tonumber(s.x), dy = tonumber(s.z)}
+        M.map_at[row.id] = place
+      end
+    end
+    if place then
+      clusters[place.cluster] = clusters[place.cluster] or {}
+      table.insert(clusters[place.cluster], row)
+      row.place = place
+    end
+  end
+  local list = {}
+  for name, held in pairs(clusters) do
+    list[#list + 1] = {held = held, x = held[1].place.cx, y = held[1].place.cy}
+  end
+  local spacing   -- the nearest two clusters: one step of X4's map
+  for i = 1, #list do
+    for j = i + 1, #list do
+      local d = (list[i].x - list[j].x) ^ 2 + (list[i].y - list[j].y) ^ 2
+      if d > 0 and (not spacing or d < spacing) then spacing = d end
+    end
+  end
+  spacing = spacing and math.sqrt(spacing) or 1
+  for _, one in ipairs(list) do
+    local many, mx, my = #one.held, 0, 0
+    for _, row in ipairs(one.held) do mx, my = mx + row.place.dx / many, my + row.place.dy / many end
+    for _, row in ipairs(one.held) do
+      local dx, dy = row.place.dx - mx, row.place.dy - my
+      local length = math.sqrt(dx * dx + dy * dy)
+      local out = many > 1 and length > 0 and 0.27 * spacing / length or 0
+      row.x, row.y = one.x + dx * out, one.y + dy * out
+    end
+  end
+  return spacing
+end
+
+function M.map_read()
+  local t = M.now()
+  if M.map_seen and t - M.map_seen.at < M.MAP_S and t >= M.map_seen.at then
+    return M.map_seen.map, M.map_seen.why
+  end
+  local rows = M.map_rows()
+  local map, why = nil, 'off'
+  if rows then
+    why = 'wait'
+    local near = 0
+    for _, row in ipairs(rows) do near = math.max(near, row.near, row.slot) end
+    local spacing = near > 0 and M.map_places(rows)
+    if spacing then
+      local f, placed = M.ffi_lib(), {}
+      for _, row in ipairs(rows) do
+        if row.x then
+          local ok, known = pcall(function() return f.C.IsKnownToPlayer(tonumber(row.id, 16)) end)
+          row.name = ok and known and comp_prop(to_lua_id(string.format('%.0f', tonumber(row.id, 16))), 'name') or nil
+          placed[#placed + 1] = row
+        end
+      end
+      map = #placed > 0 and {sectors = placed, spacing = spacing, step = M.view and M.view.step, hz = M.hz_now()} or nil
+    end
+  end
+  M.map_seen = {at = t, map = map, why = why}
+  return map, why
+end
+-- What the page is drawn by: another split, another bubble, another sector of a player.
+function M.map_key()
+  local map, why = M.map_read()
+  if not map then
+    return why
+  end
+  local parts = {}
+  for _, row in ipairs(map.sectors) do
+    parts[#parts + 1] = row.slot .. '/' .. row.near .. '/' .. row.here .. (row.opening and '!' or '') .. (row.name and 'n' or '')
+  end
+  return table.concat(parts, ' ')
+end
+function M.step_ms(slot)
+  local sync = M.view and M.view.sync
+  return sync and sync.age <= M.STALE_S and sync.step_ms and sync.step_ms[slot] or nil
 end
 
 -- Opt-in presentation-only live map telemetry exporter (strictly inert unless X4MP_WEBMAP_FILE is set).

@@ -149,7 +149,7 @@ class CustomSavesFolderTests(unittest.TestCase):
             while time.monotonic() < deadline and flow.state.view()[3].get('saves_folder') is None:
                 time.sleep(0.02)
             _, _, _, snap = flow.state.view()
-            self.assertEqual(snap.get('mod_version'), 'X4 Online v0.28.6')
+            self.assertEqual(snap.get('mod_version'), 'Version 0.28.6')
             self.assertEqual(snap.get('release'), FakeKit.release)
 
             flow.change_saves_folder(str(new_runs))
@@ -173,7 +173,7 @@ class VersionDisplayTests(unittest.TestCase):
             root = None
 
         self.assertEqual(netkit.kit_version(KitWithRelease()), '0.28.6')
-        self.assertEqual(netkit.version_label(KitWithRelease()), 'X4 Online v0.28.6')
+        self.assertEqual(netkit.version_label(KitWithRelease()), 'Version 0.28.6')
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'kit'
@@ -186,7 +186,7 @@ class VersionDisplayTests(unittest.TestCase):
                 root = Path(tmp) / 'kit'
 
             self.assertEqual(netkit.kit_version(KitWithFile()), '0.28.7')
-            self.assertEqual(netkit.version_label(KitWithFile()), 'X4 Online v0.28.7')
+            self.assertEqual(netkit.version_label(KitWithFile()), 'Version 0.28.7')
 
     def test_mods_page_rows_includes_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +216,7 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
             'name': 'saves_and_version',
             'phase': 'idle',
             'lines': ['Ready.'],
-            'mod_version': 'X4 Online v0.28.6',
+            'mod_version': 'Version 0.28.6',
             'saves_folder': r'D:\X4OnlineSaves',
             'saves_folder_custom': True,
             'host_mods': [
@@ -224,33 +224,34 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
                 {'folder': 'baremod', 'label': 'BareMod', 'version': '2.1', 'on': True, 'workshop': ''},
             ],
         }
-        drawn = self.show(lua, g, views.state_of(row, stamp=1))
+        texts = self.show(lua, g, views.state_of(row, stamp=1), 'host').texts()
+        self.assertIn('Mod: TaterTrade (version 140)', texts)
+        self.assertIn('Mod: BareMod (v2.1)', texts)
+        drawn = self.show(lua, g, views.state_of(row, stamp=1), 'settings')
         self.clean(g)
         texts = drawn.texts()
         buttons = drawn.buttons()
-        self.assertIn('X4 Online v0.28.6', texts)
+        self.assertIn('Version 0.28.6', texts)
         self.assertIn('Change saves folder', buttons)
         self.assertIn('Reset', buttons)
         self.assertIn('Saves folder', texts)
         self.assertTrue(any('X4OnlineSaves' in t for t in texts))
-        self.assertIn('Mod: TaterTrade (version 140)', texts)
-        self.assertIn('Mod: BareMod (v2.1)', texts)
         drawn.press('Change saves folder')
         self.assertEqual(self.requests(g)[-1], 'CHANGESAVESDIR')
         drawn.press('Reset')
         self.assertEqual(self.requests(g)[-1], 'RESETSAVESDIR')
 
     def test_x4_from_gog_on_the_form(self):
-        """The Host form's last section: GOG's X4 without the switch for Steam's Play; both shops' X4 with a choice."""
+        """The settings of this PC: GOG's X4 without the switch for Steam's Play; both shops' X4 with a choice."""
         lua, g = self.start()
         drawn = self.show(lua, g, views.state_of({'name': 'gog', 'phase': 'idle', 'lines': [], 'shop': 'gog',
                                                   'steam_play': {'mp_profile': True},
-                                                  'x4_copy': {'now': 'gog', 'next': 'gog'}}, stamp=1))
+                                                  'x4_copy': {'now': 'gog', 'next': 'gog'}}, stamp=1), 'settings')
         self.clean(g)
         texts, buttons = drawn.texts(), drawn.buttons()
         self.assertIn('X4 from GOG', texts)
-        self.assertNotIn("Steam's Play starts X4 Online", texts)
-        self.assertIn('X4 Online plays your X4 from GOG', texts)
+        self.assertNotIn("Steam's Play starts Silver's Multiplayer Mod", texts)
+        self.assertIn('Plays your X4 from GOG', texts)
         self.assertIn('Restart in the multiplayer profile', buttons)
         drawn.press('Use X4 from Steam')
         self.assertEqual(self.requests(g)[-1], 'X4COPY|steam')

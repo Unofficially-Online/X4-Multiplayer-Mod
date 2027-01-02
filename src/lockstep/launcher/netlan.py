@@ -87,6 +87,7 @@ def one_listener(server):
 
 AWAY_S = 180   # a joiner who left for X4's restart or with an error is shown this long on the host's page
 LOADS = 'the game is loading'   # the refusal of a friend who has to wait until it runs
+MOVES = 'the game is just getting its join code'   # ... and of one with the home code while it goes over to the server
 KNOCK_S = 15   # a saved player's PC refused this lately still tries to come in (it asks every 5 s at most: netjoin.poll_every)
 
 
@@ -106,6 +107,7 @@ class GameHost:
         self.log = log
         self.public = public
         self.token = token
+        self.moving = False        # a home game on its way to the lobby server: nobody gets a place here (homecode.Door)
         self.knocks = {}           # slot -> (monotonic time, why): the saved players refused lately (knocking)
         self.game_id = None        # a master game: check-ins are taken for it, joins are sent to its code
         self.code = ''
@@ -552,6 +554,8 @@ class GameHost:
             return 'the overlay or the snapshot differs from the host\'s (copy the host\'s kit again)'
         if not legacy and str(hello.get('release')) != self.release:
             return f'this game runs release {self.release}, not {str(hello.get("release"))[:40]}'
+        if getattr(self, 'moving', False):
+            return MOVES
         why = game.build_refusal(game.local_build(), hello.get('x4'))
         if why:
             return why

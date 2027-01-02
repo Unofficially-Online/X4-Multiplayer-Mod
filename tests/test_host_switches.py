@@ -319,7 +319,7 @@ class Defaults(unittest.TestCase):
         self.assertIn(self.RADAR + '="2"', joined)
 
     # What this speed version turns on, each part by its own switch: (its name, on, X4's own way or the way before).
-    PARTS = (('X4MP_V3_CUTS', '2', '0'), ('X4MP_V3_PROBE', '2', '0'), ('X4MP_OWN_TRIM', '2', '0'),
+    PARTS = (('X4MP_V3_CUTS', '2', '0'), ('X4MP_V3_CUTS_PARTS', '15', '11'), ('X4MP_V3_PROBE', '2', '0'), ('X4MP_OWN_TRIM', '2', '0'),
              ('X4MP_V3_REGISTER', '2', '0'), ('X4MP_FIGHT_GUNS', '70', '6'), ('X4MP_FIGHT_MOVE', '2', '0'),
              ('X4MP_FIGHT_MOVE_STATIONS', '1', '0'), ('X4MP_V3_SCRIPTS', '2', '0'),
              ('X4MP_LANE_WAYS', '2', '0'), ('X4MP_REGIONS_DUE', '2', '0'), ('X4MP_PATH_TIDY', '2', '0'))

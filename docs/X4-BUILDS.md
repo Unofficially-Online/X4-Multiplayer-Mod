@@ -1,6 +1,6 @@
 # X4 builds the gate accepts
 
-**Supported: the current X4 version from Steam, build 634655. Older versions are no longer supported** (since X4 Online
+**Supported: the current X4 version from Steam, build 634655. Older versions are no longer supported** (since 
 0.29.3): the launcher does not start one and asks the player to update X4 in Steam. Build 611726 stands below only
 because the sources name its addresses.
 

@@ -1,11 +1,11 @@
 //! Tests of the way back into the step's check.
 extern crate std;
 
-use std::vec::Vec;
+use std::{string::String, vec::Vec};
 
-use x4::Cell;
+use x4::{Cell, Row};
 
-use super::back::{AGAIN, APART, OUT, SAME, next, set, verdict, write};
+use super::back::{self, AGAIN, APART, OUT, SAME, next, set, verdict, write};
 use super::plan::{Named, Plan};
 use super::travel::{read_joined, write_joined};
 use super::values::sum;
@@ -56,6 +56,40 @@ fn a_sector_that_opened_the_same_is_checked_at_once() {
     assert!(plan.is_outside(2) && !plan.is_outside(1) && !plan.is_unseen(1));
     plan.give(1, 2);
     assert!(plan.is_unseen(2), "it has an owner again");
+}
+
+/// THE FAULT: one PC opened two sectors as unlike, and another PC's count said 0. Every PC counts its word, and names the sector; for a
+/// resync it is no fault.
+#[test]
+fn a_sector_that_opens_otherwise_is_counted_on_every_pc() {
+    let says = || {
+        let mut text = [0; 256];
+        let mut row = Row::begin(&mut text);
+        back::now_fields(&mut row);
+        let length = row.finish();
+        String::from_utf8_lossy(&text[..length]).into_owned()
+    };
+    back::opens_otherwise(0xf_1902, false);
+    assert!(says().contains("sown_bk_loud=1 sown_bk_loud_last=f1902"), "{}", says());
+    back::opens_otherwise(0x9_244c, true);
+    assert!(says().contains("sown_bk_loud=1 sown_bk_loud_last=f1902"), "{}", says());
+}
+
+/// THE FAULT: the word 'opens as unlike' came when its sector had opened by itself, and what was raised in it was told to nobody. It is told now
+/// and counted; the word of an equal opening always was, and is no fault.
+#[test]
+fn a_word_that_comes_too_late_is_counted() {
+    let says = || {
+        let mut text = [0; 256];
+        let mut row = Row::begin(&mut text);
+        back::now_fields(&mut row);
+        let length = row.finish();
+        String::from_utf8_lossy(&text[..length]).into_owned()
+    };
+    back::word_too_late(false, 40);
+    assert!(says().ends_with("sown_bk_late_words=0 sown_bk_late_bytes=0"), "{}", says());
+    back::word_too_late(true, 72);
+    assert!(says().ends_with("sown_bk_late_words=1 sown_bk_late_bytes=72"), "{}", says());
 }
 
 /// All who play must have told it; who does not play is not waited for.

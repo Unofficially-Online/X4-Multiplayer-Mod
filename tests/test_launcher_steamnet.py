@@ -37,7 +37,7 @@ class Identities(unittest.TestCase):
                              "X4LAN_CONFIG = {enabled = false, lobby = {pipe = 'x4online', netplay = true}}\n")
             self.assertEqual((playtest / 'ui/config.lua').read_text(), steamplay.MENU_CONFIG)   # as it always was
             self.assertIn("lobby = {pipe = 'x4mp-playtest', server = true, title = 'Multiplayer (playtest)'}", steamplay.MENU_CONFIG)
-            self.assertIn('id="x4online_menu" name="X4 Online (menu)"', (release / 'content.xml').read_text())
+            self.assertIn('id="x4online_menu" name="Silver\'s Multiplayer Mod (menu)"', (release / 'content.xml').read_text())
             self.assertIn('<addon name="x4online_menu">', (release / 'ui.xml').read_text())
             x4 = folder.path / 'X4'
             (x4 / 'extensions').mkdir(parents=True)
@@ -381,7 +381,7 @@ class PageOverRealPipes(PipeHelperCase):
         g.X4LAN_LOBBY.request('HOST|0|2|Spiel')
         state = g.X4LAN_LOBBY.state
         self.assertEqual(state.phase, 'error')
-        self.assertEqual(state.lines[1], "X4 Online's helper did not get the request (HOST):")
+        self.assertEqual(state.lines[1], "The mod's helper did not get the request (HOST):")
         self.assertEqual(state.lines[2], 'the helper did not confirm it')
         self.assertIn('press Send report', state.lines[3])   # row 328: never a log file to send, it holds names
         self.assertIsNone(state.lines[4])

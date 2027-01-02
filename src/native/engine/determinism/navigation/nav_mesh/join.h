@@ -147,8 +147,11 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
                 ++nmesh_unkeyed;
             }
             /* One PC's own (owned.h): a build that is not told, as every one in the steps of a late join is not, was never
-             * judged, so it is asked for here, in the same step on every PC. Or no object at the take: the menu's (above). */
-            const int is_own = nmesh_join_owned[i] || (nmesh_is_owned && nmesh_is_owned(nmesh_join_ids[i]));
+             * judged, so it is asked for here, in the same step on every PC. Or no object at the take: the menu's (above).
+             * Only the sector counts here. MEASURED (row 644, r60on-server4-0595wsp10-1, 909): a room X4 took away while its mesh
+             * was made, 902 to 908, was there still on two PCs, which took it for their own since row 583 and left it out, and
+             * gone on the third, which folded it: the receipts alone parted. Ended, it folds on all, as it was at the take. */
+            const int is_own = nmesh_join_owned[i] || nmesh_comes_out_owned(nmesh_join_ids[i]);
             if (is_own || !nmesh_join_here[i]) {
                 ++nmesh_gone;
                 continue;

@@ -121,6 +121,8 @@ class station
 function work_out_size  0x8013f0  pin=0  status=proposed  -- slot 978: its size from its modules (READING)
 function hack_module  0x443850  pin=0  status=proposed  -- the station's module hacked (comment only)
 rva get_bounds  0x7eb460  status=proposed  -- U::Station vfunc 662: the bounds getter (lea rax,[rcx+0xc90])
+rva has_snapshot  0x7eb410  status=proposed  -- (station): slot 1001 of it: X4 keeps a snapshot of it, made as it left the live view (its time is at +0xb68)
+slot has_snapshot  1001  status=proposed  -- whether it has a snapshot: slot 799 (is it shown on the map) asks that of a station before the live view
 const bounds_size  0x24  status=proposed  -- a bounding struct: centre, extents, radius
 field bounds_fourth  0xc60  status=verified  -- a bounding struct
 field bounds  0xc90  status=verified  -- the bounding struct the getter returns

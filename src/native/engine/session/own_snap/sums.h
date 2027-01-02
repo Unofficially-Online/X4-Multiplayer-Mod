@@ -64,6 +64,12 @@ typedef struct {
 } own_snap_bends_doors;
 extern void x4sown_bends_by(const own_snap_bends_doors *doors);
 
+/* perf/sector_owner/list_missiles.rs Doors: what it does stands there (aims_of.h) */
+typedef struct {
+    uint32_t (*clears)(unsigned char *holder);
+} own_snap_list_doors;
+extern void x4sown_list_missiles_by(const own_snap_list_doors *doors);
+
 /* The sums of the zones and of the order come after those of the sections, and then the join's parts. */
 enum { OWN_SNAP_SEED_ZONE = OWN_SNAP_SECTIONS + 1, OWN_SNAP_SEED_ORDER, OWN_SNAP_SEED_JOIN, OWN_SNAP_SEED_DOCKS = 64,
        OWN_SNAP_SEED_SHIELDS, OWN_SNAP_SEED_RAMPS, OWN_SNAP_SEED_ASKED, OWN_SNAP_SEED_LINE, OWN_SNAP_SEED_LEFT, OWN_SNAP_SEED_HELMS };
@@ -821,7 +827,9 @@ static void (*own_snap_ship_keeps)(uint64_t, uint64_t *) = own_snap_ship_keeps_x
  * and what X4 leaves unset), then its curve, behind the "/" the bends.
  * MEASURED why: in lays66-near-rows (0566) the sixth digit of ships= was alike in 21 of 21 such ships behind the opening of 98fcb
  * and in later rows apart in 9 of 19, 6 of 11 and 11 of 16, every other part alike. Whether that is a place, a time or a byte
- * without meaning stood in no row (row 122). */
+ * without meaning stood in no row (row 122).
+ * What X4 never writes of a piece (OWN_SNAP_BENDS_SET) counts as 0. MEASURED (lone616b-0595w28b): 18 ways had another digit on each PC
+ * in the last two columns of their pieces, and nothing was otherwise. */
 enum {
     OWN_SNAP_BENDS_PIECE = (sizeof(((join_splme_rec *)0)->entry) + sizeof(((join_splme_rec *)0)->spline)) / 8,
     OWN_SNAP_BENDS_BEND = JOIN_FLIGHT_SEGMENT / 8,
@@ -834,7 +842,9 @@ static void own_snap_bends_columns(const join_splme_rec *e, uint32_t ne, const j
         uint64_t sum = 0;
         for (uint32_t i = 0; at < OWN_SNAP_BENDS_PIECE && i < ne; i++) {
             const size_t half = sizeof(e[i].entry) / 8;
-            sum += own_snap_bytes(at < half ? e[i].entry + at * 8 : e[i].spline + (at - half) * 8, 8, i + 1u);
+            join_splme_rec own = e[i];
+            memset(own.entry + OWN_SNAP_BENDS_SET, 0, sizeof(own.entry) - OWN_SNAP_BENDS_SET);
+            sum += own_snap_bytes(at < half ? own.entry + at * 8 : own.spline + (at - half) * 8, 8, i + 1u);
         }
         for (uint32_t i = 0; at >= OWN_SNAP_BENDS_PIECE && i < ng; i++) {
             sum += own_snap_bytes(g[i].data + (at - OWN_SNAP_BENDS_PIECE) * 8, 8, i + 1u);
@@ -1154,6 +1164,8 @@ static void own_snap_back_by(void) {
     x4sown_equal_by(&equal);
     static const own_snap_bends_doors ways = {own_snap_bends_shift};
     x4sown_bends_by(&ways);
+    static const own_snap_list_doors lists = {own_snap_aim_lists_clear};
+    x4sown_list_missiles_by(&lists);
     static const own_snap_stepped_doors stepped = {own_snap_solver_read};
     x4sown_stepped_by(&stepped);
     static const own_snap_touch_doors touches = {own_snap_touches_forget};

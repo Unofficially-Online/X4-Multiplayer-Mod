@@ -18,7 +18,7 @@ use super::events::HEARER;
 use super::pieces;
 
 /// Scripts of one list at most: their names have room in one piece of news. A longer list is cut into such.
-const SCRIPTS: usize = 40;
+pub(super) const SCRIPTS: usize = 40;
 /// Words of so many.
 const WORDS: usize = SCRIPTS * HEARER;
 /// Their bytes.

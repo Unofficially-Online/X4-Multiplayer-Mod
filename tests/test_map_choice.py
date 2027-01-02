@@ -141,7 +141,7 @@ class Page(unittest.TestCase):
         g.scripts.onUpdate()
         row = dict(views.preview('idle-host-starts'), player_name={'name': 'Mara', 'from': ''})
         lua.execute('X4LAN_LOBBY.state = ' + views.state_of(dict(row, webmap=webmap) if webmap else row))
-        g.menu.submenuHandler('x4lan_lobby')
+        g.menu.submenuHandler('x4lan_lobby_settings')
         drawn = fake.Drawn(lua, g)
         self.assertEqual(fake.lua_list(g.widget_errors), [])
         prefix = '[X4LAN] LOBBY REQUEST '

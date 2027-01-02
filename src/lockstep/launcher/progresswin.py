@@ -216,6 +216,8 @@ def mix(a, b, t):
     return out
 
 
+MOD_NAME = "Silver's Multiplayer Mod"   # modname.MOD_NAME once more: this program imports nothing of the launcher's package
+
 # ---- the installed version (owner 19 Dec: shown quietly beside the name, never a line of its own) ----
 # HKCU: one value per installed kit, its install folder = its version (tools/make_playtest_msi.py KIT_VERSION_KEY)
 VERSION_KEY = 'Software' + chr(92) + 'X4 Online' + chr(92) + 'Kits'
@@ -262,7 +264,7 @@ def short_title(snap):
         return snap['failure'].get('title') or 'This did not work.'
     if snap.get('restart'):
         return snap.get('short') or 'Out of sync: the game is restarting for everyone'
-    return snap.get('title') or 'X4 Online'
+    return snap.get('title') or MOD_NAME
 
 
 def status_line(snap):
@@ -290,13 +292,13 @@ def lost_launcher(snap):
     out['state'] = 'failed'
     start = snap.get('kind') in ('launch', 'page')
     again = 'its icon on the desktop' if snap.get('shop') == 'gog' else 'Play in Steam, then Multiplayer'
-    out['failure'] = {'title': 'X4 Online stopped before X4 was ready.' if start else
-                      'X4 Online stopped before the game was back.',
+    out['failure'] = {'title': f'{MOD_NAME} stopped before X4 was ready.' if start else
+                      f'{MOD_NAME} stopped before the game was back.',
                       'lines': ['The launcher is not running any more.'],
                       'help': list((snap.get('failure') or {}).get('help') or [
-                          'Click the X4 Online icon again (on the desktop, or "X4 Online (play)" in the Start menu).'
+                          f'Click the "{MOD_NAME}" icon again (on the desktop or in the Start menu).'
                           if start else
-                          f'Open X4 Online again ({again}) and choose "Continue a game".'])}
+                          f'Open {MOD_NAME} again ({again}) and choose "Continue a game".'])}
     out['steps'] = [dict(step, state='failed' if step.get('state') == 'now' else step.get('state')) for step in snap.get('steps') or ()]
     if start:
         out['keep_s'] = 0   # X4 Online's own start: nothing else says it, so it stays until the player closes it
@@ -494,12 +496,13 @@ def paint_large(c, snap, anim, shown_fraction, width=WIDTH):
     inner = width - 2 * PAD
     c.fill(0, 0, width, 4, BAD if failed else ACCENT)
     y = 20
-    c.text(PAD, y, inner, 'X4 ONLINE', 12, ACCENT_LIGHT if not failed else BAD, bold=True, wrap=False)
+    name = MOD_NAME.upper()
+    c.text(PAD, y, inner, name, 12, ACCENT_LIGHT if not failed else BAD, bold=True, wrap=False)
     if snap.get('version'):   # the installed version, small, beside the name (not a line of its own)
-        c.text(PAD + measure_line(c, 'X4 ONLINE', 12, True) + 8, y, 160, str(snap['version']), 12, DIM, wrap=False)
+        c.text(PAD + measure_line(c, name, 12, True) + 8, y, 160, str(snap['version']), 12, DIM, wrap=False)
     draw_controls(c, snap, width, False)
     y += 24
-    title = snap.get('title') or 'X4 Online'
+    title = snap.get('title') or MOD_NAME
     y += c.text(PAD, y, inner - 84, title, 25, TEXT, bold=True)
     if snap.get('sub'):
         y += 6
@@ -674,9 +677,10 @@ def paint_info(c, snap, y, width, inner):
     button = snap.get('button')
     if button:
         y += 10
-        w = 300
+        label = button.get('label') or 'OK'
+        w = max(300, int(measure_line(c, label, 18, True)) + 44)   # the mod's name stands in it
         c.round_rect(PAD, y, w, BUTTON_H, 8, ACCENT)
-        c.text(PAD, y, w, button.get('label') or 'OK', 18, 0xFFFFFF, bold=True, wrap=False, align=DT_CENTER, h=BUTTON_H)
+        c.text(PAD, y, w, label, 18, 0xFFFFFF, bold=True, wrap=False, align=DT_CENTER, h=BUTTON_H)
         snap['_button_box'] = (PAD, y, w, BUTTON_H)
         if button.get('note'):
             c.text(PAD + w + 18, y, inner - w - 18, button['note'], 14, DIM, wrap=True)
@@ -760,7 +764,7 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
     y = 14
     title_w = inner - 14 - 40 * count - (70 if snap.get('map_port') else 0)
     if snap.get('version'):   # the installed version, small, at the title row's right end (not a line of its own)
-        version = 'X4 Online ' + str(snap['version'])
+        version = f"{MOD_NAME} {snap['version']}"
         version_w = measure_line(c, version, 12) + 2
         c.text(24 + title_w - version_w, y + 1, version_w, version, 12, DIM, wrap=False, align=DT_RIGHT, h=28)
         title_w -= version_w + 12
@@ -1298,11 +1302,11 @@ def save_place(path, key, pos):
 
 
 def taskbar_title(snap):
-    """The minimized window's taskbar text."""
+    """The minimized window's taskbar text: what changes first, for the button shows its beginning alone."""
     snap = snap or {}
     if snap.get('state') == 'active':
-        return f"X4 Online - {percent(snap.get('fraction'))} - {short_title(snap)}"
-    return f'X4 Online - {short_title(snap)}'
+        return f"{percent(snap.get('fraction'))} - {short_title(snap)} - {MOD_NAME}"
+    return f'{short_title(snap)} - {MOD_NAME}'
 
 
 # ---- the window ----
@@ -1316,7 +1320,7 @@ class App:
         self.exempt = None         # the window in front when this one appeared / last asked: not 'another program'
         self.last_front = None
         self.restyling = False
-        self.title_text = 'X4 Online'
+        self.title_text = MOD_NAME
         self.file = Path(file)
         self.owner = int(owner or 0)
         self.offscreen = offscreen
@@ -1583,9 +1587,9 @@ class App:
         self.restyle(False)
         self.iconic = False
         self.visible = False   # the next update shows it on its place (no activation)
-        if self.title_text != 'X4 Online':
-            self.title_text = 'X4 Online'
-            user32.SetWindowTextW(self.hwnd, 'X4 Online')
+        if self.title_text != MOD_NAME:
+            self.title_text = MOD_NAME
+            user32.SetWindowTextW(self.hwnd, MOD_NAME)
 
     def animate(self):
         snap = self.snap or {}
@@ -1826,7 +1830,7 @@ class App:
         cls.lpszClassName = 'X4OnlineProgress'
         user32.RegisterClassExW(ctypes.byref(cls))
         self.hwnd = user32.CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, 'X4OnlineProgress',
-                                           'X4 Online', WS_POPUP | WS_MINIMIZEBOX, AWAY, AWAY, 10, 10, None, None,
+                                           MOD_NAME, WS_POPUP | WS_MINIMIZEBOX, AWAY, AWAY, 10, 10, None, None,
                                            instance, None)
         if not self.hwnd:
             raise OSError(f'CreateWindowExW failed ({ctypes.get_last_error()})')

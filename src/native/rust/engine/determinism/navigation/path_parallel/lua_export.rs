@@ -175,6 +175,7 @@ fn routes(lua: &mut Lua, lines: impl Fn(&mut Row<'_>, u64, u64, u64)) -> i32 {
 ///   `PERF_YOUNG`, `PERF_FRESH`, `PERF_SINCE`, `PERF_NOW` and `PERF_NEXT`, the owners' newer counters in such a game; else nil
 /// - `'players'`: `PLAYERS_LOOK`, what this PC has of each player in such a game; else nil
 /// - `'owners'`: `SECTOR_OWNERS`, which PC works out which sector in such a game, when that is news; else empty
+/// - `'map'`: how the sectors are split, for a page of the menu; else empty
 /// - `'marks'`: the lines of one ship's updates (`marks`)
 /// - `'step'`: dedicated `STEP_BREAKDOWN` row (`tick=... total_us=... bcache_us=... path_us=... move_us=... render_us=... ui_us=... wait_us=... other_us=...`)
 pub fn path_parallel_status(lua: &mut Lua) -> i32 {
@@ -214,6 +215,20 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     // lines each (`determinism/flight/spline_phase/ways_kept`), or nil; BEHIND as for the marks.
     if lua.text(1) == Some(b"routes".as_slice()) {
         return routes(lua, ways_kept::lines);
+    }
+    // gate.path_parallel_status('map'[, FIRST]): how the sectors are split between the PCs, for a page of the menu, a part of them
+    // from the FIRST on (`perf/sector_owner/judge`, `map`); empty where sectors have no owners. It only reads.
+    if lua.text(1) == Some(b"map".as_slice()) {
+        let first = lua.number(2);
+        let first = if whole(first, 4e9) { first as usize } else { 0 };
+        let mut out = [0u8; OUT];
+        lua.push_status_row(c"path_parallel_status", &mut out, |row| {
+            if c_api::accept_ui() != 0 {
+                crate::perf::sector_owner::judge::map(row, first);
+            }
+            row.end()
+        });
+        return 1;
     }
     // gate.path_parallel_status('marks_hold'): no new marks for the rest of the session; the step they ended at, or nil.
     if lua.text(1) == Some(b"marks_hold".as_slice()) {

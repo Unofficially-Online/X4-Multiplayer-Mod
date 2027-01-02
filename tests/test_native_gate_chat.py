@@ -895,6 +895,9 @@ class ColorTests(unittest.TestCase):
     def test_what_a_client_says_at_the_start(self):
         saved = "{color='blue',color_now='sand'}"
         self.assertEqual(self.pending(self.color(2, saved)), 'color:?blue')
+        # the settings page's choice (chatlook.py) comes before an earlier /color; a game that goes on keeps the one it had
+        self.assertEqual(self.pending(self.color(2, saved, {'native_gate_chat_color': 'teal'})), 'color:?teal')
+        self.assertEqual(self.pending(self.color(2, '{}', {'native_gate_chat_color': 'teal', 'native_gate_chat_again': True})), 'color:?teal')
         x = self.color(2, saved, {'native_gate_chat_again': True})
         self.assertEqual(self.pending(x), 'color:+sand')
         self.assertTrue(any('CHAT_COLOR_TOLD slot=2 ask=%2Bsand ok=true' in r for r in x.logs()))
@@ -2000,7 +2003,7 @@ class HudTests(unittest.TestCase):
           X4LAN_RESYNC_UI = {state = function() return {} end, start = function() presses = presses + 1
             if taken then return true end return false, 'no_save' end}''')
         state = './extensions/x4_lan_lab/lobby/state.lua'
-        line = 'lets Tom in: in 30 s the game is saved and loaded again for everybody, about 2 minutes.'
+        line = 'Hotjoin: Tom is joining, the game reloads for everybody in 15 s.'
         for stamp, room in enumerate(('friends={}', f'say=7, text="{line}"', f'say=7, text="{line}"', 'press=8', 'press=8', 'left=3', 'press=9'), 1):
             x.g.clock = 100 * stamp
             x.g.taken = stamp < 7

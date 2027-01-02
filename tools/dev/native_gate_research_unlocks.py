@@ -334,12 +334,33 @@ def slot_md(k):
        </do_if>
       </do_for_each>
      </actions>
-    </cue>{forget_cue(k)}
+    </cue>{forget_cue(k)}{mark_cue(k)}
    </cues>
   </cue>
  </cues>
 </mdscript>
 """
+
+
+OPEN_MARK = '$x4ep1_hq_research_unlocked'   # X4's story sets it in its player's book; the research page's tab asks for it
+
+
+def mark_cue(k):
+    """MD: slot k's Mark: the value by which player k's research page has its tab (native_gate_ui_build_core.lua
+    research_open) is back in player k's book when the own headquarters' story has opened the research and the book lacks
+    it: a world saved before a player's book came back with it (PLAYER_MEMORY, 27 Dec) lost it at its next load."""
+    own = f'@md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch'
+    return f"""
+    <!-- The value by which player {k}'s research page has its tab: again when a load lost it. -->
+    <cue name="Mark" instantiate="true" checkinterval="30s">
+     <conditions>
+      <check_value value="{here(k)} and {own}.state == cuestate.complete and not @player.entity.{OPEN_MARK}"/>
+     </conditions>
+     <actions>
+      <set_value name="player.entity.{OPEN_MARK}" exact="true"/>
+{row(f'RESEARCH_MARK slot={k} time=%s', 'player.age', 6)}
+     </actions>
+    </cue>"""
 
 
 WORLD_TABLE = 'global.$X4LAN_ResearchWorld'

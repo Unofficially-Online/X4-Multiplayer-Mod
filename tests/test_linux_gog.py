@@ -153,7 +153,7 @@ class TheLinuxX4IsInstalled(Home):
                     heroic(self.home, where, gog_x4(self.home / 'Games/Heroic/X4 Foundations', native=True), platform='linux')
                     said = self.problem('native-build')
                     self.assertEqual(said.splitlines(), [
-                        'You have the Linux version of X4 from GOG. X4 Online needs the Windows version, which Heroic runs through Proton.',
+                        "You have the Linux version of X4 from GOG. Silver's Multiplayer Mod needs the Windows version, which Heroic runs through Proton.",
                         'In Heroic: open X4: Foundations and choose Uninstall, then Install again, and pick Windows under "Select '
                         'Platform Version to Install".',
                         'Start X4 once there (to the main menu, then quit), then run this again.',
@@ -174,7 +174,7 @@ class TheLinuxX4IsInstalled(Home):
     def test_the_folder_of_the_linux_x4_named_by_the_player(self):
         x4 = gog_x4(self.home / 'Games/Heroic/X4 Foundations', native=True)
         said = self.problem('native-build', X4ONLINE_GAME=str(x4))
-        self.assertIn('This folder holds the Linux version of X4. X4 Online needs', said)
+        self.assertIn("This folder holds the Linux version of X4. Silver's Multiplayer Mod needs", said)
         self.assertIn('Install X4 again with Heroic or Lutris and pick the Windows version', said)
         heroic(self.home, x4=x4, platform='linux')
         for folder in (x4, x4 / 'game'):
@@ -305,7 +305,7 @@ class Heroic(Home):
         shutil.rmtree(tool)
         proton(self.home / HEROIC / 'tools/proton/GE-Proton9-1')     # never another Proton than the one that is set
         said = self.problem('no-proton')
-        self.assertIn('Heroic runs X4 with "Proton - GE-Proton10-25", which X4 Online cannot find', said)
+        self.assertIn('Heroic runs X4 with "Proton - GE-Proton10-25", which Silver\'s Multiplayer Mod cannot find', said)
         self.assertEqual(self.discover(X4ONLINE_PROTON=str(self.home / HEROIC / 'tools/proton/GE-Proton9-1')).proton_name, 'chosen')
         (x4 / 'X4.exe').unlink()
         self.assertIn('there is no X4.exe in that folder', self.problem('no-x4'))

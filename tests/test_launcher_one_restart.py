@@ -291,7 +291,7 @@ class SteamHost(Case):
             notices.append(' '.join(helper.flow.state.lines))
             helper.flow.take_handover_with()
             helper.flow.cancel()
-        self.assertIn('Next time start "X4 Online"', notices[0])
+        self.assertIn('Next time start "Silver\'s Multiplayer Mod"', notices[0])
         self.assertNotIn('Next time', notices[1])
 
     def test_a_new_session_is_made_beside_the_steam_x4_then_one_restart(self):
@@ -734,7 +734,7 @@ class SteamPieces(unittest.TestCase):
                 self.posted.append((window, message))
                 self.closed.set()
         user32 = User32()
-        notice = steamplay.Notice('X4 Online', 'Preparing', user32=user32).show()
+        notice = steamplay.Notice("Silver's Multiplayer Mod", 'Preparing', user32=user32).show()
         fakes.wait_for(lambda: hasattr(user32, 'title'))
         notice.close()
         self.assertEqual(user32.posted, [(77, steamplay.Notice.WM_CLOSE)])
@@ -876,7 +876,7 @@ class Play(unittest.TestCase):
         self.assertEqual((len(self.seconds), self.told), (2, []))
         self.play([own], fits=False)                                        # ... unless the memory is short
         self.assertEqual(len(self.seconds), 2)
-        self.assertIn('Close that X4, then start X4 Online again', self.told[0])
+        self.assertIn("Close that X4, then start Silver's Multiplayer Mod again", self.told[0])
         self.play([own], first=True)                                        # the installer's last step: silent
         self.play([ours], first=True)
         self.assertEqual((len(self.seconds), len(self.told)), (2, 1))
@@ -937,7 +937,7 @@ class Play(unittest.TestCase):
                 return [] if self.tries > 1 else [('x', 'play')]
         desktop = self.folder.path / 'desktop'
         desktop.mkdir()
-        shortcut = desktop / 'X4 Online.lnk'
+        shortcut = desktop / "Silver's Multiplayer Mod.lnk"
         other_shortcut = desktop / 'Other.lnk'
         shortcut.write_bytes(b'lnk')
         other_shortcut.write_bytes(b'other')

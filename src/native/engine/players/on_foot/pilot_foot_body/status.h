@@ -90,6 +90,8 @@ static void pfbody_status_room(status_row *row) {
     status_append_i64(row, pfdoor_other_room);
     status_append_text(row, "/");
     status_append_i64(row, pfdoor_far);
+    status_append_text(row, "/");
+    status_append_i64(row, pfdoor_early);
 }
 /* A part of the stock status row; tools parse its keys. */
 static int pfbody_status(char *out, size_t capacity) {

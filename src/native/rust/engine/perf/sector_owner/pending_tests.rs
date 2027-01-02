@@ -1,7 +1,7 @@
 //! Tests of what waits in a sector: the numbers of a kind, and the way through X4's tree.
 use x4::Address;
 
-use super::pending::{Kinds, after, each_pair};
+use super::pending::{Kinds, after, each_pair, given};
 
 /// The order does not count, one event more shows whose it is, and another time shows in the last number alone.
 #[test]
@@ -66,4 +66,37 @@ fn every_pair_once() {
         count += 1;
     });
     assert_eq!((count, found), (5, [(7, 9), (7, 12), (20, 21), (20, 22), (20, 25), (0, 0)]));
+}
+
+/// X4's common queue: of an insert the walk tells whose event it is, and it ends where the list does.
+#[test]
+fn events_on_their_way_are_found() {
+    let mut nodes = [[0usize; 8]; 4];
+    let at = |own: &[usize; 8]| core::ptr::from_ref(own) as usize;
+    let all: [usize; 4] = core::array::from_fn(|index| at(&nodes[index]));
+    // Node 0 is the one that is none; 2 is something else X4 is to do.
+    for (index, [does, whose, event]) in
+        [[0, 0, 0], [3, 0x52905, 0x1000], [5, 0x77, 0x2000], [3, 0x78, 0x3000]].into_iter().enumerate()
+    {
+        nodes[index][0] = all[(index + 1) % 4];
+        nodes[index][2..5].copy_from_slice(&[does, whose, event]);
+    }
+    let found = |many: usize| {
+        let queue = [all[0], many];
+        let (mut count, mut last) = (0, (0, 0));
+        given(Address::new(at_of(&queue)), &mut |whose, event| {
+            count += 1;
+            last = (whose, event.value());
+        });
+        (count, last)
+    };
+    assert_eq!(
+        [found(3), found(1), found(9)],
+        [(2, (0x78, 0x3000)), (1, (0x52905, 0x1000)), (2, (0x78, 0x3000))]
+    );
+}
+
+/// Where the two words stand.
+fn at_of(words: &[usize; 2]) -> usize {
+    core::ptr::from_ref(words) as usize
 }

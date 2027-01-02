@@ -126,7 +126,7 @@ class Package(unittest.TestCase):
 
 
 FAKE_WINE = r'''#!/bin/bash
-# a fake CrossOver wine: records its arguments, acts out msiexec and X4 Online's Wine check
+# a fake CrossOver wine: records its arguments, acts out msiexec and the mod's Wine check
 line=''
 for a in "$@"; do line="$line|$a"; done
 printf '%s\n' "${line#|}" >>"$HOME/wine-calls.log"
@@ -221,7 +221,7 @@ class FakeCrossOver(unittest.TestCase):
         self.assertEqual(calls[1][:4], ['--bottle', 'Steam', kit_win + '\\python\\python.exe', '-c'])
         self.assertEqual(calls[1][-1], 'selftest')
         self.assertIn('OK view: made', (self.home / 'Library/Logs/X4 Online/selftest.txt').read_text())
-        launcher = self.home / 'Desktop/X4 Online.command'
+        launcher = self.home / "Desktop/Silver's Multiplayer Mod.command"
         self.assertTrue(launcher.stat().st_mode & stat.S_IXUSR)
         record = (self.home / 'Library/Application Support/X4 Online/installed.txt').read_text()
         self.assertIn('bottle=Steam\n', record)
@@ -260,8 +260,8 @@ class FakeCrossOver(unittest.TestCase):
         done = self.run_script('install-crossover.command', '--no-selftest', '--no-launcher')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(str(external / 'SteamLibrary/steamapps/common/X4 Foundations'), done.stdout)
-        self.assertIn('X4.exe:     a build X4 Online plays', done.stdout)
-        self.assertFalse((self.home / 'Desktop/X4 Online.command').exists())
+        self.assertIn('X4.exe:     a build the mod plays', done.stdout)
+        self.assertFalse((self.home / "Desktop/Silver's Multiplayer Mod.command").exists())
 
     def test_choices_and_refusals(self):
         self.assertEqual(self.run_script('install-crossover.command').returncode, 11)   # no bottles folder
@@ -293,7 +293,7 @@ class FakeCrossOver(unittest.TestCase):
         warned = self.run_script('install-crossover.command', env={'FAKE_SELFTEST': 'fail'})
         self.assertEqual(warned.returncode, 17, warned.stdout)
         self.assertIn('FAIL view', warned.stdout)
-        self.assertTrue((self.home / 'Desktop/X4 Online.command').exists())   # installed all the same
+        self.assertTrue((self.home / "Desktop/Silver's Multiplayer Mod.command").exists())   # installed all the same
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@ const LIST_BYTES: usize = list::proposed::SIZE + 8;
 const POOL_ID_MIN: u64 = POOL_PREFIX.len() as u64;
 
 /// The "known to" entry: X4's own test; inside the scope the slot's own faction also knows what the simulation's
-/// player faction knows (with company vision on: of spaces only) (fpres_known_to).
+/// player faction knows, but with company vision on nothing of it (`either_allowed`) (fpres_known_to).
 pub fn known_to(set: Opaque, faction_at: Opaque) -> u8 {
     asked(Asked::Known);
     let original = c_api::known_original();

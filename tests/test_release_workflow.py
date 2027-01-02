@@ -158,7 +158,7 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn('notes="docs/release-notes/$X4MP_VERSION.md"', draft)
         # only -preN makes a pre-release: a hotfix X.Y.Z.W is an ordinary release titled with all four fields
         self.assertIn('*-pre*) prerelease=(--prerelease)', draft)
-        self.assertIn('title="X4 Online $X4MP_VERSION"', draft)
+        self.assertIn('title="Silver\'s Multiplayer Mod $X4MP_VERSION"', draft)
         # nothing publishes, edits an existing release, or pushes a tag
         for never in ('--draft=false', 'gh release edit', 'gh release upload', 'gh release delete', 'git push',
                       'git tag', '--latest', 'gh api'):

@@ -11,6 +11,8 @@ written for Steam's players as GOG's players need it. For Steam's X4 every sente
 import os
 from pathlib import Path
 
+from .modname import MOD_NAME
+
 STEAM, GOG = 'steam', 'gog'
 NAMES = {STEAM: 'Steam', GOG: 'GOG'}
 HERE = STEAM   # until an X4 was found: the sentences as they always were
@@ -88,8 +90,9 @@ WORDS = (
     ('(Play in Steam, then Multiplayer)', '(its icon on the desktop)'),
     ('(desktop, Start menu or Steam library)', '(desktop or Start menu)'),
     ('You do not need to start X4 from Steam', 'You do not need to start X4 from GOG Galaxy'),
+    ('Your Steam library shows the new name once Steam has been closed for a moment. If you had pinned', 'If you had pinned'),
     ("Single-player is for an X4 that Steam's Play started: start X4 from Steam for that",
-     'For single-player close X4 and start X4: Foundations itself, without X4 Online'),
+     f'For single-player close X4 and start X4: Foundations itself, without {MOD_NAME}'),
     ("X4 only takes a DLC that Steam names as yours: look under X4's DLC in Steam",
      "X4 only takes a DLC that GOG Galaxy has installed: look there at X4's DLC"),
     ('install them in Steam', 'install them in GOG Galaxy'),
@@ -105,10 +108,10 @@ WORDS = (
      "Let GOG Galaxy check X4's files (Manage installation, Verify / Repair)"),
     ('(Play in Steam, Multiplayer)', '(its icon on the desktop)'),
     ('the X4 that Steam started holds', 'your own X4 holds'),
-    ("press Get this game's mods (Steam subscribes you; X4 fetches Workshop mods itself when it starts)",
+    ("join again and say yes to the game's mods (Steam subscribes you; X4 fetches Workshop mods itself when it starts)",
      "X4 from GOG cannot download Workshop mods. Look whether the mod's author offers it somewhere else too, for example "
-     "on Nexus Mods, take the same version as the host and put it into X4's extensions folder"),
-    ("X4 updates Workshop mods itself when it starts: Get this game's mods",
+     "on Nexus Mods, take the same version as the host and put it into X4's extensions folder, then join again"),
+    ('X4 updates Workshop mods itself when it starts',
      "X4 from GOG cannot download Workshop mods: look whether the mod's author offers the host's version somewhere else "
      "too, for example on Nexus Mods"),
 )

@@ -110,8 +110,9 @@ def extra_order(game):
 
 def catalogs(game):
     """[(extension directory name, catalog path)] in the order X4 reads them: base, then each extension (layers())."""
+    from . import fardrive
     game = Path(game)
-    out = [('base', cat) for cat in sorted(game.glob('[0-9][0-9].cat'))]
+    out = [('base', cat) for cat in sorted(fardrive.real(game).glob('[0-9][0-9].cat'))]   # a view may only name them
     for ext, folder in layers(game):
         out += [('base', cat) for cat in sorted(Path(folder).glob('subst_[0-9][0-9].cat'))]
         out += [(ext, cat) for cat in sorted(Path(folder).glob('ext_[0-9][0-9].cat'))]

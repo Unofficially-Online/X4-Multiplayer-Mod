@@ -551,6 +551,7 @@ field attention_due  0x2e0  status=verified  -- double: the game time of the nex
 field true_owner  0x348  status=audited  -- the owner faction
 field cover  0x350  status=verified  -- Object +0x350: the cover owner (true owner +0x348)
 field live_view  0x3c8  status=verified  -- live view flag; player view +0x3c9
+field known_to  0x2e8  status=proposed  -- the set of the factions that know it: slot 755 asks it for one of them (0x6d3d50)
 field influences  0x3d8  status=verified  -- the object InfluenceList (comment only)
 field spawn_source  0x3e0  status=verified  -- the RegionSpawnSource the object was spawned from
 site set_parent_universe_load_site  0x6ce5cc  in=set_parent  kind=load  modrm=0x05  target=0x3d198f8  status=proposed  -- mov r64,[rip+d32] load of g_Universe 0x3d198f8 (group context)

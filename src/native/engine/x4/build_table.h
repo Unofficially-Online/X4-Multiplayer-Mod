@@ -8,8 +8,8 @@
  * build X4.exe size 55360544 sha256 22841f9b5a657073e4bf985e868c1ff03bd42409710d5ba2be59518ec83a2568
  * by hand for gog (tools/dev/x4_build_hand_gog.txt): 37 changed functions read, 8 pins, 1 windows, 8 places
  * What it took from the sources (tests/test_x4_build_table_sources.py fails when they change: run --write):
- * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 c1f7b7b82f71dd2953530729ee436c9562d988a6a55cbab581f1d7b847e0c001
- * placed in the base sha256 b2bc39695ecfd8bb6277079217bcb080ed7c325ceb80f8268159d004d88310f3 */
+ * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 d40ef0a897272e3905a3b27bdec7a0baf2d85e87ecb37589a583088042aed261
+ * placed in the base sha256 43ba0f7c04c603828d9353dbc888f9139988ba9c9d5fcf470a4d910b5a1ca146 */
 #pragma once
 #define X4B1_ROWS 9004u
 #define X4B1_PINS 3935u
@@ -8648,6 +8648,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * 051a8bb0ea3413b0a7bae68904da369bf382d2e88c05fc585e2fc356af6e89e2
  * 0561483817089c1834dfa134d262316fc3cdb3713cf5853d41dca7cf68772d39
  * 059144f5f1b9a3169f8bd880fdbe462860db18c31fd0edea686b2ba8ca40e9c9
+ * 05a752c19b0fe81fc7b44c8654e4183786b28eeb108d1be4270eea9beb03568d
  * 05bbd1b387d84679a0a414ebc19f305f6e54ce187afa3d123859dcc35551c9c6
  * 061fd637db836b4c611e1a3d5c91c4994d739cdcdf4076864a09585341b3754a
  * 06a7170d8fe9089eb840514943633bbb0c588233cbdfbed1adba322bacd0f433
@@ -9445,6 +9446,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * e9ed2e8873dd3d959d45208bf325d48ae13186d9b629900977c3ce3e091792f8
  * ea41983c8853e368253719bebeee39612ea260cb5719e633669388722b04aaa6
  * ea49ca711a3f6a600ca34e1e755fda3970d63c60bcf300b2b8c1a1d9d33eba2c
+ * ea50b3c2a74a4d84602322d681a6779cf24b5db8bf5cc3b734cb34f7beaa1f2e
  * ea77373b6cdee5b81bd7a246523e254816bf200f2a1183bc69da3cf7d221df11
  * ea775b0536683bdde05502a8a3ea0fd71c8c58f118d9950d6606349e29055300
  * ec5a4b41d3618e26b8c303a0ad9da54f9c20be8ec4b119886a7a4843bc26d76f
@@ -9568,7 +9570,7 @@ static const x4_bytes x4b1_bytes[X4B1_BYTES]={
     {0x8cd710u,5u,"\x48\x8b\x05\xc9\x3a","\x48\x8b\x05\xa9\x39"},   /* presentation/ui/speech_local/types.h:45 */
     {0xd0042eu,5u,"\xe8\xed\x30\x3b\xff","\xe8\xcd\x2f\x3b\xff"},   /* determinism/float/fp_redirect_win.h:230 */
     {0xd4fc60u,16u,"\xc8\xe8\x6a\xc8\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00","\xc8\xe8\x4a\xc7\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00"},   /* determinism/physics/hit_native/types.h:33 */
-    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6436 */
+    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6445 */
     {0xd7fd81u,7u,"\x48\x8b\x1d\xc0\x09\xb7\x02","\x48\x8b\x1d\x98\x08\xb7\x02"},   /* determinism/attention/region_camera/sites.h:246 */
     {0xd82c72u,7u,"\x48\x8b\x1d\xcf\xda\xb6\x02","\x48\x8b\x1d\xa7\xd9\xb6\x02"},   /* determinism/attention/region_camera/sites.h:250 */
     {0xd8c840u,5u,"\xf3\x0f\x10\x05\xf0","\xf3\x0f\x10\x05\xd0"},   /* determinism/float/fp_redirect_win.h:166 */
@@ -19337,6 +19339,7 @@ static const unsigned short x4b2_pin_order[X4B2_PINS]={
  * 051a8bb0ea3413b0a7bae68904da369bf382d2e88c05fc585e2fc356af6e89e2
  * 0561483817089c1834dfa134d262316fc3cdb3713cf5853d41dca7cf68772d39
  * 059144f5f1b9a3169f8bd880fdbe462860db18c31fd0edea686b2ba8ca40e9c9
+ * 05a752c19b0fe81fc7b44c8654e4183786b28eeb108d1be4270eea9beb03568d
  * 05bbd1b387d84679a0a414ebc19f305f6e54ce187afa3d123859dcc35551c9c6
  * 061fd637db836b4c611e1a3d5c91c4994d739cdcdf4076864a09585341b3754a
  * 06a7170d8fe9089eb840514943633bbb0c588233cbdfbed1adba322bacd0f433
@@ -19928,6 +19931,7 @@ static const unsigned short x4b2_pin_order[X4B2_PINS]={
  * e92fe4e94b2eea9f6c1aeef4de18f6dde4f96c239c082e1d93ef9f772928603c
  * e94662cf07045b98efa7999c2568a20e29e71b558eef3b7eeb8e527d5060b435
  * e9e7351993e36ff6bd05550b036968b03c6d572a1c35e352958ddd2ff391e973
+ * ea50b3c2a74a4d84602322d681a6779cf24b5db8bf5cc3b734cb34f7beaa1f2e
  * ecd1a1e5be562dbc64bc124049655ea5d889cacdcdd4dd83e83bf3db73b281e0
  * ed0c1d6a7560bbadeea18ce0b32fe3ca943d8b2e6d3980e8230da9799470ad60
  * ed1c98bec13aea4bafaa823fa2a21b07ed9530c4998eaf7e6e609621c60b1cca
@@ -20044,7 +20048,7 @@ static const x4_bytes x4b2_bytes[X4B2_BYTES]={
     {0xcdaa75u,5u,"\xe8\x96\x2c\xbf\xff","\xe8\xc6\x1c\xbf\xff"},   /* presentation/ui/menus/md_presentation/c_kept_menu.h:10 */
     {0xd0042eu,5u,"\xe8\xed\x30\x3b\xff","\xe8\x6d\xa1\x3b\xff"},   /* determinism/float/fp_redirect_win.h:230 */
     {0xd4fc60u,16u,"\xc8\xe8\x6a\xc8\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00","\xc8\xe8\xea\x38\x37\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00"},   /* determinism/physics/hit_native/types.h:33 */
-    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\x33\x84\xd6\x05\xff\x05\x31\x84\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6436 */
+    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\x33\x84\xd6\x05\xff\x05\x31\x84\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6445 */
     {0xd7fd81u,7u,"\x48\x8b\x1d\xc0\x09\xb7\x02","\x48\x8b\x1d\x08\xb5\xb6\x02"},   /* determinism/attention/region_camera/sites.h:246 */
     {0xd7fed4u,24u,"\x0f\x29\x4d\x30\xe8\x03\xc2\xc7\xff\x84\xc0\x0f\x85\x8a\x00\x00\x00\x38\x86\xe0\x02\x00\x00\x74","\x0f\x29\x4d\x30\xe8\x83\xc3\xc7\xff\x84\xc0\x0f\x85\x8a\x00\x00\x00\x38\x86\xe0\x02\x00\x00\x74"},   /* x4/ui/walk_sites.h:35 */
     {0xd80318u,34u,"\x80\xbe\xe0\x02\x00\x00\x00\x0f\x85\xfa\x09\x00\x00\xe8\xb6\xbd\xc7\xff\x84\xc0\x0f\x85\xed\x09\x00\x00\xf3\x0f\x10\x86\x90\x02\x00\x00","\x80\xbe\xe0\x02\x00\x00\x00\x0f\x85\xfa\x09\x00\x00\xe8\x36\xbf\xc7\xff\x84\xc0\x0f\x85\xed\x09\x00\x00\xf3\x0f\x10\x86\x90\x02\x00\x00"},   /* x4/ui/walk_sites.h:38 */

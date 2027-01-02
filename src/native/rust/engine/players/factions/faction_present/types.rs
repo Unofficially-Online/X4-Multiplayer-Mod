@@ -66,6 +66,14 @@ pub const VISION_WRITTEN: u32 = 0xa0;
 pub const CREDIT_CALL_BYTES: usize = 6;
 /// `nop`, after our 5-byte call in the 6 bytes of the SetKnown call.
 pub const NOP: u8 = 0x90;
+/// `State::pictures`: the station table's entry for "has a snapshot" is X4's.
+pub const PICTURES_X4S: u32 = 0;
+/// It is ours: in a company's own view a snapshot counts only when the company knows the station.
+pub const PICTURES_KNOWN: u32 = 1;
+/// Something else stood there: X4's answers.
+pub const PICTURES_REFUSED: u32 = 2;
+/// It is ours and counts alone (X4MP_VISION_PICTURES=0).
+pub const PICTURES_COUNTED: u32 = 3;
 /// The companies company vision keeps apart: slot k's company is k (1 = the player faction).
 pub const COMPANIES: usize = LAST_SLOT as usize;
 /// The "seen" table's places (objects seen by some company's source; a power of two).

@@ -339,10 +339,10 @@ class Running(unittest.TestCase):
         self.assertEqual(linuxplat.steam_entry('add', program, self.home, said.append, running=[42]), 5)
         self.assertEqual(linuxplat.steam_entry('add', program, self.home, said.append, running=[]), 0)
         vdf = next(self.home.rglob('shortcuts.vdf'))
-        self.assertIn(b'X4 Online', vdf.read_bytes())
+        self.assertIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
         self.assertIn(str(program).encode(), vdf.read_bytes())
         self.assertEqual(linuxplat.steam_entry('remove', program, self.home, said.append, running=[]), 0)
-        self.assertNotIn(b'X4 Online', vdf.read_bytes())
+        self.assertNotIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
 
 
 class PlayOptions(unittest.TestCase):
@@ -665,7 +665,7 @@ class Scripts(unittest.TestCase):
         self.assertEqual(os.readlink(self.home / '.local/bin/x4-online'), str(data / 'x4-online'))
         desktop = (self.home / '.local/share/applications/x4-online.desktop').read_text()
         self.assertIn(f'Exec="{data}/x4-online"', desktop)
-        self.assertIn('Name=X4 Online', desktop)
+        self.assertIn("Name=Silver's Multiplayer Mod", desktop)
         self.assertIn(f'Icon={data}/x4-online.png\n', desktop)   # our own picture, not the system's for games
         self.assertEqual((data / 'x4-online.png').read_bytes(), make_linux_package.PICTURE.read_bytes())
         check = self.run_script(self.home / '.local/bin/x4-online', 'check', check=0)
@@ -690,9 +690,9 @@ class Scripts(unittest.TestCase):
         self.assertIn('added', out.stdout)
         self.assertIn(f'steam-entry {data}/x4-online', (data / 'installed.txt').read_text())
         vdf = next(self.home.rglob('shortcuts.vdf'))
-        self.assertIn(b'X4 Online', vdf.read_bytes())
+        self.assertIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
         self.run_script(data / 'uninstall.sh', '--purge', check=0)
-        self.assertNotIn(b'X4 Online', vdf.read_bytes())
+        self.assertNotIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
         self.assertFalse(data.exists())
 
     def test_native_build_refused_with_the_steam_steps(self):
@@ -986,7 +986,7 @@ class UninstallKeepSaves(unittest.TestCase):
         out_inst = self.run_sh(pkg / 'install.sh', '--steam-entry', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
         self.assertIn('added', out_inst.stdout)
         vdf = next(self.home.rglob('shortcuts.vdf'))
-        self.assertIn(b'X4 Online', vdf.read_bytes())
+        self.assertIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
 
         # Seed two version folders: 0.29.0 succeeds and 0.30.0 fails mv -> Steam entry must still be intact.
         write(self.data / '0.29.0/kit/release.json', '{"version":"0.29.0"}\n')
@@ -1015,7 +1015,7 @@ class UninstallKeepSaves(unittest.TestCase):
         self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('nothing was deleted', out.stderr)
         # Steam library entry must NOT have been removed when saving .local failed
-        self.assertIn(b'X4 Online', vdf.read_bytes())
+        self.assertIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
         self.assertTrue((self.data / 'installed.txt').is_file())
         self.assertTrue((self.data / '0.30.0/kit/release.json').is_file())
         self.assertEqual((self.data / '0.30.0/kit/repo/.local/runs/session-42/save_001.xml.gz').read_bytes(), save_new)
@@ -1025,9 +1025,42 @@ class UninstallKeepSaves(unittest.TestCase):
         # Now run uninstall without the failing shim: succeeds, keeps 0.30.0 saves, and removes the Steam entry.
         out_ok = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
         self.assertIn('kept-saves/0.30.0', out_ok.stdout)
-        self.assertNotIn(b'X4 Online', vdf.read_bytes())
+        self.assertNotIn(b"Silver's Multiplayer Mod", vdf.read_bytes())
         self.assertEqual((self.data / 'kept-saves/0.30.0/runs/session-42/save_001.xml.gz').read_bytes(), save_new)
         self.assertEqual((self.data / 'kept-saves/0.29.0/runs/session-42/save_001.xml.gz').read_bytes(), save_old)
+
+    def test_an_entry_the_record_forgot_is_found_in_steams_file(self):
+        """Under the mod's old name install.sh dropped 'steam-entry' from its record at every update without --steam-entry. So
+        Steam's own file is asked: by the update, which gives the entry today's name, and by the uninstall."""
+        from lockstep.launcher import steamlib
+        pkg, install = self.unpack_version('0.30.0'), ('--no-install-deps', '--data', to_sh_path(self.data))
+        self.run_sh(pkg / 'install.sh', '--steam-entry', *install, check=0)
+        record, vdf = self.data / 'installed.txt', next(self.home.rglob('shortcuts.vdf'))
+
+        def names():
+            return [entry[1]['AppName'][1] for entry in steamlib.read_binary(vdf.read_bytes())['shortcuts'][1].values()]
+
+        def forget():
+            text = record.read_text(encoding='utf-8')
+            self.assertIn('steam-entry ', text)
+            record.write_bytes(''.join(f'{line}\n' for line in text.splitlines() if not line.startswith('steam-entry ')).encode())
+        self.assertEqual(names(), ["Silver's Multiplayer Mod"])
+        forget()
+        vdf.write_bytes(vdf.read_bytes().replace(linuxplat.STEAM_ENTRY.encode(), linuxplat.OLD_NAMES[0].encode()))   # as 0.29.8 left both
+        out = self.run_sh(pkg / 'install.sh', *install, check=0)
+        self.assertIn('renamed (1 of 1', out.stdout)
+        self.assertEqual(names(), ["Silver's Multiplayer Mod"])
+        forget()
+        # a file of Steam's that nobody can read: said in one line, and neither the update nor the uninstall ends there
+        good = vdf.read_bytes()
+        vdf.write_bytes(good[:-9])
+        out = self.run_sh(pkg / 'install.sh', *install, check=0)
+        self.assertEqual(out.stdout.count('cannot be read'), 1, out.stdout)
+        self.assertNotIn('Traceback', out.stdout + out.stderr)
+        self.assertNotIn('steam-entry ', record.read_text(encoding='utf-8'))
+        vdf.write_bytes(good)
+        self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertEqual(names(), [])
 
     def test_syntax_check_sh(self):
         for name in ('install.sh', 'uninstall.sh', 'x4-online'):

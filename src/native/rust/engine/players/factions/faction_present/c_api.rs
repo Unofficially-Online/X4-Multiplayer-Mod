@@ -39,7 +39,8 @@ pub type AnchorFn = extern "C" fn() -> Address;
 pub type SlotFactionFn = extern "C" fn(c_uint) -> *mut void;
 /// A C test's SetKnown (fpres_set_known_test).
 pub type SetKnownFn = extern "C" fn(*mut void, *mut void);
-/// X4's source test and live-view test: (object) -> yes (fpres_source_test, fpres_live_test).
+/// X4's source test, live-view test and "has a snapshot" of a station: (object) -> yes (fpres_source_test,
+/// fpres_live_test, fpres_pictured_test).
 pub type LiveFn = extern "C" fn(*mut void) -> u8;
 /// X4's SetKnown at the live-view entry as it calls it: (object, faction, flag) (fpres_credit).
 pub type CreditFn = extern "C" fn(*mut void, *mut void, u8);
@@ -289,6 +290,16 @@ pub fn live_call(object: Opaque) -> u8 {
     call(object.value() as *mut void)
 }
 
+/// X4's "has a snapshot" of a station: a C test's, else X4's own function.
+pub fn pictured_call(station: Opaque) -> u8 {
+    let call = STATE.pictured_test.get().unwrap_or_else(|| {
+        image::address_in(pnat_base(), vision_install::SNAPSHOT_TARGET)
+            .as_c_fn::<LiveFn>()
+            .expect("snapshot test")
+    });
+    call(station.value() as *mut void)
+}
+
 /// X4's SetKnown(faction, flag) on an object through its vtable (slot 758), or a C test's.
 pub fn set_known_flag(object: Address, faction_at: Address, flag: u8) {
     if let Some(test) = STATE.set_known_test.get() {
@@ -318,6 +329,11 @@ pub fn credit_code() -> Code {
 /// The live-view test's wrapper the stub reaches.
 pub fn live_code() -> Code {
     Code::of::<LiveFn>(c_functions::fpres_live)
+}
+
+/// The wrapper of a station's "has a snapshot" that X4's table for stations holds.
+pub fn pictured_code() -> Code {
+    Code::of::<LiveFn>(c_functions::fpres_pictured)
 }
 
 /// The COMPANY_VISION status text: `out[0] = 0`, the row, srow_done; the length kept, 0 when none.
@@ -391,8 +407,12 @@ x4::c_api! {
         fpres_view_slot: c_uint = STATE.view_slot;
         fpres_view_company: Volatile<i64> = STATE.view_company;
         fpres_view_shared: Volatile<i64> = STATE.view_shared;
+        fpres_view_unnamed: Volatile<i64> = STATE.view_unnamed;
+        fpres_credited_nobody: Volatile<i64> = STATE.credited_nobody;
+        fpres_pictures: c_uint = STATE.pictures;
         fpres_source_test: Option<extern "C" fn(*mut void) -> u8> = STATE.source_test;
         fpres_live_test: Option<extern "C" fn(*mut void) -> u8> = STATE.live_test;
+        fpres_pictured_test: Option<extern "C" fn(*mut void) -> u8> = STATE.pictured_test;
         fpres_component_test: Option<extern "C" fn(u64) -> *mut u8> = STATE.component_test;
     }
     functions {
@@ -415,6 +435,8 @@ x4::c_api! {
         #[hook] fn fpres_credit(object: *mut void, faction: *mut void, flag: u8) =
             vision_apply::credit(Opaque::of_value(object as usize), Opaque::of_value(faction as usize), flag);
         #[hook] fn fpres_live(object: *mut void) -> u8 = vision_apply::live(Opaque::of_value(object as usize));
+        #[hook] fn fpres_pictured(station: *mut void) -> u8 =
+            vision_apply::pictured(Opaque::of_value(station as usize));
         fn fpres_vision_stamp(observer: u64, ids: *const u64, count: usize) =
             vision_apply::stamp(observer, at(ids.cast()), count);
         fn fpres_vision_all() -> c_int = flag(vision_apply::on());

@@ -3,7 +3,7 @@ use core::cell::Cell;
 
 use x4::Row;
 
-use super::tows::{is_with, jump, names, next_fields, put, tells, told, unless};
+use super::tows::{is_with, jump, names, next_fields, old, put, since_fields, tells, told, unless};
 
 /// THE FAULT (s76-long, step 5,077): the old order of a tug's pilot was broken off behind the record that said what it tows,
 /// and let go of it on one PC.
@@ -68,6 +68,21 @@ fn a_load_that_is_put_somewhere_is_named_when_it_would_have_turned() {
     assert_eq!(asked.get(), 0, "without a spin it flies on alike");
     put(named, 2_960);
     assert_eq!(asked.get(), 1);
+}
+
+/// Row 646: each old rope that went is named with its ship, what was on it and how, and one that stays is counted by itself.
+#[test]
+fn an_old_rope_is_named() {
+    old(92_637, 0xd_d6ef, 0xd_d73a, 1);
+    old(92_638, 0xa_7ead, 0xd_d73a, 2);
+    old(92_639, 0xa_7ead, 0xd_d73a, 3);
+    let mut text = [0; 1024];
+    let mut row = Row::begin(&mut text);
+    since_fields(&mut row);
+    let length = row.len();
+    let text = core::str::from_utf8(&text[..length]).expect("a row");
+    assert!(text.contains("sown_tow_old=1 sown_tow_old_stay=1 sown_tow_old_left=1"), "{text}");
+    assert!(text.contains("92637:dd6ef:dd73a:1+92638:a7ead:dd73a:2+92639:a7ead:dd73a:3"), "{text}");
 }
 
 /// Row 523: what put a load on a highway to a place stands in the row as it was told, the step in tens and the rest in sixteens.

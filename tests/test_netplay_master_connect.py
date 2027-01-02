@@ -106,6 +106,24 @@ class Connect(unittest.TestCase):
                 masterclient.connect(('master.test', 9), 7)
         self.assertEqual(made[0].timeout, 7)
 
+    def test_a_silent_address_gets_the_rest_of_the_time_behind_the_others(self):
+        """It had CONNECT_TRY_S of every call, however patient, and the address tried last had the rest."""
+        made = []
+
+        def make(family, *rest):
+            made.append(SilentSocket())
+            made[-1].family = family
+            return made[-1]
+
+        infos = [info(socket.AF_INET6, ('2001:db8::1', 9, 0, 0)), info(socket.AF_INET, ('192.0.2.1', 9))]
+        with mock.patch.object(masterclient.socket, 'getaddrinfo', return_value=infos), \
+                mock.patch.object(masterclient.socket, 'socket', side_effect=make), \
+                mock.patch.object(SilentSocket, 'connect', side_effect=TimeoutError('timed out')):
+            with self.assertRaises(TimeoutError):
+                masterclient.connect(('master.test', 9), 14)
+        self.assertEqual([(sock.family, sock.timeout) for sock in made],
+                         [(socket.AF_INET, 4.0), (socket.AF_INET6, 4.0), (socket.AF_INET, 10.0)])
+
     def test_the_send_buffer_is_large(self):
         port = listener(self)
         sock = masterclient.connect(('127.0.0.1', port), 5)

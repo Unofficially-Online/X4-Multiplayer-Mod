@@ -1226,9 +1226,9 @@ pub(super) fn go_on() {
 }
 
 /// Every PC in the same step: the ship at `ship` goes into a sector with an owner, who tells of the people aboard from now on.
-pub(super) fn lets_go(ship: Address) {
-    while let Some(runtime) = underway::all().map(|own| own.runtime).find(|&own| is_aboard(own, ship)) {
-        cut(runtime);
+pub(super) fn lets_go(ship: Address, sector: u64) {
+    while let Some(held) = underway::all().find(|own| is_aboard(own.runtime, ship)) {
+        comes(held, sector);
     }
 }
 
@@ -1264,13 +1264,34 @@ pub(super) fn opens(sector: u64, slot: u32) {
     ends(sector);
 }
 
+/// Every PC in the same step: whoever is in the live `place`, a room, or flies it, a ship, comes under the owner of the sector
+/// `sector`. It was everybody's until now, so they are in the same place on every PC; who is on a way counts as there for now.
+pub(super) fn come(place: Address, sector: u64) {
+    for person in people_in(place) {
+        let runtime = runtime_of(person);
+        let Some(now) = here(person).filter(|now| now.walks()) else { continue };
+        let key = leave::key_by_all(runtime).unwrap_or(0);
+        sent::begins([runtime, key], sector, seated::for_all(person, now), gate::tick(), is_gone);
+    }
+}
+
+/// The same of who went on by one PC's word until now: what that PC told last. Nobody's word about them counts any longer.
+fn comes(held: underway::Held, sector: u64) {
+    let told = KEPT.told(held.runtime, underway::key_of(held.slot));
+    cut(held.runtime);
+    let Some(told) = told else { return };
+    let key = leave::key_by_all(held.runtime).unwrap_or(0);
+    sent::begins([held.runtime, key], sector, told, gate::tick(), is_gone);
+}
+
 /// Every PC in the same step: the sector `sector` gets an owner, or is nobody's again.
 pub(super) fn ends(sector: u64) {
+    sent::ends(sector);
     let is_there =
         |own: u64| registry::find(own).is_some_and(|at| local::sector_key(Address::of(at).value()) == sector);
     if decides(sector) != Decides::Everyone {
-        while let Some(runtime) = underway::all().map(|own| own.runtime).find(|&own| is_there(own)) {
-            cut(runtime); // its owner tells of them from now on
+        while let Some(held) = underway::all().find(|own| is_there(own.runtime)) {
+            comes(held, sector); // its owner tells of them from now on
         }
     }
     // Who walks still goes on alone on its PC: its place is another one elsewhere until its next way ends.
@@ -1283,7 +1304,6 @@ pub(super) fn ends(sector: u64) {
     }
     KEPT.forget(sector);
     SAID.forget(sector);
-    sent::ends(sector);
     unseen::ends(sector);
     ways::ends(sector);
 }
@@ -1336,9 +1356,16 @@ pub(super) fn seen(object: usize, number: u32, is_common: bool) -> Option<usize>
     let runtime = runtime_of(own);
     let kept = KEPT.told(runtime, sector);
     // Who was sent off and is about to be told of is where they stood then (`sent`): somebody is near that room, or a player is
-    // in it and its owner has not said so yet.
-    let is_told_soon = |own: &Person| is_near(own.parent, sector) || afoot::has_player(own.parent);
+    // in it and its owner has not said so yet, or all PCs saw so themselves a short time ago.
+    let is_told_soon = |own: &Person| {
+        is_near(own.parent, sector)
+            || afoot::has_player(own.parent)
+            || sent::is_new(runtime, sector, gate::tick())
+    };
     let told = kept.or_else(|| sent::stood(runtime, sector).filter(is_told_soon));
+    if is_common && told.is_none() {
+        sent::is_unanswered(runtime, sector);
+    }
     if told.is_none() && !covers(number) {
         return None;
     }

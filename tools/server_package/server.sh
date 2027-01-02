@@ -1,5 +1,5 @@
 #!/bin/sh
-# X4 Online server on Linux (the Windows X4 through Proton):  ./server.sh [start|stop|fresh|settings|new]
+# Silver's Multiplayer Mod: a server on Linux (the Windows X4 through Proton):  ./server.sh [start|stop|fresh|settings|new]
 #   start     the server, and its join code in this window (the server runs on when the window is closed)
 #   stop      saves the game and ends the server          fresh   the same and starts it again: X4 gives its memory back
 #   settings  asks the questions again                    new     begins another world

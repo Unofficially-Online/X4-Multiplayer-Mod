@@ -177,7 +177,7 @@ class Layer1IsolationTests(unittest.TestCase):
         base = Path(self.tmp.name)
         view = base / 'view'
         ext_folder(view / 'extensions' / 'ego_dlc_boron', 'ego_dlc_boron', 'Kingdom End', '900')
-        ext_folder(view / 'extensions' / 'x4_lan_lab', 'x4_lan_lab', 'X4 Online', '100')
+        ext_folder(view / 'extensions' / 'x4_lan_lab', 'x4_lan_lab', "Silver's Multiplayer Mod", '100')
         overlay = base / 'overlay'
         overlay.mkdir()
 
@@ -200,7 +200,7 @@ class Layer1IsolationTests(unittest.TestCase):
     def test_log_extensions_records_view_and_warns_on_unexpected_mod(self):
         view = Path(self.tmp.name) / 'view'
         ext_folder(view / 'extensions' / 'ego_dlc_boron', 'ego_dlc_boron', 'Kingdom End', '900')
-        ext_folder(view / 'extensions' / 'x4_lan_lab', 'x4_lan_lab', 'X4 Online', '100')
+        ext_folder(view / 'extensions' / 'x4_lan_lab', 'x4_lan_lab', "Silver's Multiplayer Mod", '100')
         ext_folder(view / 'extensions' / 'ws_1700645587', 'ws_1700645587', 'Rogue Mod', '100')
 
         logs = []
@@ -516,9 +516,8 @@ class Layer3RuntimeAndDesyncTests(unittest.TestCase):
         self.assertEqual(mods_rows[0]['text'], mm_text)
         self.assertEqual(mods_rows[0]['color'], 'text_error')
 
-        # Check native_gate_lobby.lua keeps Mods row visible even in compact Sync & network mode
-        lobby_src = (ROOT / 'tools' / 'dev' / 'native_gate_lobby.lua').read_text(encoding='utf-8')
-        self.assertIn('UI.SYNC_COMPACT_LABELS = {Sync = true, Mods = true', lobby_src)
+        # The page during a game says it under the sync line (UI.sync_line; drawn in test_native_gate_mp_menu)
+        self.assertIn('info.mods=mp_menu.mod_mismatch', (ROOT / 'tools' / 'dev' / 'native_gate_probe.lua').read_text(encoding='utf-8'))
 
         # Boot native_gate_probe.lua in stubbed env and verify LOADED_EXTENSIONS log + oos_text + mp_menu_line(5)
         lua2 = lupa.LuaRuntime(unpack_returned_tuples=True)

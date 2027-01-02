@@ -1,11 +1,10 @@
-//! HOW BIG A SHIP OR A STATION IS, for who goes round it, is the same on every PC behind an opening (rows 421, 503, 560).
+//! HOW BIG A SHIP OR A STATION IS, for who goes round it, is the same on every PC behind an opening (row 586).
 //! A small thing is as big as its kind. A big ship is as big as the nav context that hangs in it, which holds its rooms and
 //! docks; a station as its modules together, and a module that can be walked in as its rooms. X4 works that out when something
 //! is hung in or taken out, from where all that hangs there stands AT THAT MOMENT, and keeps it until the next time (READING,
 //! 0x6df940, 0x6b79d0, 0x8013f0, 0x810860). In a sector with an owner that moment is each PC's own.
-//! MEASURED (r60on-dayCr-0595w16-1, parted at 14,144; the same sign in 11 of 12 older parted games): of 88 things a ship had to
-//! go round two destroyers and one more were unlike, and one of them stood still at the same place to the last bit, so its size
-//! was; 64 of 80 near ships had other lists of what they give way to. That this sent three drones another way is a GUESS.
+//! NEEDED BY NO GAME SO FAR: it was written for a sign that was the witness's own fault (`ways_kept`, row 586). MEASURED
+//! (yardstill-0595w18-off and -on): of 5,604 boxes told none was another here, and the sum was alike to the end.
 //!
 //! The boxes of a station go with its sector's last turn since rows 186 and 198 (session/own_snap/boxes_of.h, `boxes`). Those of
 //! nav contexts and of modules go the same way now, and are put without a word to anybody: X4's own function tells what the thing

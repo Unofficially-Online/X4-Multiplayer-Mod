@@ -220,6 +220,13 @@ pub(super) fn looked(each: Option<&[u32; NAMED_MAX]>, aside: u32) {
     }
 }
 
+/// The players near the sector at `place`, bit slot - 1, as the last look found them, the same on every PC; 0 as well while all is
+/// everybody's and nobody has looked.
+pub(super) fn near_to(place: usize) -> u32 {
+    let of = NEAR.get(place).map_or(0, |own| own.load(Relaxed));
+    if of == u32::MAX { 0 } else { of }
+}
+
 /// This PC, at a look: the own player is known to be near the sector at `place`, or is not. See `BESIDE`.
 pub(super) fn beside(place: usize, is_near: bool) {
     if let Some(own) = BESIDE.get(place) {

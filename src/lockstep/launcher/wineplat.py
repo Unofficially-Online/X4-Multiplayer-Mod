@@ -26,6 +26,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .modname import MOD_NAME
+
 _ORIG_SUBPROCESS_RUN = subprocess.run
 PLATFORM_ENV = 'X4ONLINE_PLATFORM'
 TH32CS_SNAPPROCESS = 0x2
@@ -494,7 +496,7 @@ def main(argv=None):
     console.guard()
     parser = argparse.ArgumentParser(prog='wineplat', description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    test = sub.add_parser('selftest', help='check what X4 Online needs from this Wine')
+    test = sub.add_parser('selftest', help=f'check what {MOD_NAME} needs from this Wine')
     test.add_argument('--dir', help='where the test folder is made (default: the temporary folder)')
     sub.add_parser('version', help="Wine's version, or nothing outside Wine")
     args = parser.parse_args(argv)

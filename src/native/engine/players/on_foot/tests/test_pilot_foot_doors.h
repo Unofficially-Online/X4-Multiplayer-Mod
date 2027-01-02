@@ -114,6 +114,36 @@ static void test_pfwhy_floor(void) {
     pslots[2].player = keep;
     memset(pfground, 0, sizeof(pfground));
 }
+/* A door opens for somebody on their way to it: at 4 m/s it is asked 1.8 m sooner; not for one who stands, walks
+ * away, is carried or was last asked about long ago. */
+static void test_pilot_foot_door_comes(void) {
+    static pfdoor_track tracks[PFDOOR_TRACKS];
+    const float box[14] = {0.09f, 2, 1.52f, 0, -9.41f, 0, -13.94f, 0, 0, 0, 0, 0, 2.0f, 2.0f};
+    const unsigned char rooms[2] = {0};
+    const double step = 0.02;
+    float at[3] = {-4.0f, 0, -13.94f};
+    double now = 100;
+    int first = 0, reach = 0;
+    memset(tracks, 0, sizeof(tracks));
+    for (int i = 0; i < 100; i++, now += step, at[0] -= 0.08f) {
+        const int comes = pfdoor_comes(tracks, &rooms[0], now, at, box);
+        first = comes && !first ? i : first;
+        reach = pfdoor_in_cylinder(at, box) && !reach ? i : reach;
+    }
+    assert(first > 1 && reach - first >= 21 && reach - first <= 23); /* 0.45 s of 0.02 s */
+    at[0] = -6.5f;
+    now += 1; /* asked about a second ago: no motion, then none */
+    assert(!pfdoor_comes(tracks, &rooms[0], now, at, box));
+    assert(!pfdoor_comes(tracks, &rooms[0], now += step, at, box));
+    at[0] += 0.08f; /* away */
+    assert(!pfdoor_comes(tracks, &rooms[0], now += step, at, box));
+    at[0] -= 0.5f; /* 25 m/s: carried */
+    assert(!pfdoor_comes(tracks, &rooms[0], now += step, at, box));
+    at[0] -= 0.08f;
+    assert(pfdoor_comes(tracks, &rooms[0], now += step, at, box));
+    assert(pfdoor_comes(tracks, &rooms[0], now, at, box));  /* a second trigger in the same step */
+    assert(!pfdoor_comes(tracks, &rooms[1], now, at, box)); /* another component: its own motion */
+}
 static void test_pilot_foot_door_why(void) {
     const uint64_t issued = stats.issued;
     char row[1024];

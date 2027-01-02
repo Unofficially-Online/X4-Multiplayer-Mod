@@ -19,9 +19,9 @@
 //!   has nothing to do, so some are found at every load.
 //! A save that could not wait any longer for its sectors (an autosave after 6,000 steps; MEASURED, r60on-dayCr-0595w28-1: 131 people of
 //! two sectors without a script in both PCs' saves) is made all the same: whoever loads it has them begin.
-//! In `PERF_NOW`, the same on every PC: `sown_ns_pilots`, pilots without a script the repair found, `sown_ns_found`, others, `_sum`, made
+//! In `PERF_NOW`, the same on every PC: `sown_idle_pilots`, pilots without a script the repair found, `sown_idle_found`, others, `_sum`, made
 //! of who these are, `_at`, the step it was through, `_left`, others X4 has none for, or whose ship's pilot has none. Each PC's own:
-//! `sown_ns_told` and `sown_ns_came`, how often the other two began somebody; above 0 behind a repair somebody has lost a script
+//! `sown_idle_told` and `sown_idle_came`, how often the other two began somebody; above 0 behind a repair somebody has lost a script
 //! in this very round, and that is a fault of its own.
 //! `X4MP_POSTS_BEGIN=0`, the host's: as before, for the red game. `X4MP_TEST_IDLE=1`, a test's, the same on every PC: every other person
 //! at a post, no pilot, loses the script right before the repair looks.
@@ -177,9 +177,9 @@ pub(super) const fn is_tests(key: u64, post: u32) -> bool {
 
 /// The part of the `PERF_NOW` row.
 pub(super) fn fields(row: &mut Row<'_>) {
-    row.u64("sown_ns_pilots", PILOTS.load(Relaxed));
-    row.u64("sown_ns_found", FOUND.load(Relaxed)).hex_u64("sown_ns_sum", SUM.load(Relaxed));
-    row.u64("sown_ns_at", AT.load(Relaxed));
-    row.u64("sown_ns_left", LEFT.load(Relaxed)).u64("sown_ns_told", TOLD.load(Relaxed));
-    row.u64("sown_ns_came", CAME.load(Relaxed));
+    row.u64("sown_idle_pilots", PILOTS.load(Relaxed));
+    row.u64("sown_idle_found", FOUND.load(Relaxed)).hex_u64("sown_idle_sum", SUM.load(Relaxed));
+    row.u64("sown_idle_at", AT.load(Relaxed));
+    row.u64("sown_idle_left", LEFT.load(Relaxed)).u64("sown_idle_told", TOLD.load(Relaxed));
+    row.u64("sown_idle_came", CAME.load(Relaxed));
 }

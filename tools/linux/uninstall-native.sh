@@ -1,6 +1,6 @@
 #!/bin/sh
-# Remove X4 Online for Native Linux: removes exactly what install-native.sh recorded in <data>/installed.txt,
-# then X4 Online's own install directory. X4's own profiles in ~/.config/EgoSoft/X4 are never touched.
+# Remove Silver's Multiplayer Mod for Native Linux: removes exactly what install-native.sh recorded in <data>/installed.txt,
+# then the mod's own install directory. X4's own profiles in ~/.config/EgoSoft/X4 are never touched.
 #
 #   uninstall-native.sh [--data DIR] [--purge]
 #
@@ -8,12 +8,13 @@
 # if you reinstall, and the logs folder stays. Pass --purge to also remove kept saves, settings, and logs.
 set -eu
 
+MOD_NAME="Silver's Multiplayer Mod (native Linux)"   # what the player reads; folders, commands and files keep the old name
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 data=''
 purge=0
 
 say() { printf '%s\n' "$*"; }
-fail() { code=$1; shift; printf 'X4 Online (native Linux): %s\n' "$*" >&2; exit "$code"; }
+fail() { code=$1; shift; printf '%s: %s\n' "$MOD_NAME" "$*" >&2; exit "$code"; }
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -28,7 +29,7 @@ done
 if [ -z "$data" ]; then
   if [ -f "$here/installed.txt" ]; then data=$here; else data=${XDG_DATA_HOME:-$HOME/.local/share}/x4-online-native; fi
 fi
-[ -f "$data/installed.txt" ] || fail 1 "no X4 Online (native Linux) installation in $data (no installed.txt)."
+[ -f "$data/installed.txt" ] || fail 1 "the mod is not installed in $data (no installed.txt)."
 data=$(CDPATH='' cd -- "$data" && pwd)
 
 # Unless --purge, move multiplayer saves and settings (kit/repo/.local) out of every version folder BEFORE
@@ -88,16 +89,16 @@ if [ "$purge" -eq 1 ]; then
   say "Removing $data (--purge removes kept multiplayer saves, settings, and logs, including $kept_root)."
   chmod -R u+w "$data" 2>/dev/null || true
   rm -rf "$data"
-  say 'X4 Online (native Linux) is removed (with kept saves, settings, and logs).'
+  say "$MOD_NAME is removed (with kept saves, settings, and logs)."
 else
   rmdir "$data" 2>/dev/null || true
   if [ -d "$data" ]; then
     if [ "$kept_any" -eq 1 ] || [ -d "$kept_root" ]; then
-      say "X4 Online (native Linux) is removed. Multiplayer saves and settings stay in $kept_root (reinstalling restores them automatically; pass --purge to remove everything)."
+      say "$MOD_NAME is removed. Multiplayer saves and settings stay in $kept_root (reinstalling restores them automatically; pass --purge to remove everything)."
     else
-      say "X4 Online (native Linux) is removed; its logs stay in $data."
+      say "$MOD_NAME is removed; its logs stay in $data."
     fi
   else
-    say 'X4 Online (native Linux) is removed.'
+    say "$MOD_NAME is removed."
   fi
 fi

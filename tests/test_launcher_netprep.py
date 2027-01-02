@@ -98,7 +98,7 @@ class StateAndMarks(Base):
         netprep.write_json(netprep.state_path(self.kit), {'state': 'running', 'pid': os.getpid(), 'updated': time.time(),
                                                           'done': 0.4})
         self.assertEqual(netprep.page_view(self.kit), (netprep.LINES, {'what': 'prepare', 'done': 0.4}))
-        self.assertEqual(netprep.LINES, ('X4 Online is starting a second X4 in the background to prepare and save your first '
+        self.assertEqual(netprep.LINES, ('The mod is starting a second X4 in the background to prepare and save your first '
                                          'game (about 2 minutes, 6-8 GB of memory).', 'You can keep playing; it closes itself.'))
         ended = time.time()
         netprep.write_json(netprep.state_path(self.kit), {'state': 'done', 'pid': os.getpid(), 'updated': ended})

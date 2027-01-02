@@ -126,7 +126,7 @@ def run_header(version, lines=None):
     install.sh there with the .run's arguments."""
     top = package_name(version)
     text = ('#!/bin/sh\n'
-            f'# X4 Online {version} for Linux (Proton): unpacks itself into a temporary folder and runs its install.sh\n'
+            f"# Silver's Multiplayer Mod {version} for Linux (Proton): unpacks itself into a temporary folder and runs its install.sh\n"
             '# there (sh X4-Online-...run --help for its options). The archive follows this header.\n'
             'set -eu\n'
             'tmp=$(mktemp -d "${TMPDIR:-/tmp}/x4-online.XXXXXX")\n'

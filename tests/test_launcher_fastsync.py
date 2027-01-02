@@ -98,6 +98,7 @@ class GameOverTest(unittest.TestCase):
 
 class AheadKit:
     """A kit in a temporary folder; a fake continue (milestone.prepare) that takes `seconds` and writes the session."""
+    kind = 'checkout'
 
     def __init__(self, root):
         self.root = Path(root)

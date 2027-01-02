@@ -95,7 +95,15 @@ static void join_as_worker(const unsigned char *worker, void (*work)(unsigned ch
         }
     }
 }
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+extern void x4sown_last_save_comes(void); /* rust perf/sector_owner/last_save: who has no script yet begins */
+#else
+static void x4sown_last_save_comes(void) {
+}
+#endif
+/* Ahead of X4's loop, for a save behind which nobody plays on: who waits for a script begins, as the step's thread. */
 static void join_cues_loop(unsigned char *scheduler) {
+    x4sown_last_save_comes();
     while (join_cues_round(scheduler) && join_cues_rounds < JOIN_CUES_MAX) {
     }
 }

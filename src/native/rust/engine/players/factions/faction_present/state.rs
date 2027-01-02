@@ -7,7 +7,7 @@ use super::c_api::{
     AnchorFn, CastFn, ComponentFn, HostileFn, InfoFn, KnownFn, LiveFn, OwnerFn, PlayerFn, SetKnownFn,
     SlotFactionFn, TargetFn,
 };
-use super::types::{CREDIT_CALL_BYTES, JUMP_BYTES};
+use super::types::{CREDIT_CALL_BYTES, JUMP_BYTES, PICTURES_X4S};
 
 /// The module's state.
 #[repr(C, align(16))]
@@ -134,6 +134,12 @@ pub struct State {
     pub view_shared: AtomicI64,
     /// Of the local company's answers: X4's radars saw it, none of the company's did (interlocked).
     pub view_other: AtomicI64,
+    /// Snapshots of stations the local company does not know, asked for in its own view (interlocked).
+    pub view_unnamed: AtomicI64,
+    /// Live-view finds that no company was told of (interlocked).
+    pub credited_nobody: AtomicI64,
+    /// Whose the station table's entry for "has a snapshot" is, a PICTURES_ value (UI thread at arming and restore).
+    pub pictures: Cell<u32>,
     /// Lookups that found a table full (interlocked).
     pub vision_full: AtomicI64,
     /// Finds that no longer had a place in the list of what is to be made known (interlocked).
@@ -144,6 +150,8 @@ pub struct State {
     pub source_test: Cell<Option<LiveFn>>,
     /// A C test's live-view test, None: X4's through the trampoline.
     pub live_test: Cell<Option<LiveFn>>,
+    /// A C test's "has a snapshot" of a station, None: X4's.
+    pub pictured_test: Cell<Option<LiveFn>>,
     /// A C test's component of a runtime ID, None: X4's (ui_replay's lookup).
     pub component_test: Cell<Option<ComponentFn>>,
 }
@@ -211,10 +219,14 @@ pub static STATE: State = State {
     view_company: AtomicI64::new(0),
     view_shared: AtomicI64::new(0),
     view_other: AtomicI64::new(0),
+    view_unnamed: AtomicI64::new(0),
+    credited_nobody: AtomicI64::new(0),
+    pictures: Cell::new(PICTURES_X4S),
     vision_full: AtomicI64::new(0),
     known_full: AtomicI64::new(0),
     vision_why: Cell::new(CText::of(c"-")),
     source_test: Cell::new(None),
     live_test: Cell::new(None),
+    pictured_test: Cell::new(None),
     component_test: Cell::new(None),
 };

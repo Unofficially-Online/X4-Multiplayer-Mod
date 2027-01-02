@@ -37,6 +37,13 @@
 //! yard535-0595w8-4 each bay named two states more on one PC, and they were these. In X4's files 15 parts of bays have them, light
 //! cones and lamps, all without collision, and of what waits for the state of a part nothing waits for these (READING). A lamp may
 //! be lit on one PC alone. What is unlike in the sum from now on is something else.
+//! NOR ARE THE LEAVES ABOVE THE LIFT OF A BAY PEOPLE WALK IN (row 592): they open and shut as a ship comes up or goes down, nobody
+//! settles them at an opening (`fences` has the lift and the fence), and no ship can strike them. MEASURED (yardstill-0595w18-on, both
+//! logs to 9,407): a small dock of a wharf had seven of its ten leaves open on PC 1 and shut on PC 2, whose sector it had been, as
+//! that opened in 7,495. In 7,499 the body of the module that holds the dock was posed with every part alike on both, so the leaves are
+//! no part of it; in 7,500 all were shut, by 14 states on PC 1 more, in 7,501 they opened, on PC 1 behind that motion, and every ship
+//! there, every dock and every event was alike for the 1,900 steps to the end. `sown_ag_leaves`, in `PERF_NOW`: states named for such
+//! leaves here, each PC's own. Those of a launch tube, which are solid, stay in the three numbers.
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::named_animation_state::proposed as of_state;
@@ -46,7 +53,7 @@ use x4::data::{
 use x4::{Address, Row, gate, lockstep, registry};
 
 use super::events::count;
-use super::{asks, has_owner, laid_out, leave, underway};
+use super::{asks, fences, has_owner, laid_out, leave, underway};
 
 /// What `animation_timeline::STAGE_STORAGE` says when the stages are in the sequence itself.
 const INSIDE: usize = 4;
@@ -70,6 +77,15 @@ static RUNS: AtomicU64 = AtomicU64::new(0);
 static ASIDE: AtomicU64 = AtomicU64::new(0);
 /// States named here that switch a unit of a bay on.
 static LIT: AtomicU64 = AtomicU64::new(0);
+/// States named here for the leaves of a bay people walk in.
+static LEAVES: AtomicU64 = AtomicU64::new(0);
+/// X4's numbers of these: they open, are open, shut and are shut.
+const LEAF: [u64; 4] = [
+    fences::state(b"dockingbay_opening"),
+    fences::state(b"dockingbay_open"),
+    fences::state(b"dockingbay_closing"),
+    fences::state(b"dockingbay_closed"),
+];
 /// X4's numbers of the names of these: it comes on, and it is on.
 const COMES_ON: [u64; 2] = [0xec6e_0d24_39a4_2fef, 0xd84f_062d_0377_207b];
 /// The same of the lamps of a bay: a ship is expected, on the way there and there, and it is no longer, the same two.
@@ -78,7 +94,9 @@ const LAMPS: [u64; 4] =
 
 /// Another session begins.
 pub(super) fn forget() {
-    [&AFRESH, &BEHIND, &BAYS, &SUM, &RUNS, &ASIDE, &LIT].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&AFRESH, &BEHIND, &BAYS, &SUM, &RUNS, &ASIDE, &LIT, &LEAVES]
+        .into_iter()
+        .for_each(|own| own.store(0, Relaxed));
 }
 
 /// What a sequence has in its list.
@@ -150,12 +168,14 @@ fn named(unit: Address, picked: Address, [is_second, picks_again]: [bool; 2], no
         BEHIND.fetch_max((behind * 1000.0) as u64, Relaxed);
     }
     let from = had.map_or(now, |had| had.ends.max(now));
-    if let Some((key, is_aside)) = bay_for_all(sequence).filter(|_| draws() == 0) {
+    if let Some((key, is_aside, is_walked)) = bay_for_all(sequence).filter(|_| draws() == 0) {
         let waits = from > now;
         if is_aside {
             count(&ASIDE);
         } else if is_light(state) {
             count(&LIT);
+        } else if is_walked && LEAF.contains(&state) {
+            count(&LEAVES);
         } else {
             count(&BAYS);
             RUNS.fetch_add(waits.into(), Relaxed);
@@ -189,9 +209,9 @@ pub(super) fn sum(key: u64, state: u64, from: f64, tick: u64) -> u64 {
     lockstep::mix(lockstep::mix(lockstep::mix(key ^ tick) ^ state) ^ from.to_bits())
 }
 
-/// The key of the docking bay `sequence` belongs to, if it is one and every PC works it out, and whether somebody goes by it whom
-/// one PC speaks for.
-fn bay_for_all(sequence: Address) -> Option<(u64, bool)> {
+/// The key of the docking bay `sequence` belongs to, if it is one and every PC works it out, whether somebody goes by it whom
+/// one PC speaks for, and whether people walk in it.
+fn bay_for_all(sequence: Address) -> Option<(u64, bool, bool)> {
     let runtime =
         sequence.offset(animation_timeline::proposed::OWNER_ID).read::<u64>().filter(|&own| own != 0)?;
     let owner = registry::find(runtime).map(Address::of)?;
@@ -199,7 +219,8 @@ fn bay_for_all(sequence: Address) -> Option<(u64, bool)> {
     if !is_bay || has_owner(owner) {
         return None;
     }
-    leave::key_by_all(runtime).map(|key| (key, gate::on_frame_thread() && underway::is_by(owner)))
+    let is_aside = gate::on_frame_thread() && underway::is_by(owner);
+    leave::key_by_all(runtime).map(|key| (key, is_aside, fences::is_walked(owner)))
 }
 
 /// The part of the `PERF_LATEST` row.
@@ -218,7 +239,7 @@ pub(super) fn fresh_fields(row: &mut Row<'_>) {
 
 /// The part of the `PERF_NOW` row.
 pub(super) fn now_fields(row: &mut Row<'_>) {
-    row.u64("sown_ag_lit", LIT.load(Relaxed));
+    row.u64("sown_ag_lit", LIT.load(Relaxed)).u64("sown_ag_leaves", LEAVES.load(Relaxed));
 }
 
 /// What C calls (presentation/render/anim_clock/c_kept_advance.h).

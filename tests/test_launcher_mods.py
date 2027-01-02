@@ -9,12 +9,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import dlcs, extension, game, hoststarts, mods, modscripts, netjoin, netkit, netplay, profile, session, workshop  # noqa: E402
+from lockstep.launcher import dlcs, extension, game, hoststarts, mods, modscripts, modyes, netjoin, netkit, netplay, profile, session, workshop  # noqa: E402
 
 
 def write(path, text):
@@ -137,7 +138,7 @@ class CompareTest(Fixture):
         self.assertEqual((problems[0]['kind'], problems[0]['older']), ('version', 'here'))
         self.assertIn('version 8', problems[0]['line'])
         self.assertIn('this PC has version 7, the older copy: update it on this PC', problems[0]['line'])
-        self.assertIn("Get this game's mods", problems[0]['line'])
+        self.assertIn('X4 updates Workshop mods itself when it starts', problems[0]['line'])
 
     def test_the_host_has_the_older_copy(self):
         """29 Dec: a friend with the newer copy was told to update his own, five times in half an hour."""
@@ -149,7 +150,7 @@ class CompareTest(Fixture):
         for part in ('After the Fall (version 6)', 'this PC has version 7, the newer copy', 'the HOST has to update this mod',
                      'open the game again', 'nothing is to be done on this PC'):
             self.assertIn(part, line)
-        for part in ("Get this game's mods", 'join again', "the host's version"):
+        for part in ('X4 updates Workshop mods itself', 'join again', "the host's version"):
             self.assertNotIn(part, line)
         self.assertLess(len(line), 480)   # netplay.ERROR_LINE_MAX_CHARS: shown whole
 
@@ -696,7 +697,7 @@ class StubTest(Fixture):
         line = mods.missing_line({'folder': 'ws_222', 'name': 'PS XL', 'version': '1', 'workshop': '222'},
                                  mods.workshop_stubs(self.install))
         self.assertIn('missing dependency of another of your mods', line)
-        self.assertIn("Get this game's mods", line)
+        self.assertIn("say yes to the game's mods", line)
         line = mods.missing_line({'folder': 'ws_9', 'name': 'Z', 'version': '1', 'workshop': '9'}, {'9': '53'})
         self.assertIn("X4's error 53", line)
 
@@ -828,6 +829,531 @@ class NeedsTest(Fixture):
         self.assertEqual(kept[-1], ['sitemod', 'helper'])
 
 
+class AcceptAndJoinTest(Fixture):
+    """netjoin.mods_accepted: the join waits for one press, its place kept, and goes on by itself. Steam and X4 are stand-ins."""
+    ITEM = '3306781107'
+
+    def setUp(self):
+        super().setUp()
+        self.gone = self.install / 'extensions' / 'kept back'          # what X4's sync will bring
+        write(self.install / 'steam_api64.dll', 'stand-in')
+        self.local = mods.installed(self.install)
+        self.have = dict(self.local)
+        self.wanted = mods.record([mods.with_hash(self.local[name]) for name in ('sitemod', f'ws_{self.ITEM}')])
+        del self.have[f'ws_{self.ITEM}']
+        self.flow, self.said, self.steps, self.order = netplay.Flow.__new__(netplay.Flow), [], [], []
+        flow = self.flow
+        flow.state, flow.log = netplay.State(), self.said.append
+        flow.backend = mock.Mock(spec=['x4_install', 'workshop_sync', 'installed_mods'])
+        flow.backend.x4_install.return_value = self.install
+        flow.backend.installed_mods.side_effect = lambda: dict(self.have)
+        flow.backend.workshop_sync.side_effect = self.sync
+        flow.mods_wanted = []
+        flow.host_starts, flow.lock, flow.refresh_host_starts = None, threading.RLock(), lambda: None
+        self.job = job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+        netplay.Job.__init__(job, flow, netplay.parse_request('JOINCODE|ABCD-EFGH'))
+        flow.job, job.joining = job, None
+        job.step_sender = mock.Mock()
+        job.step_sender.put.side_effect = lambda what, done, amounts, why: self.steps.append((what, why))
+        self.presses = [netplay.Request('GETMODS')]
+        self.book = modyes.Yeses(Path(self.tmp.name) / 'yes.json', self.said.append)
+        job.command = self.command
+        self.child = {'subscribed': [self.ITEM], 'refused': {}, 'silent': []}
+        for where, name, stand_in in ((mods, 'default_cache', lambda: mods.HashCache(None)), (modyes, 'book', lambda log=None: self.book),
+                                      (workshop, 'run_child', self.subscribe), (mods, 'workshop_root', lambda install: install)):
+            patch = mock.patch.object(where, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def command(self, timeout=0):
+        self.asked = self.flow.state.view()
+        press = self.presses.pop(0) if self.presses else None
+        press = press() if callable(press) else press
+        ask = self.asked[3].get('mods_ask') or {}
+        if press is not None and press.kind == 'GETMODS' and not press.text:           # the button of the list that is shown
+            press = netplay.Request('GETMODS', text=ask['key'])
+        return press
+
+    def subscribe(self, install, ids, on_row=None, cancelled=None):
+        self.order.append(('subscribe', list(ids)))
+        return self.child
+
+    def sync(self, install, items, say, cancelled):
+        self.order.append(('x4', [item['workshop'] for item in items]))
+        self.during = self.flow.state.view()[3]['mods_ask']
+        self.have = dict(self.local)
+
+    def join(self):
+        """The check, and as often as the join goes on from the look-up (the host's list may be another one by then)."""
+        self.looked_up = 0
+        while True:
+            try:
+                return self.job.check_mods_manifest(self.wanted)
+            except netjoin.ModsHere:
+                self.looked_up += 1
+                self.assertLess(self.looked_up, 5)
+
+    def refused(self):
+        with self.assertRaises(netplay.JobFailed) as caught:
+            self.join()
+        return ' '.join(caught.exception.lines)
+
+    def test_one_press_and_the_join_goes_on(self):
+        self.join()
+        self.assertEqual(self.order, [('subscribe', [self.ITEM]), ('x4', [self.ITEM])])
+        self.assertEqual([m['folder'] for m in mods.active()], ['sitemod', f'ws_{self.ITEM}'])
+        ask = self.asked[3]['mods_ask']
+        self.assertEqual([(row['state'], bool(row['have'])) for row in ask['rows']], [('on', True), ('get', False)])
+        self.assertTrue(ask['accept'])
+        self.assertIn('1 Workshop item. The subscription stays, so X4 can have it on', ask['text'])
+        self.assertEqual((self.during['busy'], self.during['accept']), (True, True))
+        self.assertEqual(self.looked_up, 1)                                            # the host's list is asked for anew
+        self.assertEqual((ask['rows'][1]['item'], ask['rows'][0]['item'], len(ask['key'])), (self.ITEM, '', 12))
+        self.assertNotIn('mods_ask', self.flow.state.view()[3])
+        self.assertFalse(self.job.mods_asked)
+
+    def test_the_host_reads_what_goes_on(self):
+        self.join()
+        self.assertEqual(list(dict.fromkeys(self.steps)), [('lookup', 'mods?'), ('lookup', 'mods')])
+        from lockstep.master import games
+        for what, why in self.steps:                                    # a server of today takes each of them
+            self.assertIsNotNone(games.parse_step({'what': what, **({'why': why} if why else {})}))
+
+    def test_nothing_missing_is_no_question(self):
+        self.have = dict(self.local)
+        self.presses = [lambda: self.fail('asked')]
+        self.join()
+        self.assertEqual((self.order, self.steps), ([], []))
+
+    def test_nothing_happens_before_the_press(self):
+        self.presses = [None, None, netplay.Request('READY'), lambda: self.assertEqual(self.order, [])]
+        self.presses.append(netplay.Request('GETMODS'))
+        self.join()
+        self.assertEqual((len(self.order), self.presses), (2, []))                     # READY was no press
+
+    def test_cancel_before_the_press(self):
+        self.presses = [self.job.cancelled.set]
+        with self.assertRaises(netplay.Cancelled):
+            self.join()
+        self.assertEqual(self.order, [])
+        self.assertNotIn('mods_ask', self.flow.state.view()[3])
+
+    def test_cancel_while_x4_fetches(self):
+        def sync(install, items, say, cancelled):
+            self.job.cancelled.set()
+            raise workshop.WorkshopError('cancelled: X4 stays open')
+        self.flow.backend.workshop_sync.side_effect = sync
+        with self.assertRaises(netplay.Cancelled):
+            self.join()
+        self.assertNotIn('mods_get', self.flow.state.view()[3])
+
+    def test_the_press_reaches_the_waiting_join_and_no_other(self):
+        flow, job = self.flow, mock.Mock(replaceable=False, mods_asked=True)
+        job.alive.return_value = True
+        flow.job, flow.get_mods = job, mock.Mock()
+        for asked in (True, False):
+            job.mods_asked = asked
+            flow.request('GETMODS|0123456789ab')
+        self.assertEqual(job.commands.put.call_count, 1)
+        flow.get_mods.assert_not_called()
+
+    def test_a_mod_that_no_press_brings_ends_the_join_with_the_list(self):
+        del self.have['sitemod']
+        self.presses = [lambda: self.fail('asked')]
+        self.assertIn('which this PC does not have', self.refused())
+        ask = self.flow.state.view()[3]['mods_ask']
+        self.assertEqual(([row['state'] for row in ask['rows']], ask['accept'], ask['text']), (['hand', 'get'], False, ''))
+        self.assertEqual(self.flow.state.view()[3]['mods_get']['items'], [])           # no button: the others are asked about with the next join
+        self.assertEqual(self.order, [])
+
+    def test_the_hosts_older_copy_is_the_hosts_turn(self):
+        self.have = dict(self.local, **{f'ws_{self.ITEM}': dict(self.local[f'ws_{self.ITEM}'], version='999')})
+        self.refused()
+        row = self.flow.state.view()[3]['mods_ask']['rows'][1]
+        self.assertEqual((row['state'], row['have'], row['comes']), ('host', '999', False))
+
+    def test_an_older_copy_here_is_updated(self):
+        self.have = dict(self.local, **{f'ws_{self.ITEM}': dict(self.local[f'ws_{self.ITEM}'], version='0')})
+        self.join()
+        self.assertEqual(self.asked[3]['mods_ask']['rows'][1]['state'], 'update')
+
+    def test_an_x4_that_is_not_steams(self):
+        with mock.patch.object(mods, 'workshop_root', lambda install: None):
+            self.refused()
+        self.assertEqual(self.flow.state.view()[3]['mods_ask']['rows'][1]['state'], 'hand')
+
+    def test_steam_refuses_one(self):
+        self.child = {'subscribed': [], 'refused': {self.ITEM: 15}, 'silent': []}
+        self.assertIn('does not let this account subscribe', self.refused())
+        self.assertEqual(self.order, [('subscribe', [self.ITEM])])                     # X4 does not start for it
+        self.assertIn('After the Fall', self.flow.state.view()[3]['mods_get']['page'])
+
+    def test_x4_brought_nothing(self):
+        self.flow.backend.workshop_sync.side_effect = lambda *a, **k: self.order.append('x4')
+        self.assertIn('which this PC does not have', self.refused())
+        self.assertEqual(self.order.count('x4'), 1)                                    # not asked again and again
+
+    def test_the_place_is_lost_meanwhile(self):
+        for removed, gone, word in ((True, False, 'removed you'), (False, True, 'The game is gone')):
+            self.job.joining = {'master': mock.Mock(), 'game_id': 'g', 'ticket': 't'}
+            watch = mock.Mock(**{'removed.return_value': removed, 'gone.return_value': gone})
+            self.presses = [netplay.Request('GETMODS')]
+            with mock.patch.object(netplay, 'LobbyWatch', lambda *a: watch), \
+                    mock.patch.object(netplay, 'master_error_types', lambda net: (OSError,)), \
+                    mock.patch.object(netjoin.JoinJob, 'net', None):
+                self.assertIn(word, self.refused())
+            watch.stop.assert_called_once_with()
+        self.assertEqual(self.order, [])
+
+    def at_the_master(self, answer=None, **info):
+        """The place is at the master; its lobby answers `answer` and knows the game."""
+        self.job.joining = {'master': mock.Mock(), 'game_id': 'g', 'ticket': 't', 'info': info}
+        watch = mock.Mock(**{'removed.return_value': False, 'gone.return_value': False, 'latest.return_value': answer})
+        for where, name, stand_in in ((netplay, 'LobbyWatch', lambda *a: watch), (netjoin.JoinJob, 'net', None),
+                                      (netplay, 'master_error_types', lambda net: (OSError,))):
+            patch = mock.patch.object(where, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return watch
+
+    def test_put_out_while_x4_fetches_the_fetch_goes_on(self):
+        """Nobody waits for him; he comes in behind the look-up as a late friend does."""
+        watch = self.at_the_master()
+
+        def sync(install, items, say, cancelled):
+            watch.removed.return_value = watch.gone.return_value = True
+            self.assertFalse(cancelled())
+            self.sync(install, items, say, cancelled)
+        self.flow.backend.workshop_sync.side_effect = sync
+        self.join()
+        self.assertEqual(self.looked_up, 1)
+        self.assertEqual(len(mods.active()), 2)
+
+    def test_a_list_changed_before_the_press_is_shown_first(self):
+        other = [dict(self.wanted[0]), dict(self.wanted[1], version='8')]
+        self.at_the_master({'manifest': {'mods': other}})
+        with self.assertRaises(netjoin.ModsHere):
+            self.job.check_mods_manifest(self.wanted)
+        self.assertEqual(self.order, [])                                               # nothing subscribed to
+        self.assertIsNone(getattr(self.job, 'mods_seen', None))
+
+    def test_a_list_changed_behind_the_fetch_is_shown_again(self):
+        more = dict(self.wanted[0])
+        self.wanted = self.wanted[1:]                                                  # accepted without the site mod
+        self.presses.append(netplay.Request('GETMODS'))
+        asked = []
+
+        def sync(install, items, say, cancelled):
+            self.sync(install, items, say, cancelled)
+            self.wanted = [more, *self.wanted]                                         # here already, but on no list he saw
+        self.flow.backend.workshop_sync.side_effect = sync
+        ask = self.job.command
+        self.job.command = lambda timeout=0: (asked.append(self.flow.state.view()[3]['mods_ask']), ask(timeout))[1]
+        self.join()
+        self.assertEqual([len(one['rows']) for one in asked], [1, 2])
+        self.assertIn('The host changed the list', asked[1]['text'])
+        self.assertEqual(len([one for one in self.order if one[0] == 'x4']), 1)
+        self.assertEqual([m['folder'] for m in mods.active()], ['sitemod', f'ws_{self.ITEM}'])
+
+    def test_the_text_says_that_subscriptions_stay(self):
+        self.join()
+        self.assertIn('until you unsubscribe', self.asked[3]['mods_ask']['text'])
+
+    def test_the_second_press_of_a_double_click_is_no_yes_to_another_list(self):
+        """share-audit, 1 Jan: it lay in the job's queue, and the question behind the fetch took it for its own."""
+        more, job = dict(self.wanted[0]), self.job
+        self.wanted = self.wanted[1:]
+        del job.command                                                                # the real queue, and the page's real requests
+        asked, clicks = [], []
+
+        def page():
+            """The player: twice on the first list's button; on the second list's only once it was looked at."""
+            end = time.monotonic() + 10
+            while time.monotonic() < end and not job.cancelled.is_set():
+                ask = self.flow.state.view()[3].get('mods_ask')
+                if ask and ask['accept'] and not ask['busy'] and ask['key'] not in asked and getattr(job, 'mods_asked', False):
+                    asked.append(ask['key'])
+                    if len(asked) == 1:
+                        for _ in range(2):
+                            clicks.append(self.flow.request('GETMODS|' + ask['key']))
+                    else:
+                        time.sleep(0.3)
+                        self.held = (job.mods_asked, len(mods.active()))               # still asks: nobody has said yes to it
+                        job.commands.put(netplay.Request('GETMODS', text=asked[0]))    # a page that still draws the old list
+                        time.sleep(0.3)
+                        self.old = (job.mods_asked, len(mods.active()))
+                        clicks.append(self.flow.request('GETMODS|' + ask['key']))
+                        return
+                time.sleep(0.005)
+
+        def sync(install, items, say, cancelled):
+            job.commands.put(netplay.Request('GETMODS', text=asked[0]))                # the second click comes late
+            self.sync(install, items, say, cancelled)
+            self.wanted = [more, *self.wanted]
+        self.flow.backend.workshop_sync.side_effect = sync
+        mods.activate([])
+        player = threading.Thread(target=page, daemon=True)
+        with mock.patch.object(netjoin, 'MODS_LOOK_S', 0.02), mock.patch.object(netplay.Job, 'alive', lambda self: True):
+            player.start()
+            self.join()
+        player.join(10)
+        self.assertEqual((len(asked), self.held, self.old), (2, (True, 0), (True, 0)))
+        self.assertEqual(len(mods.active()), 2)
+
+    def test_a_press_from_before_the_question_is_none(self):
+        """Even for the same list (the host went to another one and back): it is asked for again. What else lies there stays."""
+        job = self.job
+        for request in (netplay.Request('GETMODS', text=netjoin.ask_key(self.wanted)), netplay.Request('READY')):
+            job.commands.put(request)
+        self.presses = [lambda: self.assertEqual([job.commands.get_nowait().kind, job.commands.empty()], ['READY', True]),
+                        netplay.Request('GETMODS')]
+        self.join()
+        self.assertEqual((self.presses, len(self.order)), ([], 2))
+
+    def test_a_press_without_its_lists_key_is_none(self):
+        self.presses = [lambda: netplay.Request('GETMODS', text='0' * 12), lambda: self.assertEqual(self.order, []), netplay.Request('GETMODS')]
+        self.join()
+        self.assertEqual(self.presses, [])
+        self.assertTrue(any('thrown away' in str(line) for line in self.said))
+        self.assertIsNone(netplay.parse_request('GETMODS|x'))
+        self.assertEqual(netplay.parse_request('GETMODS|' + '0' * 12).text, '0' * 12)
+        other = [dict(self.wanted[0], sha256='0' * 64), *self.wanted[1:]]
+        self.assertNotEqual(netjoin.ask_key(other), netjoin.ask_key(self.wanted))      # the same names, other files
+
+    def test_the_page_of_a_mod_on_the_list_and_of_no_other(self):
+        opened = []
+
+        def look():
+            for item in (self.ITEM, '12345'):
+                self.flow.open_mod_page(item)
+            return netplay.Request('GETMODS')
+        self.presses = [look]
+        with mock.patch('webbrowser.open', lambda url: opened.append(url) or True):
+            self.join()
+        self.assertEqual(opened, [f'steam://url/CommunityFilePage/{self.ITEM}'])
+        self.assertEqual(netplay.parse_request(f'MODPAGE|{self.ITEM}').text, self.ITEM)
+        self.assertIsNone(netplay.parse_request('MODPAGE|steam://run/1'))
+
+    def test_the_end_of_x4_while_it_fetches_is_not_the_player_leaving(self):
+        """netlobby.LobbyBackend.workshop_sync closes the page's X4 while this join lives on: on purpose, so the launcher goes on."""
+        from lockstep.launcher import netlobby
+        game_ = netlobby.LobbyGame.__new__(netlobby.LobbyGame)
+        game_.log = self.said.append
+        game_.lock, game_.busy, game_.proc = threading.RLock(), False, mock.Mock(**{'poll.return_value': None})
+        seen = []
+        game_.stop_process = lambda why: setattr(game_.proc.poll, 'return_value', 0)
+        game_.start = lambda form: (seen.append(game_.exited()), setattr(game_.proc.poll, 'return_value', None), setattr(game_, 'busy', False))
+        backend = netlobby.LobbyBackend.__new__(netlobby.LobbyBackend)
+        backend.game, backend.log, backend.default_form = game_, self.said.append, lambda: None
+
+        def wait(install, items, process=None, over=None):
+            seen.append((game_.exited(), self.job.cancelled.is_set(), self.flow.job is self.job))
+            self.have = dict(self.local)
+
+        def sync(install, items, say, cancelled):
+            with mock.patch.object(session, 'other_clients', lambda: []), mock.patch.object(workshop, 'forget_sync_logs', lambda: None):
+                backend.workshop_sync(install, items, say, cancelled, start=lambda *a, **k: mock.Mock(), wait=wait, sleep=lambda s: None)
+        self.flow.backend.workshop_sync.side_effect = sync
+        self.join()
+        self.assertEqual(seen, [(False, False, True), False])                          # X4 gone, and nobody takes it for the player's word
+        self.assertEqual(len(mods.active()), 2)
+
+    def test_the_lans_line(self):
+        import socket
+
+        from lockstep.launcher import lobby
+        here, there = socket.socketpair()
+        self.addCleanup(here.close)
+        self.job.lan_line = lobby.Lines(here)
+        lobby.send(there, {'players': 2})
+        self.join()
+        self.assertEqual(self.job.lan_line.poll(), [{'players': 2}])                   # kept for the lobby behind it
+        self.have = {name: entry for name, entry in self.local.items() if name == 'sitemod'}
+        self.presses, self.job.mods_seen = [None] * 5, None
+        there.close()
+        self.assertIn('The host closed the game', self.refused())
+
+
+    def rows(self):
+        return [(row['state'], row['source'], row['program']) for row in self.asked[3]['mods_ask']['rows']]
+
+    def test_the_page_marks_what_nobody_has_looked_into(self):
+        with mock.patch.object(modyes, 'program_in', lambda path: None):
+            self.join()
+        self.assertEqual(self.rows(), [('on', 'host', False), ('get', 'workshop', True)])   # X4 has not fetched it: nobody can know
+        self.assertEqual(self.asked[3]['mods_ask']['warn'], 'Mods marked ! may contain program code. Say yes only if you trust this host.')
+
+    def test_a_mod_that_is_here_is_looked_into(self):
+        write(Path(self.local['sitemod']['path']) / 'ui' / 'x.lua', 'x = 1')
+        self.wanted[0] = mods.record([mods.with_hash(self.local['sitemod'])])[0]
+        self.join()
+        self.assertEqual(self.rows(), [('on', 'host', True), ('get', 'workshop', True)])
+
+    def test_checked_mods_have_no_mark_and_no_warning(self):
+        with mock.patch.object(modyes, 'checked', lambda mod, rows=None: True):
+            self.join()
+        self.assertEqual([mark for _state, _source, mark in self.rows()], [False, False])
+        self.assertNotIn('warn', self.asked[3]['mods_ask'])
+        mod = self.wanted[1]
+        self.assertTrue(modyes.checked(mod, [{'item': self.ITEM, 'sha256': mod['sha256']}]))
+        for row in ({'item': '5', 'sha256': mod['sha256']}, {'item': self.ITEM, 'sha256': '0' * 64}, {'sha256': mod['sha256']}, 'x'):
+            self.assertFalse(modyes.checked(mod, [row]))                               # the same files under another number, other files
+        self.assertFalse(modyes.checked(mod))                                          # our list is empty today
+
+    def test_the_log_names_every_mod_that_came_with_the_yes(self):
+        at_the_yes, give = [], self.book.give
+        self.book.give = lambda *args: (at_the_yes.append(list(self.order)), give(*args))
+        self.join()
+        self.assertEqual(at_the_yes, [[]])                                             # before Steam and X4 are asked for anything
+        said = [str(line) for line in self.said if 'MOD_YES' in str(line)]
+        self.assertEqual(len(said), 2)
+        for line, mod, source in zip(said, self.wanted, ('host', 'workshop')):
+            for part in (mod['sha256'], f'source={source}', repr(mod['name'])):
+                self.assertIn(part, line)
+        self.assertIn('program=yes', said[1])
+
+    def test_no_press_is_no_yes(self):
+        self.presses = [self.job.cancelled.set]
+        with self.assertRaises(netplay.Cancelled):
+            self.join()
+        self.assertEqual((self.book.given, self.book.came), ({}, set()))
+        other = [dict(self.wanted[0]), dict(self.wanted[1], version='8')]              # and none to a list that changed before the press
+        self.job.cancelled.clear()
+        self.presses = [netplay.Request('GETMODS')]
+        self.at_the_master({'manifest': {'mods': other}})
+        with self.assertRaises(netjoin.ModsHere):
+            self.job.check_mods_manifest(self.wanted)
+        self.assertEqual((self.book.given, self.book.came), ({}, set()))
+
+    def updated(self, name='ui/new.lua', text='x = 1'):
+        """X4's sync brought a new version of the mod that came by the player's yes, and the host has it, too."""
+        self.join()
+        self.have = dict(self.local)
+        write(Path(self.local[f'ws_{self.ITEM}']['path']) / name, text)
+        self.wanted[1] = mods.record([mods.with_hash(self.local[f'ws_{self.ITEM}'])])[0]
+        self.job.mods_seen, self.order[:] = None, []
+
+    def test_an_update_asks_again(self):
+        self.updated()
+        self.presses = [netplay.Request('GETMODS')]
+        self.join()
+        self.assertEqual((self.presses, self.order, self.rows()[1]), ([], [], ('on', 'workshop', True)))
+        self.assertEqual(len(self.book.given[f'item {self.ITEM}']), 2)
+        self.job.mods_seen, self.presses = None, [lambda: self.fail('asked about files the player said yes to')]
+        self.join()
+
+    def test_an_update_without_program_code_does_not(self):
+        with mock.patch.object(modyes, 'program_in', lambda path: None):
+            self.updated('t/0001-l044.xml', '<language id="44"/>')
+            self.presses = [lambda: self.fail('asked')]
+            self.join()
+
+    def test_a_mod_the_player_brought_himself_is_not_asked_about(self):
+        self.have = dict(self.local)
+        write(Path(self.local[f'ws_{self.ITEM}']['path']) / 'ui' / 'own.lua', 'x = 1')
+        self.wanted[1] = mods.record([mods.with_hash(self.local[f'ws_{self.ITEM}'])])[0]
+        self.presses = [lambda: self.fail('asked')]
+        self.join()
+        self.assertEqual(self.order, [])
+
+    def test_a_page_that_cannot_ask_never_turns_such_an_update_on(self):
+        self.updated()
+        self.flow.mods_question = lambda *a, **k: None
+        mods.activate([])
+        self.assertIn('has changed since you said yes to it', self.refused())
+        self.assertEqual(mods.active(), [])
+
+
+class ProgramInAMod(unittest.TestCase):
+    """modyes.program_in: what it does not know counts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.mod = Path(self.tmp.name) / 'mod'
+        write(self.mod / 'content.xml', '<?xml version="1.0" encoding="utf-8"?><content id="m"/>')
+        write(self.mod / 'md' / 'a.xml', '<mdscript name="A"><cues/></mdscript>')
+        write(self.mod / 'README.txt', 'words')
+        (self.mod / 'assets').mkdir()
+        (self.mod / 'assets' / 'p.dds').write_bytes(b'DDS ' + b'x' * 40)
+
+    def put(self, name, data):
+        path = self.mod / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def catalog(self, files, name='ext_01', listed=None, rest=b''):
+        rows = ''.join(f'{inner} {len(data)} 1 {"0" * 32}\n' for inner, data in files)
+        self.put(f'{name}.cat', rows.encode() if listed is None else listed)
+        self.put(f'{name}.dat', b''.join(data for _inner, data in files) + rest)
+
+    def test_a_plain_mod(self):
+        self.catalog([('libraries/wares.xml', b'<diff><add sel="/wares"/></diff>'), ('assets/q.dds', b'DDS 12'), ('t/0001.xml', b'<language/>')])
+        self.put('ext_01.cat.sig', b'x')
+        self.assertIsNone(modyes.program_in(self.mod))
+
+    def test_each_kind_that_counts(self):
+        for name, data in (('ui/a.lua', b'x'), ('x.LUA', b'x'), ('a.dll', b'MZ'), ('b.exe', b'MZ'), ('c.bat', b''), ('notes.txt/x.txt', b''), ('two.txt', b'x'),
+                           ('ui.xml', b'<addon/>'), ('sub/UI.XML', b'<addon/>'), ('ui/core/x.xml', b'<a/>'), ('assets/t.gz', b'\x1f\x8b'),
+                           ('shadergl/a.ogl', b'x'), ('noend', b'x'), ('assets/fake.dds', b'MZ\x90'), ('assets/fake.png', b'DDS '),
+                           ('md/f.xml', b'<actions><debug_to_file name="x" directory="y" text="z"/></actions>'),
+                           ('md/l.xml', b"<actions><raise_lua_event name=\"'x'\"/></actions>"), ('aiscripts/u.xml', b'<set_userdata name="a"/>'),
+                           ('md/d.xml', b'<!DOCTYPE a [<!ENTITY b "c">]><a/>'), ('md/w.xml', '<a/>'.encode('utf-16')),
+                           ('md/e.xml', b'<?xml version="1.0" encoding="utf-7"?><a/>'), ('05.cat', b''), ('ext_1.cat', b''), ('ext_09.dat', b'x')):
+            with self.subTest(name):
+                path = self.put(name, data)
+                self.assertIsNotNone(modyes.program_in(self.mod))
+                path.unlink()
+                while path.parent != self.mod and not any(path.parent.iterdir()):
+                    path = path.parent
+                    path.rmdir()
+        self.assertIsNone(modyes.program_in(self.mod))
+
+    def test_hidden_in_a_catalogue(self):
+        good = ('md/a.xml', b'<a/>')
+        for files in ([('ui/x.lua', b'x')], [good, ('libraries/x.lua', b'x')], [('md/f.xml', b'<debug_to_file/>')], [('a/../../ui/x.xml', b'<a/>')],
+                      [('UI\\x.xml', b'<a/>')], [('c:/x.xml', b'<a/>')], [('a.dds', b'MZ')], [('subst/ui.xml', b'<a/>')]):
+            with self.subTest(files):
+                self.catalog(files)
+                self.assertIsNotNone(modyes.program_in(self.mod))
+
+    def test_a_catalogue_that_cannot_be_read_line_by_line(self):
+        row = b'md/a.xml 4 1 ' + b'0' * 32
+        for listed, rest in ((row + b'\nsome words\n', b''), (b'\n' + row, b''), (row + b' ', b''), (b'md/a.xml 5 1 ' + b'0' * 32, b''), (row, b'more'),
+                             (b'md/a.xml -4 1 ' + b'0' * 32, b''), (b'\xff\xfe.xml 4 1 ' + b'0' * 32, b'')):
+            with self.subTest(listed):
+                self.catalog([('md/a.xml', b'<a/>')], listed=listed, rest=rest)
+                self.assertIsNotNone(modyes.program_in(self.mod))
+        self.catalog([('md/a.xml', b'<a/>')], listed=row)
+        self.assertIsNone(modyes.program_in(self.mod))
+        (self.mod / 'ext_01.dat').unlink()
+        self.assertIsNotNone(modyes.program_in(self.mod))
+
+    def test_a_link_and_a_folder_that_is_not_there(self):
+        with mock.patch.object(game, 'is_link_or_reparse', lambda path: Path(path).name == 'md'):
+            self.assertIn('a link', modyes.program_in(self.mod))
+        self.assertIsNotNone(modyes.program_in(self.mod / 'not there'))
+
+    def test_the_book_is_kept_and_a_broken_one_is_no_yes(self):
+        path, mod = Path(self.tmp.name) / 'x4ls' / 'yes.json', {'workshop': '7', 'folder': 'ws_7', 'version': '1', 'sha256': 'a' * 64}
+        write(self.mod / 'ui' / 'x.lua', 'x')
+        book = modyes.Yeses(path, lambda *_: None)
+        self.assertIsNone(book.open(mod, self.mod))                                    # the player's own
+        book.coming([mod])
+        self.assertIsNotNone(book.open(mod, self.mod))
+        book.give([mod], {})
+        again = modyes.Yeses(path, lambda *_: None)
+        self.assertIsNone(again.open(mod, self.mod))
+        self.assertIsNotNone(again.open(dict(mod, sha256='b' * 64), self.mod))         # an update
+        self.assertEqual([p.name for p in path.parent.iterdir()], ['yes.json'])
+        path.write_text('{"came": [', encoding='utf-8')
+        broken = modyes.Yeses(path, lambda *_: None)
+        self.assertIsNotNone(broken.open(mod, self.mod))                               # asked about, though nobody knows it came by us
+        broken.give([dict(mod, workshop='8')], {})
+        self.assertIsNotNone(modyes.Yeses(path, lambda *_: None).open(mod, self.mod))  # and at the next start as well
+
+
 class FlowModsTest(Fixture):
     def flow(self):
         flow = netplay.Flow.__new__(netplay.Flow)
@@ -835,7 +1361,7 @@ class FlowModsTest(Fixture):
         flow.log = lambda *a: None
         flow.backend = mock.Mock()
         flow.backend.x4_install.return_value = self.install
-        flow.mods_wanted, flow.mods_busy, flow.mods_stop = [], False, threading.Event()
+        flow.mods_wanted = []
         flow.host_starts = None   # Flow.__init__ has a Starts there before any click can come
         return flow
 
@@ -846,126 +1372,31 @@ class FlowModsTest(Fixture):
         flow.mods_missing([{'mod': mod, 'kind': 'missing', 'line': 'x'}])
         fields = flow.state.view()[3]
         self.assertEqual(fields['mods_get']['items'][0]['workshop'], '3306781107')
-        self.assertIn('Subscribes you to these Workshop items in Steam', fields['mods_get']['text'])
+        self.assertIn('asked once more', fields['mods_get']['text'])
         self.assertEqual(fields['mods_get']['items'][0]['version'], '7')
 
-    def run_get_mods(self, flow, sync=None, child=None):
-        flow.backend = mock.Mock(spec=['x4_install', 'workshop_sync'] if sync else ['x4_install'])
-        flow.backend.x4_install.return_value = self.install
-        if sync:
-            flow.backend.workshop_sync.side_effect = sync
+    def test_the_old_button_fetches_nothing_and_asks_again(self):
+        """One press of it took several mods: now the join begins again, and asks about each."""
+        flow, begun = self.flow(), []
+        flow.lock, flow.job, flow.begin = threading.RLock(), None, begun.append
         flow.retry_text = 'JOINCODE|ABCD-EFGH'
-        flow.mods_wanted = [{'workshop': '3306781107', 'name': 'After the Fall (version 7)', 'version': '7'}]
+        with mock.patch.object(workshop, 'run_child', lambda *a, **k: self.fail('subscribed')):
+            flow.request('GETMODS')
+            self.assertEqual([request.kind for request in begun], ['JOINCODE'])
+            flow.request('GETMODS|0123456789ab')        # a list nobody asks about any more
+            flow.retry_text = 'HOST'
+            flow.request('GETMODS')
+        self.assertEqual(len(begun), 1)
+        self.assertFalse(hasattr(netplay.Flow, 'get_mods'))
 
-        class Inline:
-            def __init__(self, target, **_kw):
-                self.target = target
-
-            def start(self):
-                self.target()
-        answer = {'subscribed': ['3306781107'], 'refused': {}, 'silent': []}
-        with mock.patch.object(workshop, 'run_child', child or (lambda install, ids, on_row=None, cancelled=None: answer)), \
-                mock.patch.object(netplay.threading, 'Thread', Inline):
-            flow.get_mods()
-        return flow.state.view()
-
-    def test_get_mods_subscribes_then_x4_syncs_then_try_again(self):
+    def test_a_list_with_a_mod_no_press_brings_has_no_button(self):
         flow = self.flow()
-        said = []
-        _stamp, phase, lines, fields = self.run_get_mods(flow, sync=lambda install, items, say, cancelled: said.append(items))
-        self.assertEqual(said[0][0]['workshop'], '3306781107')
-        self.assertEqual(phase, 'error')
-        self.assertIn("The game's mods are installed", lines[0])
-        self.assertEqual(fields.get('retry'), 'JOINCODE|ABCD-EFGH')   # the page's Try again
-        self.assertIsNone(fields.get('mods_get'))
-        self.assertFalse(flow.mods_busy)
-
-    def test_get_mods_without_a_sync_backend_tells_the_player(self):
-        flow = self.flow()
-        _stamp, phase, lines, fields = self.run_get_mods(flow)
-        self.assertEqual(phase, 'error')
-        self.assertIn('Steam was asked for After the Fall', lines[0])
-        self.assertIn('X4 fetches Workshop mods itself when it starts', lines[1])
-
-    def refused(self, flow, code=15):
-        return self.run_get_mods(flow, sync=mock.Mock(), child=lambda install, ids, on_row=None, cancelled=None: {
-            'subscribed': [], 'refused': {'3306781107': code}, 'silent': []})
-
-    def test_a_refusal_is_one_line_and_the_mods_page(self):
-        flow, log = self.flow(), []
-        flow.log = log.append
-        _stamp, phase, lines, fields = self.refused(flow)
-        self.assertEqual((phase, len(lines)), ('error', 1))
-        self.assertIn('After the Fall (version 7): Steam does not let this account subscribe to it', lines[0])
-        self.assertNotIn('steam://', lines[0] + fields['mods_get']['text'])
-        self.assertEqual(fields['mods_get']['page'], 'After the Fall (version 7)')
-        self.assertEqual(len(flow.mods_wanted), 1)          # the button stays
-        flow.backend.workshop_sync.assert_not_called()      # X4 does not start for an item it cannot get
-        self.assertTrue(any('did not subscribe' in line for line in log))
-        opened = []
-        with mock.patch('webbrowser.open', lambda url: opened.append(url) or True):
-            flow.open_mod_page()
-        self.assertEqual(opened, ['steam://url/CommunityFilePage/3306781107'])
-
-    def test_steam_that_does_not_start(self):
-        flow = self.flow()
-
-        def child(install, ids, on_row=None, cancelled=None):
-            raise workshop.WorkshopError('Steam did not start for X4')
-        _stamp, phase, lines, fields = self.run_get_mods(flow, child=child)
-        self.assertEqual((phase, len(lines)), ('error', 1))
-        self.assertIn('Steam did not start for X4', lines[0])
-        self.assertIn('page', fields['mods_get'])
-
-    def test_no_answer_goes_on_to_x4(self):
-        flow, synced = self.flow(), []
-        _stamp, _phase, lines, _fields = self.run_get_mods(
-            flow, sync=lambda install, items, say, cancelled: synced.append(items),
-            child=lambda install, ids, on_row=None, cancelled=None: {'subscribed': [], 'refused': {}, 'silent': ids})
-        self.assertEqual(len(synced), 1)
-        self.assertIn("The game's mods are installed", lines[0])
-
-    def test_what_x4_did_not_bring_is_named_and_stays_wanted(self):
-        flow, left = self.flow(), [{'workshop': '9', 'name': 'Another Mod (version 2)', 'version': '2'}]
-
-        def sync(install, items, say, cancelled):
-            raise workshop.WorkshopError("still missing after X4's Workshop sync: Another Mod (version 2)", left)
-        _stamp, _phase, lines, fields = self.run_get_mods(flow, sync=sync)
-        self.assertIn('still missing', lines[0])
-        self.assertEqual((flow.mods_wanted, fields['mods_get']['page']), (left, 'Another Mod (version 2)'))
-        self.assertEqual(fields.get('retry'), 'JOINCODE|ABCD-EFGH')
-
-    def test_a_step_that_only_wants_another_try_has_no_workshop_page(self):
-        flow = self.flow()
-
-        def sync(install, items, say, cancelled):
-            raise workshop.WorkshopError('your own X4 is open: close it first')
-        _stamp, _phase, lines, fields = self.run_get_mods(flow, sync=sync)
-        self.assertIn('close it first', lines[0])
-        self.assertIsNone(fields['mods_get'].get('page'))
-        self.assertEqual(len(flow.mods_wanted), 1)
-
-    def test_a_fault_of_the_launcher_ends_the_wait_with_its_words(self):
-        flow = self.flow()
-
-        def sync(install, items, say, cancelled):
-            raise subprocess.TimeoutExpired('X4', 30)
-        _stamp, phase, lines, fields = self.run_get_mods(flow, sync=sync)
-        self.assertEqual(phase, 'error')
-        self.assertIn('TimeoutExpired', lines[0])
-        self.assertEqual(fields.get('retry'), 'JOINCODE|ABCD-EFGH')
-        self.assertFalse(flow.mods_busy)
-
-    def test_cancel_leaves_the_page_as_it_is(self):
-        flow = self.flow()
-
-        def child(install, ids, on_row=None, cancelled=None):
-            flow.state.set('idle', ())
-            cancelled.set()                                 # as Flow.cancel does
-            raise workshop.WorkshopError('cancelled')
-        _stamp, phase, _lines, _fields = self.run_get_mods(flow, child=child)
-        self.assertEqual(phase, 'idle')
-        self.assertFalse(flow.mods_busy)
+        write(self.install / 'steam_api64.dll', 'stand-in')
+        mod = {'folder': 'ws_2', 'name': 'X', 'version': '1', 'workshop': '2'}
+        with mock.patch.object(mods, 'workshop_root', lambda install: install):
+            flow.mods_missing([{'mod': mod, 'kind': 'missing', 'line': 'x'},
+                               {'mod': {'folder': 'by_hand', 'name': 'Y', 'version': '1'}, 'kind': 'missing', 'line': 'y'}])
+        self.assertEqual(flow.state.view()[3]['mods_get']['items'], [])
 
     def test_no_button_without_steam(self):
         flow = self.flow()
@@ -974,7 +1405,7 @@ class FlowModsTest(Fixture):
         self.assertEqual(flow.state.view()[3]['mods_get']['items'], [])
 
     def test_no_button_for_a_mod_whose_older_copy_is_the_hosts(self):
-        """This PC could only fetch the copy it has: the button stays for the other mods."""
+        """This PC could only fetch the copy it has; the others are asked about once the host's is right."""
         flow = self.flow()
         behind = {'mod': {'folder': 'ws_1', 'name': 'X', 'version': '1', 'workshop': '1'}, 'kind': 'version', 'older': 'host',
                   'line': 'x'}
@@ -984,6 +1415,10 @@ class FlowModsTest(Fixture):
         with mock.patch.object(mods, 'workshop_root', lambda install: install), \
                 mock.patch.object(workshop, 'dll_path', lambda install: install):
             flow.mods_missing([behind, here])
+        self.assertEqual(flow.state.view()[3]['mods_get']['items'], [])
+        with mock.patch.object(mods, 'workshop_root', lambda install: install), \
+                mock.patch.object(workshop, 'dll_path', lambda install: install):
+            flow.mods_missing([here])
         self.assertEqual([item['workshop'] for item in flow.state.view()[3]['mods_get']['items']], ['2'])
 
     def test_host_choice_activates_hashes(self):

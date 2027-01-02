@@ -66,10 +66,10 @@ use super::values::{self, Maker, Reader, Writer};
 use super::{
     PLAN, adrift, afoot, arrivals, at_posts, attention, awaited, back, banks, bends, boarded, boarding_pods,
     boarding_waits, boards, bodied, books, borders, broken_ore, built, chairs, clicks_wait, craft, crossed,
-    dock_notes, dock_pairs, dock_watch, equal, events, every_step, exhaust, flies, fought, fronts,
-    given_back, glides, granted, greetings, hand_models, handed_near, happened, highways, hit_here, holders,
-    home_hears, homeward, how_hard, hushed, in_fields, influences, jams, joiners, jumps, just_open, kept,
-    kids, knew, known, later_places, launch_ends, leave, level, local, lone, meanwhile, melts, mend, minds,
+    dock_notes, dock_pairs, dock_watch, equal, events, every_step, exhaust, flies, fought, fronts, given_back,
+    glides, granted, greetings, hand_models, handed_near, happened, highways, hit_here, holders, home_hears,
+    homeward, how_hard, hushed, in_fields, influences, jams, joiners, jumps, just_open, kept, kids, knew,
+    known, later_places, launch_ends, leave, level, list_missiles, local, lone, meanwhile, melts, mend, minds,
     missed, missiles, numbers, octrees, offered, open_zones, order_names, orders, owner_now, passes,
     people_list, persons, plans_apart, played_waits, poses, price_memory, props, published, radars, reach,
     remains, returning, roads, rooms_go, rooms_ready, salvage, same_places, saves, scans, settled, shots,
@@ -2406,8 +2406,11 @@ fn handed(slot: u32, numbers: &Numbers) -> Option<()> {
     let place = PLAN.place_of(key)?;
     if owner_now(key) != slot {
         STALE.fetch_add(1, Relaxed);
-        if numbers[pieces::MORE] == OPENS {
-            events::tell(pieces::fetch(slot, numbers)?); // it opened itself while this was on its way
+        // It opened itself while this was on its way: what was raised in it is told all the same, whatever the owner's word.
+        if matches!(numbers[pieces::MORE], OPENS | OPENS_LOUD) {
+            let raised = pieces::fetch(slot, numbers)?;
+            back::word_too_late(numbers[pieces::MORE] == OPENS_LOUD, raised.len());
+            events::tell(raised);
         }
         return Some(());
     }
@@ -2434,6 +2437,9 @@ fn handed(slot: u32, numbers: &Numbers) -> Option<()> {
             leave.said.store(NOT_SAID, Relaxed);
         }
         return Some(());
+    }
+    if opens && !is_equal {
+        back::opens_otherwise(key, hurries());
     }
     everybodys(slot, place, key, (!opens).then_some(numbers[pieces::PART]), is_equal, yards)
 }
@@ -2489,6 +2495,9 @@ fn everybodys(
     if stands.is_none() {
         yard_ends::opens(&MET[..met]);
         returning::opens(&MET[..met]);
+    }
+    if !hurries() {
+        returning::astray(&MET[..met], stands.is_none());
     }
     calls.next();
     if !flies::has_flown(place) {
@@ -2735,6 +2744,7 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
         minds::opens(&MET[..count]);
     }
     calls.next();
+    list_missiles::go(&MET[..count]); // before the last turn is written
     missiles::handed(&MET[..count]);
     spaces::handed(&MET[..count]);
     calls.next();

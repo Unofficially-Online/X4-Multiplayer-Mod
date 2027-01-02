@@ -1,4 +1,4 @@
-"""Assemble a release kit: what an X4 Online install holds (docs/NETPLAY.md, "Release kit and installer").
+"""Assemble a release kit: what an install of the mod holds (docs/NETPLAY.md, "Release kit and installer").
 
   python tools/make_release_kit.py --gate-dll DLL --out DIR [--master URL] [--python-embed ZIP] [--crypto-dll DLL]
                                    [--sessions DIR | --prebuild-sessions 2,3,4 [--prebuild-starts discover,terran1,...]
@@ -7,7 +7,8 @@
 
   repo/          this checkout's tracked files (git archive HEAD) but tests/ and reports/ (nothing a player's PC runs
                  reads them; REPO_LEFT_OUT): the launcher, the Lua pages, the tools
-  native/        x4lan_gate_64.dll (and x4mp_wire_crypto.dll with --crypto-dll, libx4mp_big_pages.so with --big-pages)
+  native/        x4lan_gate_64.dll (and x4mp_wire_crypto.dll with --crypto-dll, libx4mp_big_pages.so with --big-pages,
+                 far-drive/XINPUT1_3.dll with --far-drive)
   python/        python.org's Windows embeddable package (--python-embed), told where repo/src is
   steam-menu/    the menu extension the helper puts into X4 (lockstep.launcher.steamplay.write_menu)
   helper.pyw     the helper behind "Play in Steam, then Multiplayer"
@@ -56,6 +57,7 @@ CRLF = '\r\n'
 GATE_DLL = 'x4lan_gate_64.dll'
 CRYPTO_DLL = 'x4mp_wire_crypto.dll'
 BIG_PAGES_SO = 'libx4mp_big_pages.so'   # Linux players: tools/dev/build_big_pages.py, X4MP_BIG_PAGES
+FAR_DRIVE_DLL = Path('native') / 'far-drive' / 'XINPUT1_3.dll'   # X4 on a drive without links: src/native/far_drive, fardrive.py
 MASTER_PORT = 47100
 RELEASE_PATTERN = re.compile(r'[0-9a-f]{12}-[0-9a-f]{12}')
 
@@ -557,7 +559,7 @@ def kit_text(release, master, python, crypto, sessions=()):
     else:
         python_line = 'Python     not bundled: helper.pyw needs Python 3.10 or newer (pythonw) on this PC'
     lines = [
-        'X4 Online release kit',
+        "Silver's Multiplayer Mod: release kit",
         '',
         f'release    {release["release"]}',
         f'checkout   {release["commit"]}',
@@ -590,17 +592,18 @@ def kit_text(release, master, python, crypto, sessions=()):
         '',
         'Play (installed with the installer)',
         '1. When the installer finishes, X4 opens on its Multiplayer page, in its multiplayer profile. Later, start',
-        '   "X4 Online" from the desktop, the Start menu or your Steam library: the same. Hosting and joining there',
-        '   need no restart. ("Modified game detected": OK.)',
+        '   "Silver\'s Multiplayer Mod" from the desktop, the Start menu or your Steam library: the same. Hosting and',
+        '   joining there need no restart. ("Modified game detected": OK.)',
         '2. Host a game: public or private, how many players, a name. The page shows a join code: send it to your',
         '   friends. The game loads when you press Start, or when every slot is taken.',
         '3. Or join: a join code (typed in, or pasted from the clipboard), one of the public games, or a LAN game.',
         "   X4's own Play in Steam starts your single-player game as always; its main menu has Multiplayer too",
         '   (X4 then starts once more, in its multiplayer profile, straight into the game). The page\'s "Steam\'s',
-        '   Play starts X4 Online" makes Play open X4 Online instead (Single-player is then one click on that page).',
+        '   Play starts Silver\'s Multiplayer Mod" makes Play open the mod instead (Single-player is then one click',
+        '   on that page).',
         '4. In the game: Escape, "Multiplayer session": the players, the join code (Copy), how the game is',
         '   connected, Leave.',
-        '   A second player on the same PC: Start menu, "X4 Online (second window)".',
+        '   A second player on the same PC: Start menu, "Silver\'s Multiplayer Mod (second window)".',
         '   The helper behind this starts with Windows. It puts a small menu extension into',
         '   X4\'s extensions folder; with it X4 counts as modified, as with any extension. Removing the installer',
         '   removes both. Your own profile, saves and settings are not touched.',
@@ -617,9 +620,9 @@ def kit_text(release, master, python, crypto, sessions=()):
         '  the mod is pre-alpha and the reports are how problems are found). They hold the logs, the players\' names, the',
         '  save the game started from and the inputs with the chat. After an autosave the new part of the log goes while',
         '  you play (at most once in ten minutes, never the save). Windows user name, PC name, Steam ID and IP addresses',
-        '  are taken out of the logs. To opt out, use the switches on the Multiplayer page: Send logs automatically',
-        '  (off: nothing is sent by itself), Include username in reports, Send save & inputs for replay tests.',
-        'Problems: Send report on the Multiplayer page (or Escape, Multiplayer session) sends the logs and shows a code',
+        '  are taken out of the logs. To opt out, turn "Send logs and problem reports" off, in X4\'s Settings under',
+        '  Multiplayer: then nothing is sent by itself.',
+        'Problems: Send report (X4\'s Settings, Multiplayer; in a game Escape, Multiplayer session) sends the logs and shows a code',
         '  such as R-7KQ2 to give us; without the server it saves a zip on your Desktop.',
         '  The logs themselves: repo' + chr(92) + '.local' + chr(92) + 'helper.log and repo' + chr(92) + '.local' + chr(92) + 'runs.',
         'docs: repo/docs/NETPLAY.md',
@@ -670,7 +673,8 @@ def remove_made(out, existed):
 
 
 def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=ROOT, built=None, sessions=None,
-          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None, version=None, big_pages=None):
+          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None, version=None, big_pages=None,
+          far_drive=None):
     """The release kit in out (new or empty); its manifest. master is a URL or HOST[:PORT]. sessions, prebuild, starts:
     the ready-made host sessions (add_sessions)."""
     out = Path(out).resolve()   # absolute: the steam-menu step runs a child Python whose cwd is the kit
@@ -686,6 +690,8 @@ def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=R
             if Path(big_pages).read_bytes()[:5] != b'\x7fELF\x02':
                 refuse(f'{big_pages} is no 64-bit Linux library')
             shutil.copyfile(big_pages, out / 'native' / BIG_PAGES_SO)
+        if far_drive:
+            copy_dll(far_drive, out / FAR_DRIVE_DLL)
         if sessions or prebuild:
             shipped = add_sessions(out, sessions, prebuild, session_options, make=make, clean=clean, starts=starts,
                                    table=table)
@@ -746,6 +752,9 @@ def main(argv=None):
     parser.add_argument('--big-pages', metavar='SO',
                         help='libx4mp_big_pages.so for Linux players (tools/dev/build_big_pages.py --zig); without it '
                              'X4MP_BIG_PAGES does nothing')
+    parser.add_argument('--far-drive', metavar='DLL',
+                        help='XINPUT1_3.dll for players whose X4 lies on a drive without links, such as exFAT '
+                             '(src/native/far_drive/build.py --zig); without it they are told to move X4')
     parser.add_argument('--sessions', metavar='DIR',
                         help='ready-made host sessions to ship: the host-* folders of DIR (an earlier kit\'s or an '
                              'install\'s sessions/), made with this --gate-dll and this checkout\'s code')
@@ -787,7 +796,7 @@ def main(argv=None):
     options = {'game': args.game, 'lanes': args.lanes, 'steam_fix': args.steam_fix, 'display': args.display}
     manifest = build(args.gate_dll, args.out, args.master, args.python_embed, args.crypto_dll, sessions=args.sessions,
                      prebuild=prebuild, session_options=options, starts=starts, version=args.version,
-                     big_pages=args.big_pages)
+                     big_pages=args.big_pages, far_drive=args.far_drive)
     shipped = manifest.get('sessions') or []
     print(f'release {manifest["release"]}: {len(manifest["files"])} files in {args.out}'
           + (f'; ready-made sessions: {", ".join(shipped)}' if shipped else ''))

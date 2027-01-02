@@ -3,7 +3,10 @@ extern crate std;
 
 use std::boxed::Box;
 
-use super::plans_apart::{Notes, ROOM};
+use x4::Address;
+use x4::data::{component, component_lifecycle};
+
+use super::plans_apart::{Notes, ROOM, is_over};
 
 /// THE FAULT: a ship came out of a sector with an owner, and its plan was taken for everybody's. It is noted, and so is what lies
 /// in it; another ship is not.
@@ -41,4 +44,20 @@ fn the_oldest_goes_first() {
         [1, 2, ROOM as u64 + 1].map(|ship| own.find([ship].into_iter()).is_some()),
         [false, true, true]
     );
+}
+
+/// What X4 has ended, or what hangs in nothing any more, needs no floor; what hangs in something and lives does.
+#[test]
+fn what_has_ended_is_over() {
+    const WORDS: usize = component::LIFECYCLE / 8 + 1;
+    let of = |parent: usize, state: u32| {
+        let mut thing = [0u64; WORDS];
+        let at = Address::new(thing.as_mut_ptr().expose_provenance());
+        at.offset(component::PARENT.offset).store_plain(parent);
+        at.offset(component::LIFECYCLE).store_plain::<u8>(state as u8);
+        is_over(at)
+    };
+    const DEAD: u32 = component_lifecycle::proposed::DEAD;
+    assert!(!of(8, 0), "it lives, and hangs in something");
+    assert!(of(0, 0) && of(8, DEAD) && of(0, DEAD));
 }

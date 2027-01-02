@@ -452,14 +452,20 @@ class Installer(unittest.TestCase):
                   sorted(self.rows(db, 'SELECT `Signature`, `FileName` FROM `Signature`')),
                   sorted(self.rows(db, 'SELECT `Signature_`, `Parent`, `Path`, `Depth` FROM `DrLocator`')))
         name = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['ProductName']
+        folder = msi.RELEASE_FOLDER if release_kit else name     # a release is called one way and its folder another
         expected_appsearch = [('KITPYTHON_DEFAULT', 'KitPythonDefault'), ('KITPYTHON_SAVED', 'KitPythonSaved'), ('SAVED_INSTALLDIR', 'SavedInstallDir')]
         expected_sigs = [('KitPythonDefault', 'pythonw.exe'), ('KitPythonSaved', 'pythonw.exe')]
-        expected_dr = [('KitPythonDefault', '', '[LocalAppDataFolder]' + name + '\\python', '0'),
+        expected_dr = [('KitPythonDefault', '', '[LocalAppDataFolder]' + folder + '\\python', '0'),
                        ('KitPythonSaved', 'SavedInstallDir', 'python', '0')]
         if release_kit:
-            expected_appsearch = sorted(expected_appsearch + [(msi.DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFile')])
-            expected_sigs = sorted(expected_sigs + [('DesktopShortcutFile', 'X4ONLINE.lnk|' + name + '.lnk')])
-            expected_dr = sorted(expected_dr + [('DesktopShortcutFile', '', '[DesktopFolder]', '0')])
+            # the icon under today's name and under the old one, for the one property
+            (old,) = msi.RELEASE_OLD_NAMES
+            expected_appsearch = sorted(expected_appsearch + [(msi.DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFile'),
+                                                              (msi.DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFileOld1')])
+            expected_sigs = sorted(expected_sigs + [('DesktopShortcutFile', 'X4ONLINE.lnk|' + name + '.lnk'),
+                                                    ('DesktopShortcutFileOld1', 'X4ONLINE.lnk|' + old + '.lnk')])
+            expected_dr = sorted(expected_dr + [('DesktopShortcutFile', '', '[DesktopFolder]', '0'),
+                                                ('DesktopShortcutFileOld1', '', '[DesktopFolder]', '0')])
         self.assertEqual(search, (expected_appsearch, expected_sigs, expected_dr))
         secure = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['SecureCustomProperties'].split(';')
         for prop in ('KITPYTHON', 'KITPYTHON_SAVED', 'KITPYTHON_DEFAULT', 'INSTALLDIR', 'SAVED_INSTALLDIR',
@@ -470,7 +476,7 @@ class Installer(unittest.TestCase):
         """StopRunning's command: the installed kit's own pythonw (AppSearch, KITPYTHON) with readable Python (an MSI
         formatted string: no brackets, braces or double quotes), the helper's own --stop first, then a hard stop of
         the programs whose executable lies in the kit folder (verified by helper.pyw + kit-manifest.json on any drive)."""
-        command = msi.stop_command('X4 Online')
+        command = msi.stop_command()
         prefix = '"[KITPYTHON]" -c "'
         self.assertTrue(command.startswith(prefix) and command.endswith('"'))
         code = command[len(prefix):-1]
@@ -484,9 +490,9 @@ class Installer(unittest.TestCase):
         self.assertIn('i!=os.getpid()', code)
         self.assertIn('range(90)', code)                           # --stop waited for 90 x 0.5 s at most
         self.assertTrue(code.endswith('time.sleep(0.5)'))
-        for bad in ("X4 'Online", 'X4 [Online]', 'X4 "Online"', 'X4\\Online'):
+        for bad in ('A [Mod]', 'A "Mod"', 'A\\Mod', 'A {Mod}'):       # its own text holds no name; the question before an uninstall does
             with self.assertRaises(ValueError):
-                msi.stop_code(bad)
+                msi.confirm_uninstall_code(bad)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows processes')
     def test_the_stop_ends_only_programs_of_its_own_folder(self):
@@ -512,7 +518,7 @@ class Installer(unittest.TestCase):
             non_kit_proc = subprocess.Popen([str(python), '-c', sleep])
             try:
                 time.sleep(0.5)
-                done = subprocess.run([str(python), '-c', msi.stop_code('X4 Online')], cwd=tmp, timeout=30)
+                done = subprocess.run([str(python), '-c', msi.stop_code()], cwd=tmp, timeout=30)
                 self.assertEqual(done.returncode, 0)
                 self.assertFalse((kit / 'stopped').is_file())
                 self.assertIsNone(non_kit_proc.poll())
@@ -526,7 +532,7 @@ class Installer(unittest.TestCase):
             outside = subprocess.Popen([sys.executable, '-c', sleep, str(kit / 'helper.pyw')])
             try:
                 time.sleep(1)
-                done = subprocess.run([str(python), '-c', msi.stop_code('X4 Online')], cwd=tmp, timeout=90)
+                done = subprocess.run([str(python), '-c', msi.stop_code()], cwd=tmp, timeout=90)
                 self.assertEqual(done.returncode, 0)
                 self.assertTrue((kit / 'stopped').is_file())       # the helper's own --stop ran first
                 self.assertIsNotNone(inside.wait(10))
@@ -558,13 +564,13 @@ class Installer(unittest.TestCase):
             tmp = Path(tmp)
             manifest = fake_release_kit(tmp / 'kit')
             made = msi.build(tmp / 'kit', tmp / 'x4-online.msi')
-            self.assertEqual((made['name'], made['release'], made['helper']), ('X4 Online', manifest['release'], True))
+            self.assertEqual((made['name'], made['release'], made['helper']), ("Silver's Multiplayer Mod", manifest['release'], True))
             self.assertEqual(made['version'], '26.11.%d' % (22 * 1440 + 12 * 60 + 34))   # release.json's build time
             self.assertEqual(made['files'], len(manifest['files']) + 1)                     # every file of the kit and its manifest
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
             self.assertEqual((properties['ProductName'], properties['UpgradeCode'], properties['ProductVersion']),
-                             ('X4 Online', msi.RELEASE_UPGRADE_CODE, made['version']))
+                             ("Silver's Multiplayer Mod", msi.RELEASE_UPGRADE_CODE, made['version']))
             self.assertNotEqual(msi.RELEASE_UPGRADE_CODE, msi.UPGRADE_CODE)   # a release never replaces a playtest kit
             self.assertEqual((properties['ALLUSERS'], properties['MSIINSTALLPERUSER']), ('2', '1'))
             self.assertNotIn('LIMITUI', properties)
@@ -572,7 +578,8 @@ class Installer(unittest.TestCase):
             self.assertEqual(self.rows(db, 'SELECT `UpgradeCode`, `ActionProperty` FROM `Upgrade`'),
                              [(msi.RELEASE_UPGRADE_CODE, 'OLDPRODUCTS')])
             directories = {row[0]: row[1:] for row in self.rows(db, 'SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')}
-            self.assertEqual(directories['INSTALLDIR'], ('LocalAppDataFolder', 'X4ONLINE|X4 Online'))
+            # the folder keeps its name, whatever the mod is called: a player's saves and settings lie in it
+            self.assertEqual(directories['INSTALLDIR'], ('LocalAppDataFolder', 'X4ONLINE|' + msi.RELEASE_FOLDER))
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`')),
                              [('1', RUN_KEY, 'X4Online', run + ' --quiet'),
@@ -584,16 +591,16 @@ class Installer(unittest.TestCase):
                              [('SavedInstallDir', '1', msi.INSTALL_DIR_KEY, 'X4Online', '0')])
             pythonw = '[INSTALLDIR]python\\pythonw.exe'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Directory_`, `Name`, `Target`, `Arguments` FROM `Shortcut`')),
-                             [('DesktopFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),   # zero restarts
+                             [('DesktopFolder', "X4ONLINE|Silver's Multiplayer Mod", pythonw, '"[INSTALLDIR]helper.pyw" --play'),   # zero restarts
                               ('INSTALLDIR', 'X4HELP|X4 Online (helper)', pythonw, '"[INSTALLDIR]helper.pyw" --quiet'),
                               ('INSTALLDIR', 'X4INST|X4 Online (installed)', pythonw,
                                '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'),
-                              ('ProgramMenuFolder', 'X4ONFIX|X4 Online (repair Steam Play)', pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam'),
+                              ('ProgramMenuFolder', "X4ONFIX|Silver's Multiplayer Mod (repair Steam Play)", pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam'),
                               # 31 Dec: this one started the helper alone, which runs already: a click on it did nothing
-                              ('ProgramMenuFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
-                              ('ProgramMenuFolder', 'X4ONPLAY|X4 Online (play)', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
-                              ('ProgramMenuFolder', 'X4ONREM|Remove X4 Online', '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
-                              ('ProgramMenuFolder', 'X4ONSEC|X4 Online (second window)', pythonw, '"[INSTALLDIR]second.pyw"')])
+                              ('ProgramMenuFolder', "X4ONLINE|Silver's Multiplayer Mod", pythonw, '"[INSTALLDIR]helper.pyw" --play'),
+                              ('ProgramMenuFolder', "X4ONPLAY|Silver's Multiplayer Mod (play)", pythonw, '"[INSTALLDIR]helper.pyw" --play'),
+                              ('ProgramMenuFolder', "X4ONREM|Remove Silver's Multiplayer Mod", '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
+                              ('ProgramMenuFolder', "X4ONSEC|Silver's Multiplayer Mod (second window)", pythonw, '"[INSTALLDIR]second.pyw"')])
             keep = '"[KITPYTHON]" -c "' + msi.KEEP_SESSIONS_CODE + '"'
             perf_target = (run + ' --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
                            f'--files {made["files"]} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
@@ -643,9 +650,10 @@ class Installer(unittest.TestCase):
             # 2) ConfirmUninstall prompts with No as default (0x134) before StopRunning on interactive uninstalls only.
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'ConfirmUninstall'"),
                              [('34', 'LocalAppDataFolder')])
-            self.assertIn('0x134', msi.confirm_uninstall_code('X4 Online'))
-            self.assertFalse(set('[]"') & set(msi.confirm_uninstall_code('X4 Online')))
-            self.assertFalse(set('{}') & set(msi.confirm_uninstall_code('X4 Online')))
+            asks = msi.confirm_uninstall_code(msi.RELEASE_NAME)
+            self.assertIn('0x134', asks)
+            self.assertFalse(set('[]"{}') & set(asks))
+            compile(asks, 'confirm', 'exec')                       # the apostrophe of the name ends no text in it
             sequence = dict((action, condition) for action, condition in
                             self.rows(db, 'SELECT `Action`, `Condition` FROM `InstallExecuteSequence`'))
             self.assertEqual((sequence['StopHelper'], sequence['UninstallHelper'], sequence['ShowInstalled']),
@@ -694,7 +702,7 @@ class Installer(unittest.TestCase):
             self.assertLess(int(numbers['AppSearch']), int(numbers['StopRunning']))
             self.assertLess(int(numbers['StopRunning']), int(numbers['InstallValidate']))
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` = 'StopRunning'"),
-                             [('98', 'LocalAppDataFolder', msi.stop_command('X4 Online'))])   # 98: waits, result ignored
+                             [('98', 'LocalAppDataFolder', msi.stop_command())])   # 98: waits, result ignored
             self.assert_no_script_host(db, release_kit=True)
             self.assert_ui_tables_valid(db)
             names = sorted(name.split('|')[-1] for (name,) in self.rows(db, 'SELECT `FileName` FROM `File`'))
@@ -771,9 +779,9 @@ class Installer(unittest.TestCase):
             # Component condition truth table:
             for props, expected in (
                 ({}, True),                                                                       # fresh install
-                ({'OLDPRODUCTS': '{OLD}', msi.DESKTOP_SHORTCUT_EXISTS: r'C:\Desktop\X4 Online.lnk'}, True),  # upgrade with icon
+                ({'OLDPRODUCTS': '{OLD}', msi.DESKTOP_SHORTCUT_EXISTS: r"C:\Desktop\Silver's Multiplayer Mod.lnk"}, True),  # upgrade with icon
                 ({'OLDPRODUCTS': '{OLD}'}, False),                                                # upgrade after user deleted icon
-                ({msi.DESKTOP_SHORTCUT_EXISTS: r'C:\Desktop\X4 Online.lnk'}, True),               # fresh install with leftover icon
+                ({msi.DESKTOP_SHORTCUT_EXISTS: r"C:\Desktop\Silver's Multiplayer Mod.lnk"}, True),               # fresh install with leftover icon
             ):
                 self.assertIs(msi_condition_holds(msi.DESKTOP_SHORTCUT_CONDITION, props), expected, props)
 
@@ -839,7 +847,7 @@ class Installer(unittest.TestCase):
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
             self.assertEqual((properties['ProductVersion'], properties['UpgradeCode']), ('0.23.0', msi.RELEASE_UPGRADE_CODE))
-            self.assertEqual(properties['ARPCOMMENTS'], 'X4 Online 0.23.0, release ' + manifest['release'])
+            self.assertEqual(properties['ARPCOMMENTS'], "Silver's Multiplayer Mod 0.23.0, release " + manifest['release'])
             # a numbered release still replaces every older X4 Online, also one with a build-time version (26.11.x)
             self.assertEqual(self.rows(db, 'SELECT `UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes` FROM `Upgrade`'),
                              [(msi.RELEASE_UPGRADE_CODE, '0.0.0', '', '256')])
@@ -864,7 +872,7 @@ class Installer(unittest.TestCase):
                 properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
                 self.assertEqual((properties['ProductVersion'], properties['ProductCode'], properties['UpgradeCode']),
                                  (version, m['product'], msi.RELEASE_UPGRADE_CODE))
-                self.assertEqual(properties['ARPCOMMENTS'], f'X4 Online {version}, release ' + manifest['release'])
+                self.assertEqual(properties['ARPCOMMENTS'], f"Silver's Multiplayer Mod {version}, release " + manifest['release'])
                 ((code, low, high, attributes, prop),) = self.rows(
                     db, 'SELECT `UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty` FROM `Upgrade`')
                 self.assertEqual((code, low, high, prop), (msi.RELEASE_UPGRADE_CODE, '0.0.0', '', 'OLDPRODUCTS'))
@@ -887,7 +895,7 @@ class Installer(unittest.TestCase):
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
             self.assertEqual((made['version'], properties['ProductVersion']), ('0.29.9.9', '0.29.9.9'))
-            self.assertEqual(properties['ARPCOMMENTS'], 'X4 Online 0.29.9.9-experimental, release ' + manifest['release'])
+            self.assertEqual(properties['ARPCOMMENTS'], "Silver's Multiplayer Mod 0.29.9.9-experimental, release " + manifest['release'])
             del db
 
     def test_a_release_kit_is_refused_unless_whole_unchanged_and_private_free(self):

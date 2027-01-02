@@ -1,4 +1,4 @@
-"""Get a game's Steam Workshop mods for a joiner: the page's "Get this game's mods" (mods.py, docs/MODS.md).
+"""Get a game's Steam Workshop mods for a joiner who said yes to the host's list (netjoin.mods_accepted, docs/MODS.md).
 
 HOW X4 GETS WORKSHOP MODS (11 Dec 2026, X4 9.00 + hotfix, read from the game's code and seen on a player's PC): not
 through Steam's own item install. Steam never downloads X4's items (no steamapps/workshop/content/392160, no download

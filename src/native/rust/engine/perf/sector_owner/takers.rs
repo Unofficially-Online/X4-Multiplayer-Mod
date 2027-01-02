@@ -43,6 +43,10 @@
 //! on his own PC they are home behind the end of the cutting, in the step of the hand-over (`returning`). `sown_tk_at_work`:
 //! drones found at such a part as a ship's store was read for that, each PC's own; above 0 this was needed, and `sown_hr_out`
 //! and its sum are alike on all PCs. `X4MP_CUTTERS_HOME=0`, the same on every PC: told as out, as before.
+//! A WORLD THAT HAS SUCH A SHIP ALREADY, with drones out that nothing has, out of a save or from before, is alike on all PCs, but that
+//! ship cuts at a seventh for good. So in the step of each hand-over and opening, when nobody there cuts and who was on the way home
+//! is there, whoever such a ship has out for nothing comes home as well (`comes_to_itself`). `sown_tk_out_for_nothing`: how many
+//! they were, each PC's own.
 //! Not covered: a ship that crosses a border while it cuts: its drones come home on its old owner's PC some steps later.
 //! `sown_tk_sum` is made of every such answer to a script all PCs run and of every record: equal on all PCs.
 //! Not covered: what is left in a wreck that is being cut up (`.recyclingwares`), which only the owner's PC knows until the
@@ -105,6 +109,8 @@ const SWITCH: &CStr = c"X4MP_CUTTERS_HOME";
 static ARE_HOME: AtomicBool = AtomicBool::new(true);
 /// See `sown_tk_at_work`.
 static AT_WORK: AtomicU64 = AtomicU64::new(0);
+/// See `sown_tk_out_for_nothing`.
+static IDLE: AtomicU64 = AtomicU64::new(0);
 /// In a list of wares: the room it has (`INLINE`: its wares stand in the list itself, else the list begins with where)
 const ROOM: usize = 0x20;
 /// and how many there are.
@@ -431,6 +437,7 @@ pub(super) fn forget() {
     FULL.store(0, Relaxed);
     FULL_OF.store(0, Relaxed);
     AT_WORK.store(0, Relaxed);
+    IDLE.store(0, Relaxed);
     let mut text = [0_u8; 2];
     let length = net::environment_variable(SWITCH, &mut text) as usize;
     ARE_HOME.store(text.get(..length) != Some(b"0"), Relaxed);
@@ -506,6 +513,17 @@ pub(super) fn at_work(object: Address, mut each: impl FnMut(Address, u32)) {
     }
 }
 
+/// Every PC, in the step a sector is handed over or opens, behind the ends of its traffic: nobody cuts anything up there by now.
+/// Whoever the live `ship` with such a part has out for nothing is at home. See the head.
+pub(super) fn comes_to_itself(ship: Address) {
+    let Some(part) = part_of(ship).filter(|_| ARE_HOME.load(Relaxed)) else { return };
+    let mut many = 0;
+    drones_at(part, |_, own| many += own);
+    if many == 0 {
+        IDLE.fetch_add(stores::builders_come_home(ship).into(), Relaxed);
+    }
+}
+
 /// The drones the `part` has: `each` gets the macro and how many.
 pub(super) fn drones_at(part: Address, mut each: impl FnMut(Address, u32)) {
     stores::walk(part.offset(DRONES), &mut |drone, many| {
@@ -516,7 +534,7 @@ pub(super) fn drones_at(part: Address, mut each: impl FnMut(Address, u32)) {
 
 /// The part of the `PERF_NEXT` row.
 pub(super) fn next_fields(row: &mut Row<'_>) {
-    row.u64("sown_tk_at_work", AT_WORK.load(Relaxed));
+    row.u64("sown_tk_at_work", AT_WORK.load(Relaxed)).u64("sown_tk_out_for_nothing", IDLE.load(Relaxed));
 }
 
 /// The things the live `ship` has so.

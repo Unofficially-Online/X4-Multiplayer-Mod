@@ -202,10 +202,19 @@ class StockTests(unittest.TestCase):
         self.assertEqual(goes[1].get('value'), goes[0].get('value') + ' and (not $x4lan_stands? or @global.$X4LAN_WaitsStay)')
         actions = [r.find('attention/actions') for r in (stock, root)]
         tops = [a.findall('do_if') for a in actions]
-        self.assertEqual(len(tops[1]), len(tops[0]) + 1)
-        ours, block, was = tops[1][2], tops[1][3], tops[0][2]
+        self.assertEqual(len(tops[1]), len(tops[0]) + 2)
+        ours, block, holds, was = *tops[1][2:5], tops[0][2]
         self.assertTrue(ours.get('value').startswith('global.$X4LAN_Taxis? and '))
         self.assertIn(was.get('value'), block.get('value'))
+        # behind both waits: while any player steers the ship its own captain asks once more, and the next look must wait again:
+        # who steers counts as one on board, and nothing that says 'do not wait' is left
+        self.assertEqual(re.findall(r'X4LAN_Players\.\{(\d)\}\.controlled', holds.get('value')), list('12345678'))
+        for own in (holds.get('value'), ours.find('do_all/do_if').get('value')):
+            self.assertIn('this.assignedcontrolled == $thisship', own)
+            self.assertIn('not @global.$X4LAN_WaitsStay', own)
+        self.assertTrue(holds.get('value').startswith('($x4lan_aboard.count or $skipwait) and '))
+        self.assertEqual([(e.tag, e.get('name'), e.get('exact'), e.get('label')) for e in holds][1:],
+                         [('set_value', '$skipwait', 'false', None), ('resume', None, None, 'start')])
         for new, old in ((block.find('do_if'), was.find('do_if')), (block.find('do_if/do_if'), was.find('do_if/do_if'))):
             self.assertIn(old.get('value'), new.get('value'))
             self.assertTrue(new.get('value').startswith('$x4lan_who or (not '))

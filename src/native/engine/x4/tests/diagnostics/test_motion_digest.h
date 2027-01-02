@@ -470,6 +470,47 @@ static void test_motion_digest_towed(const unsigned *slots, const unsigned *ship
     tow_read = tow_idle = 0;
     memcpy(X4P(GAME_RVA), &game, 8);
 }
+#ifdef X4_RUST_BRIDGE
+/* THE HOLE (row 614): a ship with a tunnel's controller in front has the same row wherever it is. What stands behind says
+ * where, in a tunnel and out of one, by the bank the step produced alone. */
+static void test_motion_digest_behind(void) {
+    static unsigned char ship[0x300], front[0x100], own[0x100], space[0x100], banks[2 * 0x1a0];
+    const uintptr_t is[3] = {(uintptr_t)X4P(X4_RVA_HIGHWAY_SHIP_CONTROLLER_VTABLE_2C3F090),
+                             (uintptr_t)X4P(MDG_NAV_VTABLE), (uintptr_t)X4P(X4_RVA_HIGHWAY_SCENE_VTABLE)};
+    const unsigned char *const to[4] = {front, own, space, banks};
+    uint32_t before, bank = 1;
+    uint64_t hash[4] = {0};
+    int is_bare = 0;
+    mdg_row r[2];
+    memcpy(front, &is[0], 8);
+    memcpy(front + MDG_FRONT_OWN, &to[1], 8);
+    memcpy(own, &is[1], 8);
+    memcpy(own + 0x30, &to[3], 8);
+    memcpy(space, &is[2], 8);
+    memcpy(ship + 0x200, &to[0], 8);
+    memcpy(ship + 0x70, &to[2], 8);
+    memcpy(&before, X4P(MDG_BANK_INDEX), 4);
+    memcpy(X4P(MDG_BANK_INDEX), &bank, 4);
+    memset(r, 0, sizeof(r));
+    r[0].key = r[1].key = 0x31;
+    mdg_motion(ship, &r[0]);
+    assert(r[0].ctl == X4_RVA_HIGHWAY_SHIP_CONTROLLER_VTABLE_2C3F090);
+    assert(mdg_behind(ship, &r[0], &hash[0], &is_bare) && !is_bare);
+    banks[0]++; /* the other bank */
+    assert(mdg_behind(ship, &r[0], &hash[1], &is_bare) && hash[1] == hash[0]);
+    banks[0x1a0]++; /* it is elsewhere */
+    mdg_motion(ship, &r[1]);
+    assert(mdg_row_hash(&r[1]) == mdg_row_hash(&r[0]));
+    assert(mdg_behind(ship, &r[1], &hash[2], &is_bare) && hash[2] != hash[0]);
+    memcpy(space, &is[1], 8); /* it hangs in something else */
+    assert(mdg_behind(ship, &r[1], &hash[3], &is_bare) && is_bare && hash[3] == hash[2]);
+    memcpy(front, &is[1], 8); /* and has none in front */
+    memset(&r[1], 0, sizeof(r[1]));
+    r[1].ctl = MDG_NAV_VTABLE;
+    assert(!mdg_behind(ship, &r[1], &hash[3], &is_bare));
+    memcpy(X4P(MDG_BANK_INDEX), &before, 4);
+}
+#endif
 /* A ship nobody steers flies by a formula: the smallest bit of its start time, its place, its velocity and (the
  * accelerating kind) its acceleration is state; what lies behind the steady kind's spin is not the controller's. */
 static void test_motion_digest_formula(const unsigned *slots, const unsigned *ships) {
@@ -882,6 +923,9 @@ static void test_motion_digest(void) {
     tmd_test_late_bays(s12, p12);
     tmd_test_pieces(s12, p12);
     test_motion_digest_towed(s12, p12);
+#ifdef X4_RUST_BRIDGE
+    test_motion_digest_behind();
+#endif
     test_motion_digest_formula(s12, p12);
     tmd_test_watch();
     tmd_slots_only(s12, p12, 2);

@@ -92,10 +92,10 @@ class Lobby:
 
 
 class HostRecordsCase(FlowCase):
-    send_on = False   # the players turned the developers' automatic reports off: only the host gets records
 
     def setUp(self):
         super().setUp()
+        os.environ[netplay.AUTO_REPORTS_VARIABLE] = '0'   # a rig's word: no automatic report to the developers, only the host gets records
         mock.patch.object(netplay.Flow, 'HOST_SETTLE_S', 0.05).start()
         mock.patch.object(netplay.Flow, 'HOST_SEND_POLL_S', 0.05).start()
         mock.patch.object(hostreports, 'RATE_PROBLEM', 64 << 20).start()

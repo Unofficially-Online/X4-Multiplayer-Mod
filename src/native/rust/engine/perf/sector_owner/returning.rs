@@ -33,6 +33,15 @@
 //! whose and which.
 //! `sown_hr_out_last`, the same on every PC like the two before it: the last twelve of them, `step:ship or station:how many`. MEASURED
 //! (r60on-dayA-0595w14-1, share-audit): behind an opening 60 were out on one PC and 59 on the other, and no row said whose the one was.
+//!
+//! A DRONE THAT BRINGS GOODS AND IS OUT FOR NOTHING (row 645, a witness alone, the cause is not known). MEASURED, out of the sums of
+//! four games: as a sector opened one station or ship had one to four empty cargo drones more out on one PC (52905 in 25,739 of
+//! r60on-server4-0595wsp10-1, 3b7b0, 1bf1d, a7bc7 in three older ones). At the hand-over that PC had them in none of its traffics
+//! of deals. So at each hand-over and opening, behind all that brings drones home, whoever has more such drones out than fly for
+//! a deal is written down. In `PERF_SINCE`: `sown_hr_astray`, how many they were, and `sown_hr_astray_last`, the last six:
+//! `step:ship or station:out:those that fly for a deal:events of their return that wait for it:such that are in X4's common queue
+//! still:1 the sector opens, 0 it is handed over`. NOT EVERY ONE IS A FAULT: a drone that fetches what floats about is out too and flies
+//! as a ship (`launched`). It is the same on every PC, or the one that has it more is this row's.
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -44,7 +53,7 @@ use super::ahead::now;
 use super::lasts::Lasts;
 use super::trade::holds;
 use super::yard_ends::{RETURNED, RETURNS};
-use super::{books, leave, pending, stores, traffic};
+use super::{books, leave, pending, pilot, stores, takers, traffic};
 
 /// See the head of this file.
 const SWITCH: &CStr = c"X4MP_DRONES_HOME";
@@ -65,9 +74,15 @@ static LAST: Lasts<3, 4> = Lasts::new();
 /// See `sown_hr_out_last`.
 static HOLDERS: Lasts<3, 12> = Lasts::new();
 
+/// See `sown_hr_astray`.
+static ASTRAY: AtomicU64 = AtomicU64::new(0);
+/// See `sown_hr_astray_last`.
+static ASTRAY_LAST: Lasts<7, 6> = Lasts::new();
+
 /// Another session begins.
 pub(super) fn forget() {
-    [&FLYING, &POSTED, &HOME, &OUT, &OUT_SUM].into_iter().for_each(|own| own.store(0, Relaxed));
+    ASTRAY_LAST.clear();
+    [&FLYING, &POSTED, &HOME, &OUT, &OUT_SUM, &ASTRAY].into_iter().for_each(|own| own.store(0, Relaxed));
     LAST.clear();
     HOLDERS.clear();
     let mut text = [0_u8; 2];
@@ -82,6 +97,12 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_hr_out", OUT.load(Relaxed)).hex_u64("sown_hr_out_sum", OUT_SUM.load(Relaxed));
     LAST.field(row, "sown_hr_last");
     HOLDERS.field(row, "sown_hr_out_last");
+}
+
+/// The part of the `PERF_SINCE` row.
+pub(super) fn since_fields(row: &mut Row<'_>) {
+    row.u64("sown_hr_astray", ASTRAY.load(Relaxed));
+    ASTRAY_LAST.field(row, "sown_hr_astray_last");
 }
 
 /// Drones on their way home count as home from this game time on; None: X4 is to have them back first (`SWITCH`).
@@ -158,6 +179,35 @@ pub(super) fn handed(objects: &[Cell<u64>]) {
         if is_any && at_once {
             books::cancel(home, &[RETURNS]);
         }
+    }
+    if at_once {
+        live().filter(|&own| pilot::is_ship(own)).for_each(takers::comes_to_itself);
+    }
+}
+
+/// Every PC, in the step a sector with the `objects` is handed over or `opens`, behind all that brings drones home there: see
+/// `sown_hr_astray`. Only looks.
+pub(super) fn astray(objects: &[Cell<u64>], opens: bool) {
+    for own in objects.iter().map(Cell::get).filter(|&own| holds::is_holder(own)) {
+        let Some(home) = registry::find(own).map(Address::of) else { continue };
+        stores::carriers_out(home, |thing, out| {
+            let mut flies = 0;
+            // See `handed`.
+            X4Lock::at(image::address(mass_traffic::global::LOCK.rva)).plain(|| {
+                traffic::carriers_of(home, |own, many| flies += if own == thing { many } else { 0 });
+            });
+            if out <= flies {
+                return;
+            }
+            let (mut waits, mut given) = (0, 0);
+            posted(home, |own| waits += u64::from(own == thing));
+            pending::on_their_way(|whose, event| {
+                given += u64::from(whose == own && books::kind_of(event) == RETURNS);
+            });
+            let key = leave::key_by_all(own).unwrap_or(0);
+            ASTRAY.fetch_add(u64::from(out - flies), Relaxed);
+            ASTRAY_LAST.add([gate::tick(), key, out.into(), flies.into(), waits, given, opens.into()]);
+        });
     }
 }
 

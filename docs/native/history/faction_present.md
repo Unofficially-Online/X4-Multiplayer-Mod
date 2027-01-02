@@ -263,3 +263,33 @@ was full, because then a missing stamp says nothing (`full`; the list of what is
 its own, `known_full`, and changes nothing here). `view_other` in the COMPANY_VISION row counts how often X4 said live
 and the company had not seen it. Presentation only: outside a player's picture X4's shared answer stays, and what becomes
 known to a company (`fpres_credit`) is as before.
+
+## A station on a player's map has its name (1 Jan 2027, X4MP_VISION_PICTURES)
+
+A player on a server, each player with a company of their own, saw many stations as "Unknown Station" on the map. X4 draws a
+station and names it by two questions (READ). Drawn (`0x6d5890`, slot 799): it has a snapshot (slot 1001, `0x7eb410`, for
+stations alone), or it is in live view (`0x6d5900`, our `fpres_live`). Named (`0x6d4050`): the faction in g_PlayerFaction knows
+it (`0x4b73b0`). To a player alone the two agree: a station becomes known as it comes into sight and gets its snapshot as it
+leaves it. With a company each they do not. X4 keeps one snapshot of a station for everybody, made as it leaves the sight of
+any company's radar, and only the company whose radar it was knows the station. So each trip of one company put stations
+without a name on the maps of the others.
+
+MEASURED in a save of that server: of 1,580 stations 213 had a snapshot, and player 2's company knew 186 of these. 21 of the
+other 27 were known to another company, 6 to nobody. No name was lost: of the 1,525 stations in two saves six hours apart,
+none was forgotten by a company that had known it.
+
+Now `fpres_pictured` stands in X4's table for stations at slot 1001. In a player's own picture, with the player's company in
+g_PlayerFaction on that thread, a snapshot counts only when that company knows the station: the very question its name asks.
+What only others have found is not drawn until the own ships or satellites reach it, as X4 has it for a player alone; then it
+has its name. It uses the frame `fpres_live` uses (`view_company`). It writes nothing: no knowledge, no snapshot, no shared
+number. X4's own work asks the same slot and gets X4's answer, so nothing has to arrive in the same step.
+
+`X4MP_VISION_PICTURES=0` counts and holds nothing back: the counter-proof on the same build. In the row COMPANY_VISION
+`view_pictures` is 1 (on), 3 (counts alone) or 2 (something else stood in X4's table: X4's answers, and the session goes on);
+`view_unnamed` counts the snapshots of stations the looking company does not know; above 0, this acted. Each PC's own.
+`credited_nobody` counts things that came into live view while no company's radar had them: a find nobody was told of.
+
+Not covered. X4's map and its scripts also ask slot 753, whether ANYBODY knows a thing ("isknown" in Lua): a sector that only
+another company knows is still drawn, as "Unknown Sector". A station the own radar reaches in a sector another PC works out is
+drawn at once and named when that PC's record comes. Not played yet. A test must not ask "isknown" for this, but
+C.IsKnownToPlayer, as `mapvis_sec` does (`shown=`, `unnamed=`).

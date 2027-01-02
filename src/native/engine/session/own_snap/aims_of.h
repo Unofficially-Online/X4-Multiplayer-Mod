@@ -16,6 +16,7 @@
  * by the name all PCs know. X4 makes, sets and takes away the controllers and the lists itself; nothing is posted by that,
  * no die is thrown and no object made (READING). A target this PC does not have is counted, and the gun has none here then:
  * it chooses anew with its next mode update.
+ * A missile goes out of a ship's or a station's list on every PC before the list is told (own_snap_aim_lists_clear).
  * X4MP_SECTOR_AIMS=0 (unset: 1): none of it, as before. Every client needs the same.
  * Not covered: the part of a target a script aims at (no save has it either, and no maker of X4's sets it: counted), a
  * gun's heat (heats_of.h has it), and the sound of a beam that stops because its gun has another target.
@@ -845,6 +846,65 @@ static void own_snap_aim_list_put(unsigned char *lists, uint32_t mode, uint64_t 
     if (list[0]) {
         own_snap_aim_x4.list_free(list);
     }
+}
+/* The object whose pointer is at `at` is a missile. */
+static int own_snap_aim_is_missile(const unsigned char *at) {
+    const unsigned char *object = NULL;
+    uintptr_t vtable = 0;
+    return join_read(at, &object, 8) && object && join_read(object, &vtable, 8) &&
+           vtable == (uintptr_t)X4P(X4_RVA_MISSILE_VTABLE);
+}
+/* perf/sector_owner/list_missiles.rs: the missiles go out of the lists of `holder`, whatever it is; what else is in them stays, in its
+ * order, without a name being asked. How many went, and from bit 16 on how many lists stay as they are: more would be left in them
+ * than a list may have that was made here (OWN_SNAP_AIM_LIST_MOST), or there is no memory. */
+static uint32_t own_snap_aim_lists_clear(unsigned char *holder) {
+    unsigned char *lists = NULL;
+    uint32_t gone = 0, stay = 0;
+    if (!own_snap_aims_on() || !holder || !own_snap_drive_class(holder, OWN_SNAP_AIM_HOLDER_CLASS) ||
+        !join_read(holder + OWN_SNAP_AIM_LISTS_AT, &lists, 8) || !lists) {
+        return 0;
+    }
+    for (uint32_t mode = 1; mode <= OWN_SNAP_AIM_MODES; mode++) {
+        const unsigned char *list = NULL;
+        unsigned char *first = NULL, *before = NULL, **objects = NULL;
+        uintptr_t was[2] = {0, 0};
+        uint32_t n = 0, missiles = 0, here = 0;
+        if (!join_read(lists + 8u * mode, &list, 8) || !list || !join_read(list, was, sizeof(was)) || was[1] <= was[0]) {
+            continue;
+        }
+        for (uintptr_t at = was[0]; at + 8u <= was[1]; at += 8u) {
+            n++;
+            missiles += (uint32_t)own_snap_aim_is_missile((const unsigned char *)at);
+        }
+        if (!missiles) {
+            continue;
+        }
+        const uint32_t rest = n - missiles;
+        objects = rest && rest <= OWN_SNAP_AIM_LIST_MOST ? join_flight_alloc((size_t)rest * sizeof(*objects)) : NULL;
+        if (rest && !objects) {
+            stay++;
+            continue;
+        }
+        (void)join_read(lists + OWN_SNAP_AIM_FIRST + 8u * mode, &first, 8);
+        for (uintptr_t at = was[0]; at + 8u <= was[1] && here < rest; at += 8u) {
+            unsigned char *object = NULL;
+            if (own_snap_aim_is_missile((const unsigned char *)at) || !join_read((const unsigned char *)at, &object, 8) || !object) {
+                continue;
+            }
+            objects[here] = NULL;
+            if (join_view_parent_set((unsigned char *)&objects[here], object)) {
+                before = object == first ? first : before; /* only as one of the list, as above */
+                here++;
+            }
+        }
+        uintptr_t now[3] = {(uintptr_t)objects, (uintptr_t)(objects + here), (uintptr_t)(objects + rest)};
+        own_snap_aim_x4.list(lists, now, before, mode);
+        if (now[0]) {
+            own_snap_aim_x4.list_free(now);
+        }
+        gone += missiles;
+    }
+    return (gone < 0xffffu ? gone : 0xffffu) | stay << 16;
 }
 /* What the guns of `holder` may shoot at is as `a` says. */
 static void own_snap_aim_lists_put(unsigned char *holder, const own_snap_aim *a) {

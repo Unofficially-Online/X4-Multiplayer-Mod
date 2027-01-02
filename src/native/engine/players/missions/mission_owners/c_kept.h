@@ -10,6 +10,10 @@ static void *volatile *mpp_faction_cell_native(void) {
 static void *volatile *(*mpp_faction_cell)(void) = mpp_faction_cell_native; /* tests replace it */
 
 static int hudev_mission(void); /* presentation/ui/hud_events.h, behind this file */
+/* presentation/ui/hud_events/c_kept_news.h: another player's new objective is not announced here */
+static int hudev_news_install(void);
+static void hudev_news_restore(void);
+static int hudev_news_status(char *out, size_t cap); /* amw_status' part and its own */
 static void mpp_guidance_hud_refresh(void) {
     if (stats.active) {
         (void)hudev_mission();

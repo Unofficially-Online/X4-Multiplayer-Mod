@@ -74,6 +74,20 @@ static void *rc_shape_sector(unsigned char *p) {
     }
     return NULL;
 }
+/* What a walking player of place 2 to 8 is aboard of is due in every step, as X4 has it for player 1, so that an open
+ * door lets the body through (perf/shape_aboard.rs). */
+#ifdef X4_RUST_BRIDGE
+extern void x4aboard_latch(void);
+extern int32_t x4aboard_hurry(void *holder, void *owner);
+#else
+static void *test_rc_aboard; /* tests: what somebody walks in */
+static void x4aboard_latch(void) {
+}
+static int32_t x4aboard_hurry(void *holder, void *owner) {
+    const double now = rc_thread_time();
+    return owner && owner == test_rc_aboard && (memcpy((unsigned char *)holder + 0x28, &now, 8), 1);
+}
+#endif
 /* Body_UpdateShape's refresh call (0xbffb7): the first call per body record of an object key after the
  * install refreshes at once (the due time set to the thread's game time); then the native call. */
 static char rc_shape_update(void *holder, void *owner, unsigned char force) {
@@ -109,6 +123,9 @@ static char rc_shape_update(void *holder, void *owner, unsigned char force) {
                 force = 1;
                 InterlockedIncrement64(&pflift_forced);
             }
+        }
+        if (count && !force) {
+            x4aboard_hurry(holder, owner);
         }
     }
     return (rc_shape_update_native
@@ -224,6 +241,7 @@ static uint64_t rc_sound_choice(void *a, void *b, void *c, void *d) {
 static void rc_shape_latch(void) {
     InterlockedExchange(&rc_shape_count, 0);
     pflift_shape_latch(rc_thread_time());
+    x4aboard_latch();
     LONG n = 0;
     for (unsigned i = 0; view_latched && i < view_count && i < VIEW_MAX; i++) {
         void *p = x4_component_pointer(view_points[i]);

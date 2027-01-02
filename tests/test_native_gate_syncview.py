@@ -49,7 +49,7 @@ class SyncView(unittest.TestCase):
           X4LAN_SYNCVIEW.now = function() return clock end
           X4LAN_SYNCVIEW.in_game = function() return not in_menu end
           function GetCurTime() return 411.25 end
-          X4LAN_SYNCVIEW.start{cfg = cfg or {native_gate_tick_hz = 30}, gate = gate, slot = 2, clients = 2, release = 'X4 Online 0.24.0'}
+          X4LAN_SYNCVIEW.start{cfg = cfg or {native_gate_tick_hz = 30}, gate = gate, slot = 2, clients = 2, release = "Silver's Multiplayer Mod 0.24.0"}
         ''')
         self.g = lua.globals()
         self.M = self.g.X4LAN_SYNCVIEW
@@ -80,7 +80,7 @@ class SyncView(unittest.TestCase):
         self.assertIn('window k 2   input delay 4 steps   relay', texts)
         self.assertTrue(any(t.startswith('1 Player 1') and t.endswith('38 ms') for t in texts), texts)
         self.assertTrue(any(t.startswith('2 Player 2') and t.endswith('41 ms') for t in texts), texts)
-        self.assertIn('X4 Online 0.24.0', texts[-1])
+        self.assertIn("Silver's Multiplayer Mod 0.24.0", texts[-1])
         self.g.sync_text = TOKEN_FREE + '1300|7|1251|1|1:3fa9c1d2,2:77aa0011||-|-'
         self.assertEqual(self.texts()[0], 'IN SYNC  (checking a difference at step 1 251)')   # (11 Dec) checked first
         self.g.sync_text = TOKEN_FREE + '1320|7|1251|1|1:3fa9c1d2,2:77aa0011||-|-'
@@ -183,16 +183,33 @@ class SyncView(unittest.TestCase):
         self.assertEqual(kinds, [*self.TOLD, 'healed'])           # equal for long enough, and the world at 5,400 as well
         h = st.healed_split
         self.assertEqual((h.start, h.last, h.steps, h.back), (3430, 3736, 240, True))
-        # a small one later is as ever, and the second that stays is apart for good: once in a game
+        # a small one later is as ever, and the second that stays comes back as the first did
         later = ['9010|241|3430|0|1:aa,2:aa||-|-|||9005:9005||', '9071|241|3430|0|1:aa,2:aa||-|-|||9005:9005||',
                  '12001|242|3430|1|1:aa,2:bb||-|-|||12001:12001||', '12070|311|3430|1|1:aa,2:bb||-|-|||12001:12070||',
                  '20000|311|3430|0|1:aa,2:aa||-|-|||12001:12070||']
         kinds, st = self.judge(self.ROUND + later)
-        self.assertEqual(kinds[len(self.ROUND):], ['checking', 'healed', 'checking', 'apart', 'apart'])
-        self.assertIsNone(st.healed_split.back)
+        self.assertEqual(kinds[len(self.ROUND):], ['checking', 'healed', 'checking', 'apart', 'healed'])
+        self.assertEqual((st.healed_split.start, st.healed_split.last, st.healed_split.back), (12001, 12070, True))
         # without owners one that stays is a real desync for good
         self.shared(False)
         self.assertEqual(self.judge(self.ROUND)[0], [*self.TOLD, 'apart'])
+
+    def test_equal_again_three_times_within_half_an_hour_and_the_fourth_keeps_parting(self):
+        self.shared()
+        for gap, last, why in ((60, 'apart', 'often'), (700, 'healed', 'stays')):
+            with self.subTest(gap=gap):
+                st, kinds, whys = self.lua.table(), [], []
+                for n in range(4):
+                    self.lua.execute(f'clock = {1000 + gap * n}')
+                    at, count = 10000 * (n + 1) + 30, 70 * n
+                    for view in (f'{at + 10}|{count + 11}|10030|1|1:aa,2:bb||-|-|||{at}:{at + 10}||',
+                                 f'{at + 69}|{count + 70}|10030|1|1:aa,2:bb||-|-|||{at}:{at + 69}||',
+                                 f'{at + 4000}|{count + 70}|10030|0|1:aa,2:aa||-|-|||{at}:{at + 69}||'):
+                        kind = self.g.X4LAN_SPLIT_JUDGE(st, self.M.parse(TOKEN_FREE + view), 1800)
+                        if kind == 'apart' and len(whys) == n:
+                            whys.append(st.apart.why)
+                    kinds.append(kind)
+                self.assertEqual((kinds, whys), (['healed'] * 3 + [last], ['stays'] * 3 + [why]))
 
     def test_what_ends_the_way_back_of_a_split(self):
         self.shared()
@@ -343,36 +360,85 @@ class SyncView(unittest.TestCase):
         texts = self.texts()
         self.assertIn('steps/s 30.0 / 30   fps 60', texts)
 
-    def test_ctrl_shift_s_toggles_the_overlay_at_the_top_right(self):
+    def press(self):
+        self.lua.execute('keystate = {}')
+        self.M.update()
+        self.lua.execute('keystate[0x11] = -32768; keystate[0x10] = -32768; keystate[0x53] = -32768')
+        self.M.update()
+        self.M.update()                                                     # held: one step per press
+
+    def cells(self):
+        """The texts of the box as X4 shows them, row by row."""
+        return [[str(row[c].shown) for c in range(1, 5) if row[c] is not None and row[c].shown not in (None, '')]
+                for row in lua_list(self.M.frame.tables[1].rows)]
+
+    def test_ctrl_shift_s_the_box_its_first_line_alone_and_off(self):
         self.assertFalse(self.M.on)                                         # off by default
         self.M.update()
         self.assertFalse(self.M.shown)
-        self.lua.execute('keystate[0x11] = -32768; keystate[0x10] = -32768; keystate[0x53] = -32768')
-        self.M.update()
-        self.M.update()                                                     # held: one toggle per press
-        self.assertTrue(self.M.on)
-        self.assertTrue(self.M.shown)
+        self.press()
+        self.assertEqual((self.M.on, self.M.size, self.M.shown), (True, 'full', True))
         props = self.M.frame.properties
         self.assertEqual(props.layer, 1)                                   # X4's help text layer (not 2: the top bar's)
         self.assertGreater(props.x, 1000)                                   # the top right of the HUD
+        self.assertEqual(props.width, self.M.BOX_WIDTH)
         self.assertTrue(props.playerControls and props.keepHUDVisible)      # never takes the controls
-        # made as tall as the view (X4 caps a table's visible height at its frame's), then as tall as its 14 rows
-        self.assertGreaterEqual(self.g.created_heights[1], 14 * self.M.ROW_HEIGHT)
-        self.assertEqual(props.height, self.M.frame.tables[1].getVisibleHeight(self.M.frame.tables[1]) + 4)
-        rows = [str(self.M.row_text(i)) for i in range(1, self.M.ROWS + 1)]
-        self.assertTrue(rows[0].startswith('Sync     '), rows)
-        first = next(i for i, row in enumerate(lua_list(self.M.rows), 1) if row.slot == 1)
-        self.assertEqual(self.M.row_color(first).r, 190)                     # player 1's row in its colour (lime)
-        self.assertEqual(self.M.row_color(first + 1).r, 165)                 # player 2's (violet)
-        self.lua.execute('keystate = {}')
+        # made as tall as the view (X4 caps a table's visible height at its frame's), then as tall as its rows
+        self.assertGreaterEqual(self.g.created_heights[1], 200)
+        self.assertEqual(props.height, self.M.frame.tables[1].getVisibleHeight(self.M.frame.tables[1]))
+        self.assertEqual(len(self.cells()), 2 + 2)                          # the line, the speed, two players
+        self.press()
+        self.assertEqual((self.M.on, self.M.size, self.M.shown), (True, 'line', True))
+        self.assertEqual(len(self.cells()), 1)
+        self.press()
+        self.assertEqual((self.M.on, self.M.size, self.M.shown or False), (False, None, False))
+        self.assertEqual([row for row in lua_list(self.g.logs) if 'SYNCVIEW_TOGGLE' in row],
+                         ['[X4LAN] SYNCVIEW_TOGGLE on=%s by=key' % on for on in ('true size=full', 'true size=line', 'false size=-')])
+
+    def box(self, text, slot=2, clients=3, state=None, left=None, at=10):
+        """The box a second later, with this word of the relay."""
+        self.lua.execute('X4LAN_SYNCVIEW.slot, X4LAN_SYNCVIEW.clients = %d, %d' % (slot, clients))
+        self.g.clock = at
+        self.g.sync_text = text
+        self.M.split_state = None
+        self.M.read()
+        if state:
+            self.lua.execute("X4LAN_SYNCVIEW.split_state = {kind = '%s', apart = {}}" % state)
+        self.M.resync_left = (lambda: left) if left is not None else None
+        box = self.M.box_read(self.M.view, at)
+        return box, {str(p.name): (str(p.word), str(p.ping)) for p in lua_list(box.players)}
+
+    def test_what_the_box_says(self):
+        """The owner, 1 Jan 2027: plain words, and one only when it matters. Whom everybody waits for comes from the relay's
+        share of waiting (<held>), never from the ms of a step."""
+        word = TOKEN_FREE + '1195|0|-|0|1:aa,2:aa,3:aa|1:38,2:41,3:%s|2|4|1:0,2:0,3:%s|%s||1:36,3:%s|1:11,2:12,3:60'
+        box, players = self.box(word % (52, 0, '30:1:c', 52))
+        self.assertEqual((box.state, box.head, box.right, box.waited), ('good', 'In sync', '', None))
+        self.assertEqual(players, {'Player 1': ('', '36 ms'), 'Player 2': ('', ''), 'Player 3': ('', '52 ms')})   # 60 ms a step, but nobody waits
+        box, players = self.box(word % (52, 413, '17:3:a', 52))
+        self.assertEqual((box.waited, players['Player 3']), (3, ('everybody waits', '52 ms')))
+        self.assertEqual(self.box(word % (52, 20, '17:3:a', 52))[1]['Player 3'], ('slow PC', '52 ms'))
+        self.assertEqual(self.box(word % (52, 20, '30:3:a', 52))[1]['Player 3'], ('', '52 ms'))   # full speed: nobody's PC is slow
+        self.assertEqual(self.box(word % (240, 20, '30:1:c', 240))[1]['Player 3'], ('slow connection', '240 ms'))
+        busy, players = self.box(word % (52, 0, '30:1:c', 52) + '|1:23')
+        self.assertEqual((busy.waited, players['Player 1']), (1, ('everybody waits', '36 ms')))
+        box, _ = self.box(word % (52, 0, '30:1:c', 52), state='apart', left=251.2)
+        self.assertEqual((box.state, box.head, box.right), ('apart', 'Out of sync', 'resyncs in 4:12'))
+        box, _ = self.box(word % (52, 0, '30:1:c', 52), state='apart', left=-3)
+        self.assertEqual(box.right, 'resyncs now')
+        box, players = self.box(None)   # no word of the relay (yet): 'In sync' would be a guess
+        self.assertEqual((box.state, box.head), ('silent', 'No word from the others'))
+        self.assertEqual(set(players.values()), {('', '')})
+
+    def test_the_box_shows_nothing_private(self):
+        self.lua.execute("X4LAN_SYNCVIEW.start{cfg = {native_gate_tick_hz = 30, native_gate_relay_host = '203.0.113.77', port = 47000, "
+                         "native_gate_sync_view = {overlay = true}}, gate = gate, slot = 2, clients = 2, release = \"Silver's Multiplayer Mod 0.30.0\"}")
+        self.g.sync_text = TOKEN_FREE + '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4'
         self.M.update()
-        self.lua.execute('keystate[0x11] = -32768; keystate[0x10] = -32768; keystate[0x53] = 1')
-        self.M.update()
-        self.lua.execute('keystate[0x53] = -32768')
-        self.M.update()
-        self.assertFalse(self.M.on)
-        self.assertFalse(self.M.shown)
-        self.assertIn('[X4LAN] SYNCVIEW_TOGGLE on=false by=key', lua_list(self.g.logs))
+        text = str(self.cells())
+        for private in ('203.0.113', '47000', '3fa9c1d2', '1195', 'relay', '0.30.0'):
+            self.assertNotIn(private, text)
+        self.assertIn('In sync', text)
 
     def test_a_showcase_session_shows_it_from_the_start_and_not_over_the_start_menu(self):
         self.lua.execute("X4LAN_SYNCVIEW.start{cfg = {native_gate_sync_view = {overlay = true}}, gate = gate, slot = 1, clients = 2}")
@@ -475,8 +541,8 @@ class SyncView(unittest.TestCase):
         self.lua.execute('gate.stall_view = function() end')
         self.M.update()
         self.assertTrue(self.M.shown)
-        self.assertGreaterEqual(self.M.ROWS, self.M.MIN_ROWS)
-        self.assertNotIn('Waiting for', self.M.row_text(1))
+        self.assertEqual(self.M.shown_mode, 'box')
+        self.assertNotIn('Waiting for', str(self.cells()))
 
     def test_the_waiting_row_says_that_this_pcs_own_line_is_down(self):
         """The relay's 'c' (to the host alone): the row 'Waiting' of the box and the page, no notice of its own."""
@@ -507,32 +573,40 @@ class SyncView(unittest.TestCase):
     def test_the_shown_box_is_updated_when_its_lines_change(self):
         # X4 reads a function cell when its frame is updated: 0.24.1's box kept its first frame's numbers (live 2 Dec)
         self.g.clock = 0
+        self.g.sync_text = TOKEN_FREE + '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4'
         self.on()
         frame = self.M.frame
-        self.assertTrue(self.M.shown)
         shown = frame.updates
-        self.M.update()                                                    # no new read, the same lines: no update
+        for clock in (0.1, 0.3, 0.6, 0.9):                                 # within the second: nothing is read or drawn for it
+            self.g.clock = clock
+            self.M.update()
         self.assertEqual(frame.updates, shown)
-        self.g.sync_text = TOKEN_FREE + '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4'
-        self.lua.execute('poll = {issued = 1230}')
-        self.g.clock = 2
+        self.g.sync_text = TOKEN_FREE + '1225|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:39,2:41|2|4'
+        self.lua.execute('poll = {issued = poll.issued + 30}')
+        self.g.clock = 1.2
         self.M.update()
         self.assertEqual(frame.updates, shown + 1)
-        self.assertTrue(str(self.M.row_text(1)).startswith('Sync     IN SYNC'))
-        # every row fits the box: cut at its width in characters
-        self.assertLessEqual(max(len(str(self.M.row_text(i))) for i in range(1, self.M.ROWS + 1)), self.M.cols)
+        self.assertIs(self.M.shown, True)
+        self.assertEqual(self.M.shows, 1)                                   # the same frame, its words anew
+        self.assertIn(['Player 1', '39 ms'], self.cells())
+        self.assertRegex(self.cells()[1][0], r'^\d+ steps a second   \|   \d+ pictures$')
+        self.lua.execute("X4LAN_SYNCVIEW.split_state = {kind = 'apart', apart = {start = 1}}; X4LAN_SPLIT_JUDGE = function(s) return s.kind end")
+        self.g.clock = 2.3
+        self.M.update()                                                     # another shape: another frame, at once
+        self.assertEqual((self.M.shown, self.M.shows), (True, 2))
+        self.assertEqual(self.cells()[0][0], 'Out of sync')
 
-    def test_the_session_page_section(self):
+    def test_the_page_advanced_stats_is_there(self):
         lobby = (DEV / 'native_gate_lobby.lua').read_text(encoding='utf-8')
         self.lua.execute('X4LAN_CONFIG = {lobby = {session = true, files = {}}}')
         self.lua.execute(lobby)
         ui = self.g.X4LAN_MP_UI
         self.assertEqual(ui.SYNC_KEY, 'Ctrl+Shift+S')
-        self.assertTrue(self.lua.eval('type(X4LAN_MP_UI.sync_rows)') == 'function')
+        self.assertTrue(self.lua.eval('type(X4LAN_MP_UI.stats_view)') == 'function')
 
 
 class Performance(unittest.TestCase):
-    """The box's performance part against a stand-in gate whose counters run like a real one's (core/gate_timing.h,
+    """The performance part of the page Advanced stats (until 1 Jan 2027 the box's) against a stand-in gate whose counters run like a real one's (core/gate_timing.h,
     determinism/navigation/travel_determinism.h, determinism/scripts/radar/gravidar.h, presentation/render/render_frames.h)."""
     setUp = SyncView.setUp
     HELD = '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4|'
@@ -577,9 +651,14 @@ class Performance(unittest.TestCase):
         for key, value in load.items():
             self.g.load[key] = value
         self.g.sync_text = TOKEN_FREE + self.HELD + text
-        self.M.on = True
+        self.M.watch_until = 1e9   # the page Advanced stats is open
         self.g.steps(n)
-        return [str(self.M.row_text(i)) for i in range(1, self.M.ROWS + 1)]
+        return self.page_rows()
+
+    def page_rows(self):
+        """The lines of the page Advanced stats (M.stats_lines), label and text."""
+        self.lines = lua_list(self.M.box_lines(self.M.view))
+        return ['%-8s %s' % (line.label or '', line.text or '') for line in self.lines]
 
     def parts(self):
         return {str(p.name): round(p.ms, 3) for p in lua_list(self.M.perf.now.parts)}
@@ -588,15 +667,15 @@ class Performance(unittest.TestCase):
         self.run_steps(200)                              # 31 ms a step, 33.3 allowed at 30 Hz: full speed
         parts = self.parts()
         self.assertEqual(parts, {'Ships, AI, scripts, physics, menus': 15.5, 'Ship pathfinding': 5.0, 'Radar': 2.0,
-                                 'Preparing the picture': 1.5, 'Traffic and asteroid fields': 1.2, 'X4 Online itself': 2.8,
+                                 'Preparing the picture': 1.5, 'Traffic and asteroid fields': 1.2, 'The mod itself': 2.8,
                                  'Waiting for the other players': 0.0, 'Spare time at this speed': 1.0,
                                  'Other (drawing, sound)': 2.0})
         self.assertAlmostEqual(sum(parts.values()), 31.0, places=3)
         names = [str(p.name) for p in lua_list(self.M.perf.now.parts)]
-        self.assertEqual(names[:3], ['Ships, AI, scripts, physics, menus', 'Ship pathfinding', 'X4 Online itself'])   # biggest first
+        self.assertEqual(names[:3], ['Ships, AI, scripts, physics, menus', 'Ship pathfinding', 'The mod itself'])   # biggest first
         self.assertEqual(names[-2:], ['Spare time at this speed', 'Waiting for the other players'])                    # the waiting last
 
-    def test_the_box_at_a_glance(self):
+    def test_the_performance_at_a_glance(self):
         rows = self.run_steps(200, '1:20,2:413', wait=15000, pace=0)     # 45 ms a step: 22 steps/s, the wait is for player 2 (us)
         rows = [r.rstrip() for r in rows]
         self.assertEqual(rows[1], 'Speed    22.2 of 30 steps/s   0.74x real time   44 fps')
@@ -609,7 +688,6 @@ class Performance(unittest.TestCase):
         # the step's slot is 33.3 ms: 3.3 of the 15 ms waited are this PC's own spare time, the rest is for the others
         self.assertEqual((self.parts()['Waiting for the other players'], self.parts()['Spare time at this speed']), (11.667, 3.333))
         self.assertLessEqual(max(map(len, rows)), 73)
-        self.assertEqual(self.M.ROWS, len(lua_list(self.M.rows)))                    # as tall as its lines, all shown
         self.assertTrue(any('digest 3fa9c1d2' in r for r in rows))                   # the sync lines are still there
 
     def test_the_verdict_names_the_player_the_game_waits_for(self):
@@ -620,7 +698,7 @@ class Performance(unittest.TestCase):
             self.lua.execute('X4LAN_SYNCVIEW.slot, X4LAN_SYNCVIEW.clients = %d, 8' % slot)
             rows = self.run_steps(200, held, outside=34000)
             self.assertIn(want, rows[2], (slot, held))
-            self.assertEqual(len([r for r in lua_list(self.M.rows) if r.slot]), 8)
+            self.assertEqual(len([line for line in self.lines if line.slot]), 8)
         self.setUp()
         self.assertIn('waiting for the other players or the connection', self.run_steps(200, '', wait=30000)[2])
         self.setUp()
@@ -656,22 +734,26 @@ class Performance(unittest.TestCase):
     def test_a_stutter_shows_in_the_last_minute(self):
         self.run_steps(100)
         self.lua.execute('load.outside = 400000; steps(1); load.outside = 24000; steps(100)')
-        rows = [str(self.M.row_text(i)) for i in range(1, self.M.ROWS + 1)]
+        rows = self.page_rows()
         self.assertRegex(rows[3], r'^Last min \.+#\.+  worst step 407 ms, [1-4] s ago')
         self.lua.execute('steps(2300)')                                             # 70 s later it is gone
-        self.assertNotIn('#', str(self.M.row_text(4)))
-        self.assertIn('worst step 31 ms', str(self.M.row_text(4)))
+        self.assertNotIn('#', self.page_rows()[3])
+        self.assertIn('worst step 31 ms', self.page_rows()[3])
 
     def test_closed_it_measures_nothing(self):
         self.lua.execute(self.GATE)
         self.lua.execute('steps(100)')
         self.assertEqual(self.g.calls, 0)
         self.assertIsNone(self.M.perf)
-        self.M.on = True
+        self.M.on = True                                                            # nor with the box on
         self.lua.execute('steps(100)')
-        self.assertEqual(self.g.calls, 100)                                         # open: once per step
+        self.assertEqual(self.g.calls, 0)
+        self.M.stats_lines()                                                        # the page asks for its lines: for two seconds more
+        self.lua.execute('steps(50)')
+        self.assertEqual(self.g.calls, 50)                                          # once per step
         self.assertIsNotNone(self.M.perf.now)
-        self.M.toggle('key')
+        self.lua.execute('steps(20)')
+        self.g.calls = 100
         self.lua.execute('steps(10)')
         self.assertEqual(self.g.calls, 100)
         self.assertIsNone(self.M.perf)
@@ -685,21 +767,21 @@ class Performance(unittest.TestCase):
     def test_a_game_that_stands_still_and_a_gate_without_the_counters(self):
         self.run_steps(100)
         self.lua.execute('for i = 1, 5 do qpc = qpc + 1100000; clock = qpc / 1e6; X4LAN_SYNCVIEW.update() end')
-        self.assertIn('the game stands still', str(self.M.row_text(3)))
+        self.assertIn('the game stands still', self.page_rows()[2])
         self.lua.execute('for i = 1, 60 do qpc = qpc + 1100000; clock = qpc / 1e6; X4LAN_SYNCVIEW.update() end; steps(100)')
-        self.assertIn('full speed', str(self.M.row_text(3)))                        # it goes on
+        self.assertIn('full speed', self.page_rows()[2])                        # it goes on
         self.setUp()                                                                # no counters: the sync lines alone
-        self.M.on = True
+        self.M.on, self.M.watch_until = True, 1e9
         self.lua.execute('for i = 1, 100 do clock = i / 30; X4LAN_SYNCVIEW.update() end')
         self.assertTrue(self.M.shown)
-        self.assertEqual(self.M.ROWS, 14)
+        self.assertEqual(self.page_rows(), ['%-8s %s' % (line.label or '', line.text or '') for line in lua_list(self.M.lines(self.M.view))])
         self.assertFalse([r for r in lua_list(self.g.logs) if 'FRAME_ERROR' in str(r)])
         self.setUp()                                                                # an older relay: no share of waiting
         self.lua.execute(self.GATE)
         self.g.sync_text = TOKEN_FREE + '1195|0|-|0|1:3fa9c1d2,2:3fa9c1d2|1:38,2:41|2|4'
-        self.M.on = True
+        self.M.watch_until = 1e9
         self.lua.execute('steps(100)')
-        self.assertFalse([r for r in lua_list(self.M.rows) if 'game waited' in str(r.text)])
+        self.assertFalse([r for r in self.page_rows() if 'game waited' in r])
 
     def test_the_session_page_keeps_its_lines(self):
         self.run_steps(100)

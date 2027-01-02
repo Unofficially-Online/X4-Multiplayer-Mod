@@ -9876,8 +9876,10 @@ function K.script(plan,start,tools)
     return 'called'..(answer~=nil and ' answer='..tostring(answer) or '') end
   -- {tick,'frame_click',MENU,FRAME[,N]}: the Nth button of a frame the menu holds (its field, e.g. 'MapMenu',
   -- 'contextFrame': what a mod draws there has no name of its own), run by its own handler as a click runs it; without N
-  -- read only: 'buttons=N' and their words. A button that is greyed out is counted and not run ('off').
-  elseif op=='frame_click' then call=function()
+  -- read only: 'buttons=N' and their words. A button that is greyed out is counted and not run ('off'). N may be a button's
+  -- words ('Advanced stats'): the first button with exactly these.
+  -- {tick,'frame_type',MENU,FRAME,TEXT}: TEXT into the first edit box of that frame, as typed and confirmed with Enter.
+  elseif op=='frame_click' or op=='frame_type' then call=function()
     local menu=tools.menu(e[3])
     local frame=menu and menu[e[4]]
     if type(frame)~='table' or type(frame.content)~='table' then return 'no_frame' end
@@ -9886,14 +9888,26 @@ function K.script(plan,start,tools)
      for _,row in ipairs(w.type=='table' and w.rows or {}) do
       for i=1,#row do
        local cell=row[i]
-       local run=type(cell)=='table' and cell.type=='button' and cell.handlers and cell.handlers.onClick
-       if run or type(cell)=='table' and cell.type=='button' then
+       if op=='frame_type' and type(cell)=='table' and cell.type=='editbox' then
+        local h=cell.handlers or {}
+        local ok,why=pcall(function()
+         if h.onEditBoxActivated then h.onEditBoxActivated(nil) end
+         if h.onTextChanged then h.onTextChanged(nil,tostring(e[5])) end
+         h.onEditBoxDeactivated(nil,tostring(e[5]),true,true,false)
+        end)
+        return 'typed'..(ok and '' or ' error='..tostring(why))
+       end
+       local run=type(cell)=='table' and op=='frame_click' and cell.type=='button' and cell.handlers and cell.handlers.onClick
+       if run or type(cell)=='table' and op=='frame_click' and cell.type=='button' then
         n=n+1
         local p=cell.properties or {}
-        local off=p.active==false or type(run)~='function'
+        local active=p.active   -- a page may hold a function here: X4 asks it at each update, so the press asks it too
+        if type(active)=='function' then active=active() end
+        local off=active==false or type(run)~='function'
         local text=type(p.text)=='table' and p.text.text or p.text
+        if type(text)=='function' then text=text() end
         words[#words+1]=n..(off and ':off:' or ':')..tostring(text):gsub('[%c%s]+','_'):sub(1,48)
-        if n==e[5] then
+        if n==e[5] or type(e[5])=='string' and tostring(text)==e[5] then
          if off then return 'off '..words[#words] end
          local ok,why=pcall(run)
          return 'clicked '..words[#words]..(ok and '' or ' error='..tostring(why))
@@ -9902,7 +9916,8 @@ function K.script(plan,start,tools)
       end
      end
     end
-    return 'buttons='..n..' '..table.concat(words,' ') end
+    if op=='frame_type' then return 'no_editbox' end
+    return (type(e[5])=='string' and 'no_button ' or '')..'buttons='..n..' '..table.concat(words,' ') end
   -- {tick,'trade_menu_open',STATION}: the trade menu for the station this client's player is docked at: the dock menu's
   -- "Trade with station" button when that menu is on screen ('via=dock_menu'); when it is not, the menu that button
   -- opens, opened the same way ('via=open_menu').
@@ -10499,7 +10514,9 @@ function K.script(plan,start,tools)
   -- would draw it: the sector known and named, its stations (all/known/live), its ships (all/known/live, live =
   -- CanViewLiveData = X4's IsInLiveView), and the other slot's ship (known, live, owner, own); plus galaxy-wide known
   -- sectors and known stations. bug-mapvision-5: {tick,'mapvis_sec',SECTOR} scoped and {tick,'mapvis_secsim',SECTOR}
-  -- canonical: the same for a sector by its saved ID (slot=0, no other slot's ship).
+  -- canonical: the same for a sector by its saved ID (slot=0, no other slot's ship). mapvis_sec and mapvis_look also say shown=, the stations
+  -- X4's map draws there for this client's player, and unnamed=, those of them it can only call "Unknown Station". Not by
+  -- 'isknown': that asks whether anybody knows a thing. Player 1's op runs outside his picture: there it is X4's shared answer.
   elseif op=='mapvis_look' or op=='mapvis_sim' or op=='mapvis_sec' or op=='mapvis_secsim' then call=function()
     local env,C=tools.env,tools.C
     for _,line in ipairs({'uint32_t GetNumAllFactions(bool includehidden);','uint32_t GetAllFactions(const char** result, uint32_t resultlen, bool includehidden);',
@@ -10555,9 +10572,16 @@ function K.script(plan,start,tools)
       local oke,en=pcall(env.GetComponentData,os,'isenemy')
       ot=ot..string.format(' other%d_uirel=%s other%d_enemy=%s',other,okr and tostring(rel) or 'err',other,oke and tostring(en) or 'err') end
     local lf={} local vis=0 for f,c in pairs(own) do if f:find('^visitor') then vis=vis+c else lf[#lf+1]=f..':'..c end end table.sort(lf) if vis>0 then lf[#lf+1]='visitor*:'..vis end
+    local drawn=''
+    if op=='mapvis_sec' or op=='mapvis_look' then
+     pcall(ffi.cdef,'bool IsKnownToPlayer(UniverseID componentid);')
+     local shown,unnamed=env.GetContainedStations(sector,true) or {},0
+     for _,o in ipairs(shown) do if not C.IsKnownToPlayer(ConvertStringTo64Bit(tostring(o))) then unnamed=unnamed+1 end end
+     drawn=string.format(' shown=%d unnamed=%d',#shown,unnamed)
+    end
     return string.format('slot=%d sector=%s known=%s name=%s stations=%d/%d/%d/%d ships=%d/%d/%d/%d %s sectors_known=%d stations_known=%d/%d live_by=%s',
       j,tostring(env.GetComponentData(sector,'macro')),tostring(known(sector)),(tostring(env.GetComponentData(sector,'name')):gsub('%s+','_')),
-      st[1],st[2],st[3],st[4],sh[1],sh[2],sh[3],sh[4],ot,seck,gstk,gst,table.concat(lf,',')) end
+      st[1],st[2],st[3],st[4],sh[1],sh[2],sh[3],sh[4],ot,seck,gstk,gst,table.concat(lf,','))..drawn end
   -- bug-mapvision-5, read only: {tick,'mapvis_obj',OBJ} scoped (this client's map's view; OBJ a slot or a saved ID):
   -- the sector OBJ is in (its macro, known on this map or not) and OBJ itself: known, live (CanViewLiveData, the map's
   -- live data), owner: 'sector=MACRO sector_known=B known=B live=B owner=F'; 'obj=none' when it is gone.
@@ -10572,6 +10596,22 @@ function K.script(plan,start,tools)
       (oks and sector) and tostring(env.GetComponentData(sector,'macro')) or 'none',
       tostring((oks and sector) and yes(env.GetComponentData(sector,'isknown')) or false),
       tostring(yes(env.GetComponentData(o,'isknown')) or false),tostring(okl and yes(lv) or false),tostring(env.GetComponentData(o,'owner'))) end
+  -- {tick,'map_stations'}: read only: the stations this client's open map draws, out of the list X4's own map menu made in
+  -- this player's picture (menu_map.lua updateRenderedComponents), and those of them whose name there is X4's "Unknown
+  -- Station" (gate row 407): 'drawn=N unnamed=N objects=N'. So it also answers for player 1, whose ops run outside his picture.
+  elseif op=='map_stations' then call=function()
+    local menu=tools.menu('MapMenu')
+    if not menu or not menu.shown or not menu.holomap or menu.holomap==0 then return 'no_map' end
+    local unknown,drawn,unnamed,objects=tools.env.ReadText(20109,5201),0,0,0
+    for _,entry in ipairs(menu.renderedComponents or {}) do
+     objects=objects+1
+     local ok,station=pcall(tools.C.IsComponentClass,entry.id,'station')
+     if ok and station then
+      drawn=drawn+1
+      if entry.name==unknown then unnamed=unnamed+1 end
+     end
+    end
+    return string.format('drawn=%d unnamed=%d objects=%d',drawn,unnamed,objects) end
   -- bug-mapvision-1 (own copy): {tick,'mapvis_zoom',METRES,SLOT}: this client's open map centred on SLOT's ship, METRES out
   -- (bug-mapvision-5: SLOT may be a saved ID: a scout of the player's).
   elseif op=='mapvis_zoom' then call=function()

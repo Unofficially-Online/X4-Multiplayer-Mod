@@ -1921,7 +1921,7 @@ def make_and_send(sources, meta, names=False, master=None, master_url='', work=N
                        told=lambda number: tell('making', doing=f'Taking out personal data and packing, file {number}'))
     log(f'report: {zip_path.name} made ({manifest.summary()}; taken out: '
         f'{", ".join(f"{k} {v}" for k, v in sorted(manifest.scrubbed.items())) or "nothing"})')
-    why = 'no X4 Online server is configured'
+    why = 'no lobby server is configured'
     kept, refused = None, False
     if master_url:
         try:
@@ -2036,6 +2036,8 @@ def load_settings(folder):
 def _settings_of(data):
     version = data.get('version')
     current = isinstance(version, int) and not isinstance(version, bool) and version >= SETTINGS_VERSION
+    if current and data.get('send') is not True:   # who had "Send logs automatically" off begins with the one switch off:
+        data = dict(data, **dict.fromkeys(('host', 'report_name', 'save'), False))   # nothing of the four goes by itself
     return {'auto': data.get('send') is True if current else True,
             'notice_release': str(data.get('notice_release') or ''),
             'last': data.get('last') if isinstance(data.get('last'), dict) else None,
@@ -2060,6 +2062,22 @@ def choose(settings, name, on):
         settings[name] = bool(on)
         if 'unread' in settings:
             settings['unread'].add(name)
+
+
+PARTS = ('auto', 'report_name', 'save', 'host')   # what the page's one switch "Send logs and problem reports" holds
+
+
+def sending(settings):
+    """The one switch as the page shows it: {'on', 'left'}. on: something goes by itself. left: the parts the player switched
+    off in an older release, which stay off until they press the switch ('report_name', 'save', 'host'; empty while off)."""
+    on = bool(settings.get('auto'))
+    return {'on': on, 'left': [name for name in PARTS[1:] if on and settings.get(name) is False]}
+
+
+def choose_all(settings, on):
+    """The player's press of the one switch: all four parts."""
+    for name in PARTS:
+        choose(settings, name, on)
 
 
 def read_again(folder, settings, rig_auto=None):

@@ -234,3 +234,4 @@ static int hudev_status(char *out, size_t capacity) {
 #else
 #include "presentation/ui/hud_events/rust.h"
 #endif
+#include "presentation/ui/hud_events/c_kept_news.h" /* another player's objective is no news here */

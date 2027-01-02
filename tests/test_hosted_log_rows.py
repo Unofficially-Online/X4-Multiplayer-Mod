@@ -1,6 +1,7 @@
 """native_gate_log_rows: which sessions get the thinner log, and who asks for the kept rows (the probe's side:
 test_native_gate_probe.StatusStrideTests). Synthetic: no X4."""
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -82,6 +83,78 @@ class Askers(unittest.TestCase):
             lua.execute(f"mask='{mask}';M.poll_drops()")
         self.assertEqual(list(lua.globals().asked.values()), ['drop', 'drop'])
         self.assertEqual(lua.globals().said, 'PLAYER_LOST slot=2 why=dropped')   # what the host's launcher waits by
+
+
+class Cost(unittest.TestCase):
+    """native_gate_log_cost: making a status step's rows against writing them, told apart."""
+
+    def test_making_and_writing_are_told_apart(self):
+        text = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
+        own = lambda name: text[text.index(f'function ticklog.{name}('):text.index('\nend\n', text.index(f'function ticklog.{name}(')) + 5]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("""
+          clock,rows,out=0,{},0
+          cfg={native_gate_log_cost=true}
+          gate={qpc_us=function() return clock end}
+          ticklog={later={},quiet={n=0},ring={},batch_out=function() end}
+          function ticklog.write(row) rows[#rows+1]=row end
+          function ticklog.emit(list) out=out+#list;clock=clock+40*#list end
+          function log(row) ticklog.tick[#ticklog.tick+1]=row end
+        """)
+        lua.execute(text[text.index('ticklog.cost=cfg.native_gate_log_cost'):text.index('function ticklog.status(')])
+        for name in ('status_value', 'status', 'cost_step', 'close'):
+            lua.execute(own(name))
+        lua.execute("""
+          function step(tick,status,kept)
+            ticklog.tick={tick=tick,status=status,write=status and not kept,kept=kept and {} or nil}
+            for i=1,3 do ticklog.status('ROW'..i,tick,function() clock=clock+5;return 'a=1' end) end
+            ticklog.close()
+          end
+          for tick=1,620 do step(tick,tick%60==20,tick%240~=20) end
+        """)
+        self.assertEqual(list(lua.globals().rows.values()),
+                         ['LOG_COST tick=620 n=11 written=3 later=0 make=15 make_most=15 write=120 write_most=120 most=135'])
+        self.assertEqual(lua.globals().out, 9)   # three rows on each of the three written steps
+        lua.execute('for tick=621,1220 do step(tick,tick%60==20,tick%240~=20) end')   # the next row: the ten status steps behind the first
+        self.assertEqual(lua.globals().rows[2], 'LOG_COST tick=1220 n=10 written=3 later=0 make=15 make_most=15 write=120 write_most=120 most=135')
+        lua.execute('ticklog.cost=nil;step(1280,true,false)')
+        self.assertEqual((len(list(lua.globals().rows.values())), lua.globals().out), (2, 21))
+
+    def test_rows_made_on_the_steps_behind_count_where_they_are_made(self):
+        text = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
+        own = lambda name: text[text.index(f'function ticklog.{name}('):text.index('\nend\n', text.index(f'function ticklog.{name}(')) + 5]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("""
+          clock,rows,out=0,{},0
+          cfg={native_gate_log_cost=true}
+          gate={qpc_us=function() return clock end}
+          ticklog={LATER={2,4,6},later={},distance={ROW1=2,ROW2=2,ROW3=4},quiet={n=0},ring={},batch_out=function() end}
+          function ticklog.write(row) rows[#rows+1]=row end
+          function ticklog.emit(list) out=out+#list;clock=clock+40*#list end
+          function log(row) ticklog.tick[#ticklog.tick+1]=row end
+        """)
+        lua.execute(text[text.index('ticklog.cost=cfg.native_gate_log_cost'):text.index('function ticklog.status(')])
+        for name in ('status_value', 'status', 'later_add', 'later_out', 'cost_step', 'close'):
+            lua.execute(own(name))
+        lua.execute("""
+          for tick=1,620 do
+            local status,kept=tick%60==20,tick%240~=20
+            ticklog.tick={tick=tick,status=status,later=status,write=status,kept=kept and {} or nil}
+            if status then
+              for i=1,3 do ticklog.status('ROW'..i,tick,function() clock=clock+5;return 'a=1' end) end
+              ticklog.status('NONE',tick,function() clock=clock+1 end,nil,true)
+            end
+            ticklog.close()
+          end
+        """)
+        # eleven status steps, the last one's rows still wait at 620; three of them are written: two rows in one step, one in another
+        row = lua.globals().rows[1]
+        self.assertIn('LOG_COST tick=620 n=11 written=3 ', row)
+        fields = dict((name, int(value)) for name, value in re.findall(r'(\w+)=(\d+)', row))
+        self.assertEqual((fields['write_most'], fields['write']), (80, 120))                  # never the three rows' 120 in one step
+        self.assertLessEqual(fields['make_most'], 11)
+        self.assertEqual(fields['most'], 80 + 10 + (lua.globals().ticklog.distance['NONE'] == 2))
+        self.assertEqual(lua.globals().out, 9)                                                # every row of 20, 260 and 500
 
 
 if __name__ == '__main__':

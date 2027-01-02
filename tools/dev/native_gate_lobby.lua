@@ -92,12 +92,18 @@ end
 -- them: the probe's in-session page draws with them there (UI.session_page).
 local UI = {}
 X4LAN_MP_UI = UI
+-- What the mod is called (src/lockstep/launcher/modname.py; tools/dev/brand.py --check compares the two): every text here
+-- takes it from UI.NAME, where the apostrophe ends no string.
+UI.NAME = "Silver's Multiplayer Mod"
 UI.FONT = 'Zekton outlined'           -- the options menu's text
 UI.FONT_BOLD = 'Zekton bold outlined'
 UI.FONT_CODE = 'Zekton bold fixed'    -- the join code: one width per character, so 8 and B, 5 and S read apart
-UI.ROW = 19                           -- a row of text, a button, a dropdown, an edit box (1080p pixels, X4 scales)
-UI.SECTION = 22                       -- a section header
-UI.INFO = 16                          -- a line of small text, an icon
+UI.ROW = 26                           -- a row of text, a button, a dropdown, an edit box (1080p pixels, X4 scales): airier than
+                                      -- X4's own 19, for these pages have few rows (the owner's pictures, 1 Jan 2027)
+UI.SECTION = 30                       -- a section header
+UI.INFO = 20                          -- a line of small text, an icon
+UI.TEXT, UI.SMALL = 11, 10            -- their font sizes
+UI.PANEL = {r = 6, g = 11, b = 16, a = 84}   -- behind these pages: a dark panel, as wide as they are
 UI.CODE = 40                          -- the join code's row
 UI.BAR = 12                           -- a status bar
 
@@ -122,18 +128,18 @@ function UI.now()
 end
 
 local STYLES = {
-  section = {font = UI.FONT_BOLD, fontsize = 10, x = 5, y = 2, minRowHeight = UI.SECTION, titleColor = 'row_title'},
-  column = {font = UI.FONT_BOLD, fontsize = 9, x = 5, y = 2, color = 'text_lowlight'},
-  label = {font = UI.FONT, fontsize = 10, x = 5, y = 2},
-  strong = {font = UI.FONT_BOLD, fontsize = 10, x = 5, y = 2},
-  inactive = {font = UI.FONT, fontsize = 10, x = 5, y = 2, color = 'text_inactive'},
-  status = {font = UI.FONT, fontsize = 9, x = 5, y = 2, minRowHeight = UI.INFO, color = 'text_lowlight'},
-  info = {font = UI.FONT, fontsize = 9, x = 5, y = 2, wordwrap = true, minRowHeight = UI.INFO, color = 'text_lowlight'},
-  body = {font = UI.FONT, fontsize = 10, x = 5, y = 2, wordwrap = true},
-  warning = {font = UI.FONT, fontsize = 10, x = 5, y = 2, wordwrap = true, color = 'text_warning'},
-  title = {font = UI.FONT_BOLD, fontsize = 12, x = 5, y = 3, minRowHeight = UI.SECTION},
+  section = {font = UI.FONT_BOLD, fontsize = UI.TEXT, x = 5, y = 7, minRowHeight = UI.SECTION, titleColor = 'row_title'},
+  column = {font = UI.FONT_BOLD, fontsize = UI.SMALL, x = 5, y = 3, minRowHeight = UI.INFO, color = 'text_lowlight'},
+  label = {font = UI.FONT, fontsize = UI.TEXT, x = 5, y = 4, minRowHeight = UI.ROW},
+  strong = {font = UI.FONT_BOLD, fontsize = UI.TEXT, x = 5, y = 4, minRowHeight = UI.ROW},
+  inactive = {font = UI.FONT, fontsize = UI.TEXT, x = 5, y = 4, minRowHeight = UI.ROW, color = 'text_inactive'},
+  status = {font = UI.FONT, fontsize = UI.SMALL, x = 5, y = 3, minRowHeight = UI.INFO, color = 'text_lowlight'},
+  info = {font = UI.FONT, fontsize = UI.SMALL, x = 5, y = 3, wordwrap = true, minRowHeight = UI.INFO, color = 'text_lowlight'},
+  body = {font = UI.FONT, fontsize = UI.TEXT, x = 5, y = 4, wordwrap = true},
+  warning = {font = UI.FONT, fontsize = UI.TEXT, x = 5, y = 4, wordwrap = true, color = 'text_warning'},
+  title = {font = UI.FONT_BOLD, fontsize = 14, x = 8, y = 7, minRowHeight = 36},
   code = {font = UI.FONT_CODE, fontsize = 20, x = 10, y = 6, minRowHeight = UI.CODE},
-  mono = {font = UI.FONT_CODE, fontsize = 9, x = 5, y = 2, minRowHeight = UI.INFO},   -- the sync view's numbers
+  mono = {font = UI.FONT_CODE, fontsize = UI.SMALL, x = 5, y = 3, minRowHeight = UI.INFO},   -- the sync view's numbers
 }
 UI.STYLES = STYLES
 
@@ -193,11 +199,11 @@ end
 -- menu (on_error gets the reason).
 function UI.button(row, col, span, text, action, active, tip, on_error, text_color)
   local cell = UI.cell(row, col, span)
-  local properties = {active = active ~= false}
+  local properties = {active = type(active) == 'function' and active or active ~= false}   -- (X4 reads a function at every update)
   if type(tip) == 'string' and tip ~= '' then
     properties.mouseOverText = tip
   end
-  cell:createButton(properties):setText(text, {halign = 'center', fontsize = 10, color = UI.color(text_color)})
+  cell:createButton(properties):setText(text, {halign = 'center', fontsize = UI.TEXT, color = UI.color(text_color)})
   cell.handlers.onClick = function()
     local ok, why = pcall(action)
     if not ok and on_error then
@@ -216,6 +222,18 @@ function UI.icon(row, col, icon, color_name, tip)
     properties.mouseOverText = tip
   end
   cell:createIcon(icon, properties)
+  return cell
+end
+
+-- A small square in a player's colour ({r, g, b}), or in an X4 colour (by name).
+function UI.square(row, col, color, tip)
+  local cell = UI.icon(row, col, 'solid', type(color) == 'string' and color or 'text_normal', tip)
+  local scale = type(Helper) == 'table' and type(Helper.scaleY) == 'function' and Helper.scaleY or function(v) return v end
+  cell.properties.width, cell.properties.height = scale(12), scale(12)
+  cell.properties.x = scale(8)   -- (in the row's middle by X4 itself)
+  if type(color) == 'table' and tonumber(color.r) then
+    cell.properties.color = {r = color.r, g = color.g, b = color.b, a = 100}
+  end
   return cell
 end
 
@@ -260,7 +278,7 @@ function UI.dropdown(row, col, span, choices, current, on_choose, active, tip, k
   local dropdown = cell:createDropDown(choices, properties):setTextProperties({halign = 'left'})
   for _, choice in ipairs(choices) do
     if choice.text2 ~= nil then
-      dropdown:setText2Properties({halign = 'right', x = 5, fontsize = 9, color = UI.color('text_lowlight')})
+      dropdown:setText2Properties({halign = 'right', x = 5, fontsize = UI.SMALL, color = UI.color('text_lowlight')})
       break
     end
   end
@@ -339,13 +357,13 @@ function UI.connection(network)
   elseif network.mode == 'direct' then
     text, tip = 'Direct connection', MAPPING_WORDS[network.mapping] or 'The other players reach this PC directly.'
   elseif network.mode == 'relay' and network.relay_only and not tonumber(network.drop_in) then
-    text = 'Through the X4 Online server (relay only)'
+    text = 'Through the lobby server (relay only)'
     tip = 'You chose relay only: nothing is asked of your router (no port mapping); the game runs through the server.'
   elseif network.mode == 'relay' and tonumber(network.drop_in) then
-    text = 'Through the X4 Online server (drop-in players join there)'
+    text = 'Through the lobby server (drop-in players join there)'
     tip = 'Drop-in games run through the server, which keeps the game for players who join later.'
   elseif network.mode == 'relay' then
-    text = 'Through the X4 Online server'
+    text = 'Through the lobby server'
     tip = 'Other players cannot reach this PC directly, so the game runs through the server. It works everywhere and adds a little delay.'
   elseif network.alone and network.room then   -- alone, and the waiting room takes his friends (letin.py)
     text, tip = 'You play alone until a friend joins', 'The game is then saved and loaded again, with the friend in it.'
@@ -369,7 +387,7 @@ end
 function UI.edit(cell, spec)
   local box = cell:createEditBox({height = UI.ROW, description = spec.name, defaultText = spec.hint, maxChars = spec.max,
     active = spec.active ~= false})
-  box:setText(tostring(spec.get() or ''), {fontsize = 10, x = 5})
+  box:setText(tostring(spec.get() or ''), {fontsize = UI.TEXT, x = 5})
   tip_of(cell, spec.tip)
   local function typing(on)
     if spec.typing then
@@ -400,7 +418,7 @@ end
 -- Send report (docs/NETPLAY.md, "Problem reports"): the request, the words the page shows for the state's report
 -- fields, and the section the Multiplayer page, its error view and the in-session page draw (UI.report_section).
 UI.REPORT_NOTE_BYTES = 150
-UI.REPORT_TIP = 'Sends the X4 Online logs of your last one or two games to the developers (text logs only: no saves, '
+UI.REPORT_TIP = "Sends the mod's logs of your last one or two games to the developers (text logs only: no saves, "
   .. 'nothing of your own X4 profile). Your Windows user name, PC name, Steam ID and IP addresses are taken out first; '
   .. 'your display / Steam username is included unless turned off.'
 
@@ -506,23 +524,23 @@ function UI.report_words(report)
   end
   if report.state == 'kept' and (report.slow or report.waiting) then
     return report.slow and 'Your line is too slow just now (' .. tostring(report.why) .. '): your report is kept on this PC.'
-      or 'A report of yours is still kept on this PC.', 'X4 Online sends it by itself while no game runs. Nothing else to do.',
+      or 'A report of yours is still kept on this PC.', UI.NAME .. ' sends it by itself while no game runs. Nothing else to do.',
       'text_warning'
   end
   if report.state == 'kept' then
-    return 'The lobby server cannot be reached right now: your report is kept on this PC.', 'X4 Online sends it by itself '
-      .. 'when the server answers again (at the latest the next time X4 Online starts). Nothing else to do.', 'text_warning'
+    return 'The lobby server cannot be reached right now: your report is kept on this PC.', UI.NAME .. ' sends it by itself '
+      .. 'when the server answers again (at the latest the next time the mod starts). Nothing else to do.', 'text_warning'
   end
   if report.state == 'saved' then
-    return 'The X4 Online server did not take the report.', 'It is on your Desktop as ' .. tostring(report.name or 'a zip')
+    return 'The lobby server did not take the report.', 'It is on your Desktop as ' .. tostring(report.name or 'a zip')
       .. ' (Explorer shows it): send that file to the developers.', 'text_warning'
   end
   if report.state == 'silent' and report.made then
-    return 'X4 Online has said nothing more of your report for ' .. math.floor(UI.REPORT_STILL_S / 60) .. ' minutes.',
-      'It is kept on this PC and goes by itself, at the latest the next time X4 Online starts.', 'text_warning'
+    return 'Nothing more was heard of your report for ' .. math.floor(UI.REPORT_STILL_S / 60) .. ' minutes.',
+      'It is kept on this PC and goes by itself, at the latest the next time ' .. UI.NAME .. ' starts.', 'text_warning'
   end
   if report.state == 'silent' then
-    return 'X4 Online has not answered.', 'Press the button once more to send the report.', 'text_warning'
+    return UI.NAME .. ' has not answered.', 'Press the button once more to send the report.', 'text_warning'
   end
   if report.state == 'failed' then
     return 'No report was made.', tostring(report.why or 'See the helper log.'), 'text_error'
@@ -530,45 +548,38 @@ function UI.report_words(report)
   return nil
 end
 
-UI.AUTO_TIP = 'On (the default; the mod is pre-alpha and these reports are how problems are found): after every game, '
-  .. 'at a desync, and after an autosave (only what is new in the log, at most every 10 minutes, never the save) '
-  .. 'X4 Online sends that game\'s logs and report to the developers by itself (personal paths/IPs '
-  .. 'removed; username and save/input replay transfer are controlled separately below). Off: only when you press Send report.'
+-- The one switch for all that goes out by itself (state.report_all = {on, left}, SENDALL|0/1; the owner, 1 Jan 2027).
+UI.SEND_LABEL = 'Send logs and problem reports'
+UI.SEND_TIP = 'On: after a game, after an autosave and when something goes wrong, ' .. UI.NAME .. " sends by itself: this PC's logs "
+  .. 'and a description of the PC; the players\' names; the save a game began from and all inputs, as they are (names and '
+  .. 'chat lines are in them); and this PC\'s logs to the host of the game. This is how the developers find faults. Who sends '
+  .. 'the most may be named on our Discord server. Off: nothing goes by itself. Send report still works.'
+-- A part switched off in an older release stays off until the switch is pressed.
+UI.SEND_LEFT = {report_name = 'names are left out', save = 'the save and the inputs are not sent', host = 'nothing goes to the host'}
+-- The switch: its value, its colour, its tip, the line below it, the request of a press; nil without one in the state.
+function UI.send_switch(state)
+  local all = type(state) == 'table' and type(state.report_all) == 'table' and state.report_all or nil
+  if not all then
+    return nil
+  end
+  local left = {}
+  for _, name in ipairs(type(all.left) == 'table' and all.left or {}) do
+    left[#left + 1] = UI.SEND_LEFT[name]
+  end
+  if not all.on then
+    return 'Off', nil, UI.SEND_TIP, 'Nothing goes by itself.', 'SENDALL|1'
+  end
+  if #left > 0 then   -- the first press turns everything off, never on
+    local text = table.concat(left, ', ')
+    return 'Partly on', 'text_warning', 'As you chose before: ' .. text .. '. A press turns everything off. ' .. UI.SEND_TIP,
+      'As you chose before: ' .. text .. '.', 'SENDALL|0'
+  end
+  return 'On', 'text_positive', UI.SEND_TIP, 'To the developers, to find faults. Off: nothing goes by itself.', 'SENDALL|0'
+end
 
-UI.REPORT_NAME_TIP = 'On (the default): includes your multiplayer / Steam username in logs and problem reports so '
-  .. 'developers can identify reporters (never your Steam ID, Windows user name, PC name or IP). If you are one of the '
-  .. 'fifteen who sent the most reports, our Discord server may show you by your Discord or Steam name. Off: usernames are '
-  .. 'scrubbed from the logs (the inputs below hold them still).'
-
-UI.SAVE_TIP = 'On (the default): the starting save and input journal of a session are sent to the developers, '
-  .. 'to replay games in automated tests. They go as they are: the journal holds the players\' names and the chat. '
-  .. 'Off: no saves or input journals are kept or sent.'
-
-UI.HOST_TIP = 'On (the default): when something goes wrong, and at each game\'s end, your game\'s logs for that moment go '
-  .. 'to this game\'s host (names and paths taken out; never a save). Off: nothing goes to the host.'
-
-UI.FRAMEGEN_TIP = 'X4 closed inside its AMD FSR Frame Generation, so it was turned off in multiplayer. On: as in your X4 '
-  .. 'settings. Counts from the next start of X4. Your single player settings are never changed.'
-
--- Players' logs to the host (hostreports.py): the switch (state.report_host = {on, text}) and, on the host, what
--- arrived (state.host_reports = {rows = {text...}, count, folder}). Returns {kind, id, label, value, request, tip}.
+-- Players' logs to the host (hostreports.py): on the host, what arrived (state.host_reports = {rows = {text...}, count, folder}). Returns {kind, id, label, value, request, tip}.
 function UI.host_report_rows(state)
   local out = {}
-  local host = type(state) == 'table' and type(state.report_host) == 'table' and state.report_host or nil
-  if host then
-    out[#out + 1] = {kind = 'switch', id = 'x4lan_report_host', label = 'Send problem data to the host',
-      value = host.on and 'On' or 'Off', request = 'HOSTREPORT|' .. (host.on and '0' or '1'), tip = UI.HOST_TIP,
-      on = host.on and true or false}
-    if type(host.text) == 'string' and host.text ~= '' then
-      out[#out + 1] = {kind = 'text', id = 'x4lan_report_host_line', label = host.text}
-    end
-  end
-  local made = type(state) == 'table' and type(state.framegen) == 'table' and state.framegen or nil
-  if made then   -- only once X4 has closed inside it (framegen.py)
-    out[#out + 1] = {kind = 'switch', id = 'x4lan_framegen', label = 'AMD FSR Frame Generation in multiplayer',
-      value = made.on and 'On' or 'Off', request = 'FRAMEGEN|' .. (made.on and '0' or '1'), tip = UI.FRAMEGEN_TIP,
-      on = made.on and true or false}
-  end
   local got = type(state) == 'table' and type(state.host_reports) == 'table' and state.host_reports or nil
   if got and type(got.rows) == 'table' and #got.rows > 0 then
     out[#out + 1] = {kind = 'button', id = 'x4lan_host_reports', label = 'Players\' logs: ' .. tostring(got.count or #got.rows)
@@ -637,15 +648,22 @@ function UI.report_notices(state)
 end
 
 -- The section in a table of `cols` columns from column `col`. info: state (the lobby state), why ('manual', 'error',
--- 'ended', 'session'), send(text) (the request), names / set_names(on), note / set_note(text) (no edit box without
+-- 'ended', 'session'), send(text) (the request), note / set_note(text) (no edit box without
 -- them), typing(on), active.
 function UI.report_section(ftable, cols, col, info)
   col = col or 1
+  UI.section(ftable, cols, 'Problem report', nil, col)
+  UI.report_ask(ftable, cols, col, info)
+  UI.report_switches(ftable, cols, col, info)
+  UI.report_sent(ftable, cols, col, info)
+end
+
+-- Its parts (the Multiplayer page's settings draw them apart): what happened and Send report, ...
+function UI.report_ask(ftable, cols, col, info)
   local span = cols - col + 1
   local state = type(info.state) == 'table' and info.state or {}
   local report = UI.report_now(state)
   local busy = report and report.state == 'sending'
-  UI.section(ftable, cols, 'Problem report', nil, col)
   for _, notice in ipairs(UI.report_notices(state)) do
     local row = ftable:addRow(false, {})
     UI.text(row, col, span, notice[1], 'warning', {color = notice[2]})
@@ -657,46 +675,28 @@ function UI.report_section(ftable, cols, col, info)
       active = info.active ~= false, tip = 'A few words for the developers: what you did when it went wrong'})
   end
   local row = ftable:addRow({id = 'x4lan_report_send'}, {})
-  local names = info.names and info.names() or false
-  local left = math.max(1, math.floor(span / 2))
-  UI.button(row, col, left, names and 'Chat names: included' or 'Chat names: left out', function()
-    if info.set_names then
-      info.set_names(not names)
-    end
-  end, info.active ~= false and not busy, 'Whether the players\' chat (their names and lines) goes into the report',
-    nil, names and 'text_warning' or nil)
-  UI.button(row, col + left, span - left, busy and 'Sending...' or 'Send report', function()
+  local half = math.max(1, math.floor(span / 2))
+  UI.button(row, col + half, span - half, busy and 'Sending...' or 'Send report', function()
     if not busy then
-      info.send(UI.report_request(names, info.why, info.note and info.note() or ''))
+      info.send(UI.report_request(false, info.why, info.note and info.note() or ''))   -- the chat stays out, always
     end
   end, info.active ~= false and not busy, UI.REPORT_TIP)
-  local auto = type(state.report_auto) == 'table' and state.report_auto or nil
-  if auto then   -- automatic reports (after every game; on unless the player turns them off, 0.27.0)
-    row = ftable:addRow({id = 'x4lan_report_auto'}, {})
-    UI.text(row, col, left, 'Send logs automatically', 'label', nil, UI.AUTO_TIP)
-    UI.button(row, col + left, span - left, auto.on and 'On' or 'Off', function()
-      info.send('AUTOREPORT|' .. (auto.on and '0' or '1'))
-    end, info.active ~= false, UI.AUTO_TIP, nil, auto.on and 'text_positive' or nil)
-  end
-  local rname = type(state.report_name) == 'table' and state.report_name or nil
-  if rname then   -- reporter username in logs & problem reports (on by default, opt-out)
-    local tip = UI.REPORT_NAME_TIP
-    if type(rname.name) == 'string' and rname.name ~= '' then
-      tip = tip .. ' Current name: ' .. rname.name .. '.'
-    end
-    row = ftable:addRow({id = 'x4lan_report_username'}, {})
-    UI.text(row, col, left, 'Include username in reports', 'label', nil, tip)
-    UI.button(row, col + left, span - left, rname.on and 'On' or 'Off', function()
-      info.send('REPORTNAME|' .. (rname.on and '0' or '1'))
-    end, info.active ~= false, tip, nil, rname.on and 'text_positive' or nil)
-  end
-  local save = type(state.report_save) == 'table' and state.report_save or nil
-  if save then   -- opt-out save & input journal transfer for automated replay tests
-    row = ftable:addRow({id = 'x4lan_report_save'}, {})
-    UI.text(row, col, left, 'Send save & inputs for replay tests', 'label', nil, UI.SAVE_TIP)
-    UI.button(row, col + left, span - left, save.on and 'On' or 'Off', function()
-      info.send('SAVEREPORT|' .. (save.on and '0' or '1'))
-    end, info.active ~= false, UI.SAVE_TIP, nil, save.on and 'text_positive' or nil)
+end
+
+-- ... what goes out by itself (the one switch, and what arrived from the other players at the host) ...
+function UI.report_switches(ftable, cols, col, info)
+  local span = cols - col + 1
+  local state = type(info.state) == 'table' and info.state or {}
+  local left, row = math.max(1, math.floor(span / 2)), nil
+  local value, color, tip, line, press = UI.send_switch(state)
+  if value then
+    row = ftable:addRow({id = 'x4lan_report_all'}, {})
+    UI.text(row, col, left, UI.SEND_LABEL, 'label', nil, tip)
+    UI.button(row, col + left, span - left, value, function()
+      info.send(press)
+    end, info.active ~= false, tip, nil, color)
+    row = ftable:addRow(false, {})
+    UI.text(row, col, span, line, 'info')
   end
   for _, item in ipairs(UI.host_report_rows(state)) do
     if item.kind == 'text' then
@@ -711,7 +711,14 @@ function UI.report_section(ftable, cols, col, info)
       end, info.active ~= false, item.tip, nil, item.on and 'text_positive' or nil)
     end
   end
-  local title, text, color, code = UI.report_words(report)
+end
+
+-- ... and what became of the last one.
+function UI.report_sent(ftable, cols, col, info)
+  local span = cols - col + 1
+  local state = type(info.state) == 'table' and info.state or {}
+  local row
+  local title, text, color, code = UI.report_words(UI.report_now(state))
   if not title then
     title, text, code = UI.report_last_words(state)
     color = 'text_lowlight'
@@ -745,22 +752,6 @@ end
 -- p2p_paths): 'Players 2 and 3' and the one word 'direct' or 'via host'. Nothing else is shown (no address, no ms).
 UI.P2P_TIPS = {direct = 'These two players send their inputs to each other directly as well as through the host.',
   ['via host'] = 'These two players reach each other through the host only (no direct path, or a slower one).'}
-function UI.p2p_rows(ftable, paths)
-  if type(paths) ~= 'table' then
-    return
-  end
-  for _, path in ipairs(paths) do
-    local i, j
-    if type(path) == 'table' and type(path.pair) == 'string' then
-      i, j = path.pair:match('^(%d+)%-(%d+)$')
-    end
-    if i and UI.P2P_TIPS[path.way] then
-      local row = ftable:addRow(false, {interactive = false})
-      UI.text(row, 2, 1, 'Players ' .. i .. ' and ' .. j, 'label', {color = 'text_lowlight'}, UI.P2P_TIPS[path.way])
-      UI.text(row, 3, 3, path.way, 'label', {halign = 'right', color = path.way == 'direct' and 'text_positive' or nil})
-    end
-  end
-end
 
 -- The in-session "Multiplayer session" page (native_gate_probe.lua's mp_menu) into the table X4 made for it: the status
 -- line, the join code with Copy, the players, the connection, the playing time, Leave with its question. info: slot,
@@ -811,116 +802,22 @@ function UI.session_report(ftable, info, cols, why)
   end
   UI.spacer(ftable, 6)
   UI.line(ftable, cols, 2)
-  UI.report_section(ftable, cols, 2, {state = state, why = why, send = report.send, names = report.names,
-    set_names = report.set_names, note = report.note, set_note = report.set_note, typing = report.typing})
+  UI.report_section(ftable, cols, 2, {state = state, why = why, send = report.send,
+    note = report.note, set_note = report.set_note, typing = report.typing})
 end
 
--- The session page's Save section (the probe's info: save_status() -> {mine = {label, state}, autosave = minutes or nil,
--- can}, save(name), autosave(label 'off'|'m<minutes>'), save_name()/set_save_name(text)): a name box and Save (the game
--- is saved on every player's PC at one tick), what became of this player's last save, and the autosave interval, which
--- any player may change for everyone.
+-- The Host menu's Autosave (lobby.autosave_row): off, or every so many minutes.
 UI.AUTOSAVE_CHOICES = {
   {id = 'off', text = 'Off', icon = '', displayremoveoption = false},
   {id = 'm5', text = 'Every 5 minutes', icon = '', displayremoveoption = false},
   {id = 'm10', text = 'Every 10 minutes', icon = '', displayremoveoption = false},
   {id = 'm15', text = 'Every 15 minutes', icon = '', displayremoveoption = false},
+  {id = 'm20', text = 'Every 20 minutes', icon = '', displayremoveoption = false},
   {id = 'm30', text = 'Every 30 minutes', icon = '', displayremoveoption = false},
   {id = 'm60', text = 'Every 60 minutes', icon = '', displayremoveoption = false},
 }
-UI.SAVE_NAME_CHARS = 30
-function UI.save_state_text(status)
-  local mine = type(status) == 'table' and status.mine or nil
-  if type(mine) ~= 'table' then
-    return ''
-  end
-  if mine.state == 'saved' then
-    return 'Saved (' .. tostring(mine.label) .. ').'
-  end
-  if mine.state == 'failed' then
-    return 'The game could not be saved; try again in a moment.'
-  end
-  return "Saving the game on every player's PC..."
-end
--- Send credits (native_gate_transfer.lua): in own companies a row per player of another company, an amount and Send
--- (pressed twice: the second press within 15 s sends); in a shared company one line says the wallet is shared already.
-UI.TRANSFER_COOP = 'One shared company: money, ships and stations belong to everyone already.'
 UI.TRANSFER_MAP = 'To give a ship or a station: right-click your own on the map, then "Give to" and the player\'s name, twice.'
 UI.TRANSFER_MAP_SHIP = 'To give a ship: right-click your own on the map, then "Give to" and the player\'s name, twice.'
-function UI.transfer_rows(ftable, cols, tr)
-  UI.section(ftable, cols, 'Send credits', nil, 2)
-  local ok, own = pcall(tr.own)
-  if not (ok and own) then
-    local row = ftable:addRow(false, {interactive = false})
-    UI.text(row, 2, cols - 1, UI.TRANSFER_COOP, 'info')
-    return
-  end
-  local okr, list = pcall(tr.receivers)
-  list = okr and type(list) == 'table' and list or {}
-  if #list == 0 then
-    local row = ftable:addRow(false, {interactive = false})
-    UI.text(row, 2, cols - 1, 'No player of another company is in the game.', 'info')
-    return
-  end
-  for _, p in ipairs(list) do
-    local row = ftable:addRow({id = 'x4lan_mp_transfer_' .. p.slot}, {})
-    UI.text(row, 2, 1, tostring(p.name), 'label')
-    local cell = UI.cell(row, 3, 1)
-    local box = cell:createEditBox({height = UI.ROW, description = 'Credits', defaultText = 'Credits', maxChars = 16})
-    box:setText(tostring(tr.amount(p.slot) or ''), {halign = 'right', x = 5, fontsize = 10})
-    cell.properties.mouseOverText = 'Whole credits from your company account'
-    local function keep(_, text)
-      if type(text) == 'string' then
-        tr.set_amount(p.slot, text)
-      end
-    end
-    cell.handlers.onTextChanged = keep
-    cell.handlers.onEditBoxDeactivated = keep
-    UI.button(row, 4, 2, 'Send credits', function() tr.send(p.slot) end, true,
-      'Send these credits to ' .. tostring(p.name) .. "'s company. Press twice to confirm; it cannot be undone.")
-  end
-  local row = ftable:addRow(false, {interactive = false})
-  UI.text(row, 2, cols - 1, tr.stations and UI.TRANSFER_MAP or UI.TRANSFER_MAP_SHIP, 'info')
-end
-function UI.save_rows(ftable, cols, info)
-  local ok, status = pcall(info.save_status)
-  status = ok and type(status) == 'table' and status or {}
-  UI.section(ftable, cols, 'Save', nil, 2)
-  if not status.can then
-    local row = ftable:addRow(false, {interactive = false})
-    UI.text(row, 2, cols - 1, 'Saving is off in this game (a Linux PC).', 'info')
-    return
-  end
-  local row = ftable:addRow({id = 'x4lan_mp_save'}, {})
-  local cell = UI.cell(row, 2, 2)
-  local box = cell:createEditBox({height = UI.ROW, description = 'Save name', defaultText = 'Name of the save',
-    maxChars = UI.SAVE_NAME_CHARS})
-  box:setText(tostring(info.save_name and info.save_name() or ''), {halign = 'left', x = 5, fontsize = 10})
-  cell.properties.mouseOverText = 'A short name for this save (letters, digits, - and _)'
-  local function keep(_, text)
-    if type(text) == 'string' and info.set_save_name then
-      info.set_save_name(text)
-    end
-  end
-  cell.handlers.onTextChanged = keep
-  cell.handlers.onEditBoxDeactivated = keep
-  UI.button(row, 4, 2, 'Save game', function()
-    info.save(info.save_name and info.save_name() or '')
-  end, true, 'Save the game for every player: it can be continued later from the Multiplayer page')
-  row = ftable:addRow(false, {interactive = false})
-  UI.text(row, 2, cols - 1, function()
-    local ok2, now = pcall(info.save_status)
-    return UI.save_state_text(ok2 and now or status)
-  end, 'info')
-  row = ftable:addRow({id = 'x4lan_mp_autosave'}, {})
-  UI.text(row, 2, 1, 'Autosave', 'label', nil, "Every player's PC saves the game at the same moment; the last few autosaves are kept")
-  local minutes = tonumber(status.autosave)
-  local current = minutes and ('m' .. math.floor(minutes + 0.5)) or 'off'
-  UI.dropdown(row, 3, 3, UI.AUTOSAVE_CHOICES, current, function(id)
-    if id ~= current then
-      info.autosave(id)
-    end
-  end, true, 'For every player of this game; any player may change it')
-end
 
 -- The session page's Resync section (playtest 7 Dec item 21; the resync module's state and trigger, docs/NETPLAY.md "When
 -- the host leaves"): info.resync = {host, state() -> {flagged, running, phase, slot, why}, start()}. Shown while a desync
@@ -934,6 +831,13 @@ UI.RESYNC_COLORS = {saving = 'text_warning', restarting = 'text_warning', waitin
   failed = 'text_error', cancelled = 'text_warning', healed = 'text_normal', checking = 'text_normal'}
 UI.RESYNC_ASK = 'Restart the game for everyone from a save taken now? (about 2 minutes) Press Yes, restart to confirm.'
 UI.RESYNC_IN_SYNC = 'In sync. If the game is stuck, Resync restarts it for everyone from a save taken now (about 2 minutes).'
+-- The words of a reload that runs for a friend who joins: Hotjoin (the probe's X4LAN_JOIN_SAYS; the launcher's texts are so already).
+function UI.says(text)
+  return type(X4LAN_JOIN_SAYS) == 'function' and X4LAN_JOIN_SAYS(text) or text
+end
+function UI.hotjoin()
+  return type(X4LAN_RESYNC_JOIN) == 'table' and X4LAN_RESYNC_JOIN.hot == true
+end
 function UI.resync_text(s, host, asked)
   if type(s) ~= 'table' then
     return nil
@@ -1006,75 +910,6 @@ end
 -- The session page's Chat section (18 Dec, the owner: "people can't open the chat with / or \\"): the keys that open the
 -- chat on this keyboard (info.chat.keys(): the chat's own names) and Open chat, which closes this menu and opens the
 -- chat's box (the probe's info.chat.open: X4LAN_CHAT.open_input('page')), for a keyboard whose keys still do not.
-UI.CHAT_TIP = 'Close this menu and type a line to the other players (Enter sends, Esc closes)'
-function UI.chat_rows(ftable, cols, chat)
-  UI.section(ftable, cols, 'Chat', nil, 2)
-  local row = ftable:addRow({id = 'x4lan_mp_chat'}, {})
-  UI.text(row, 2, 1, function()
-    local ok, keys = pcall(type(chat.keys) == 'function' and chat.keys or function() return nil end)
-    return (ok and type(keys) == 'string' and keys ~= '') and ('Opens with ' .. keys) or 'The chat'
-  end, 'label')
-  UI.button(row, 3, 3, 'Open chat', function() chat.open() end, true, UI.CHAT_TIP)
-end
-function UI.resync_rows(ftable, cols, resync)
-  local function state()
-    local ok, s = pcall(resync.state)
-    return ok and type(s) == 'table' and s or {}
-  end
-  local function asked()
-    return type(resync.asked) == 'function' and resync.asked() == true
-  end
-  local s = state()
-  if not (s.flagged or s.running or s.phase or s.long or resync.host) then
-    return
-  end
-  UI.section(ftable, cols, 'Resync', nil, 2)
-  local row = ftable:addRow(resync.host and {id = 'x4lan_mp_resync'} or false, resync.host and {} or {interactive = false})
-  UI.text(row, 2, resync.host and 1 or (cols - 1), function()
-    local text = UI.resync_text(state(), resync.host, asked())
-    return text or ''
-  end, 'label', {color = function()
-    local _, color = UI.resync_text(state(), resync.host, asked())
-    return UI.color(color or 'text_normal')
-  end})
-  if resync.host and s.running and type(resync.cancel) == 'function' then
-    UI.button(row, 3, 3, 'Cancel the resync', function()
-      if UI.second_click('resync') then   -- the Resync press that put this button there, clicked twice (lobbyfix-1)
-        return
-      end
-      resync.cancel()
-    end, true,
-      'End the running resync: every game goes on at once, the parted player stays out of sync')
-  elseif resync.host then
-    -- out of sync (or a long session's): one press, as before; in sync: the first press asks, the second restarts
-    UI.button(row, 3, 3, function()
-      return (not state().flagged and asked()) and 'Yes, restart' or 'Resync'
-    end, function()
-      local now = state()
-      if now.running then
-        return
-      end
-      if now.flagged or now.long or asked() or type(resync.ask) ~= 'function' then
-        if asked() and UI.second_click('resync ask') then   -- Resync double-clicked: its 'Yes, restart' not taken
-          return
-        end
-        UI.pressed('resync')
-        resync.start()
-      else
-        UI.pressed('resync ask')
-        resync.ask()
-      end
-    end, not s.running, UI.RESYNC_TIP, nil, 'text_positive')
-  end
-  -- X4 refuses the resync's save for a minute (a call or cutscene): the launcher offers the last earlier save, the host's choice
-  if resync.host and s.running and type(s.offer) == 'table' and type(resync.offer) == 'function' then
-    local offer_row = ftable:addRow({id = 'x4lan_mp_resync_offer'}, {})
-    UI.text(offer_row, 2, 1, "Or restart from the last save ('" .. tostring(s.offer.label or '?') .. "', step " ..
-      tostring(s.offer.tick or '?') .. '): play since then is lost.', 'label')
-    UI.button(offer_row, 3, 3, 'Restart from that save', function() resync.offer() end, true,
-      'The resync goes on from this earlier save instead of waiting for the save of now')
-  end
-end
 
 -- The host's Restart from the last save (the probe's info.restart: host, state() -> {save, when, running, phase, text},
 -- start(), ask()/asked(), line() the ended page's words; 10 Dec, the owner: "a similar /restart like command for situations
@@ -1087,44 +922,6 @@ function UI.restart_save(s)
 end
 function UI.restart_ask_text(s)
   return 'Restart everyone from ' .. UI.restart_save(s) .. '? Progress since then is lost.'
-end
-function UI.restart_rows(ftable, cols, restart)
-  local function state()
-    local ok, s = pcall(restart.state)
-    return ok and type(s) == 'table' and s or {}
-  end
-  local function asked()
-    return type(restart.asked) == 'function' and restart.asked() == true
-  end
-  local row = ftable:addRow({id = 'x4lan_mp_restart'}, {})
-  UI.text(row, 2, 1, function()
-    local s = state()
-    if s.running then
-      return s.phase == 'restarting' and tostring(s.text or '') or 'Restarting...'
-    end
-    if asked() then
-      return UI.restart_ask_text(s)
-    end
-    return 'If the game breaks: restart everyone from ' .. UI.restart_save(s) .. ' (no save of now).'
-  end, 'label', {color = function()
-    return UI.color((asked() or state().running) and 'text_warning' or 'text_normal')
-  end})
-  UI.button(row, 3, 3, function()
-    return asked() and 'Yes, restart' or 'Restart from the last save'
-  end, function()
-    if state().running then
-      return
-    end
-    if asked() or type(restart.ask) ~= 'function' then
-      if asked() and UI.second_click('restart ask') then   -- double-clicked: its 'Yes, restart' not taken (lobbyfix-1)
-        return
-      end
-      restart.start()
-    else
-      UI.pressed('restart ask')
-      restart.ask()
-    end
-  end, not state().running, UI.RESTART_TIP)
 end
 function UI.restart_ended(ftable, cols, restart)
   if type(restart) ~= 'table' or type(restart.line) ~= 'function' then
@@ -1150,78 +947,6 @@ end
 -- is open; the overlay's switch; and the address behind its own Show (off by default, never in the lines or the box).
 -- Presentation only (docs/NETPLAY.md "Sync view").
 UI.SYNC_KEY = 'Ctrl+Shift+S'
-UI.SYNC_COMPACT_LABELS = {Sync = true, Mods = true, Waiting = true, Speed = true, Players = true}
-function UI.sync_compact_lines(all)
-  local out, in_players = {}, false
-  for _, line in ipairs(all or {}) do
-    local label = line.label or ''
-    if label ~= '' then
-      in_players = label == 'Players'
-    end
-    if UI.SYNC_COMPACT_LABELS[label] or (in_players and label == '') then
-      out[#out + 1] = line
-    end
-  end
-  return #out > 0 and out or (all or {})
-end
-function UI.sync_rows(ftable, cols, sync)
-  local cache = {at = -1, lines = {}}
-  local compact = type(sync.compact) == 'function' and sync.compact() == true
-  local function lines()
-    local t = UI.now()
-    if t - cache.at >= 0.25 or cache.at < 0 then
-      local ok, got = pcall(sync.lines)
-      if ok and type(got) == 'table' then
-        cache.at = t
-        cache.lines = compact and UI.sync_compact_lines(got) or got
-      end
-    end
-    return cache.lines
-  end
-  local right
-  if type(sync.set_compact) == 'function' then
-    right = function(row, col)
-      UI.button(row, col - 1, 2, compact and 'Show details' or 'Hide details', function()
-        sync.set_compact(not compact)
-      end, true, compact and 'Show step, digest and network details' or 'Hide technical details and show a compact summary')
-    end
-  end
-  UI.section(ftable, cols, 'Sync & network', right, 2, right and 2 or nil)
-  for i = 1, #lines() do
-    local row = ftable:addRow(false, {interactive = false})
-    UI.text(row, 2, 1, function()
-      local line = lines()[i]
-      return line and tostring(line.label or '') or ''
-    end, 'label', {color = 'text_lowlight'})
-    UI.text(row, 3, 3, function()
-      local line = lines()[i]
-      return line and tostring(line.text or '') or ''
-    end, 'mono', {color = function()
-      local line = lines()[i]
-      return UI.color(line and line.color or 'text_normal')
-    end})
-  end
-  if type(sync.toggle) == 'function' then
-    local row = ftable:addRow({id = 'x4lan_mp_syncview'}, {})
-    UI.text(row, 2, 1, 'On screen', 'label', nil, 'A small box at the top right with these lines, for videos and streams')
-    UI.button(row, 3, 3, function()
-      return (type(sync.overlay) == 'function' and sync.overlay()) and ('Hide (' .. UI.SYNC_KEY .. ')') or
-        ('Show (' .. UI.SYNC_KEY .. ')')
-    end, function() sync.toggle() end, true, 'Show or hide the sync box on the HUD (' .. UI.SYNC_KEY .. ' in the game)')
-  end
-  -- The relay's address, for a support request only: hidden until Show is pressed on this page (off at every start), and
-  -- never in the lines above or in the HUD box, so a video or stream of the game does not show the host's address.
-  if type(sync.address) == 'function' and type(sync.address_shown) == 'function' and type(sync.show_address) == 'function' then
-    local row = ftable:addRow({id = 'x4lan_mp_address'}, {})
-    UI.text(row, 2, 1, 'Address', 'label', {color = 'text_lowlight'},
-      'The address this game sends to, for a support request. Hidden by default: a video or stream would show it.')
-    -- one button over the value columns (live 3 Dec: a button in the last column alone was too narrow for its word)
-    UI.button(row, 3, 3, function()
-      return sync.address_shown() and (tostring(sync.address() or '-') .. '   (Hide)') or 'Hidden (Show)'
-    end, function() sync.show_address(not sync.address_shown()) end, true,
-      'Show the address for a support request; hide it again before a video or stream')
-  end
-end
 
 -- The host's Remove of a player (playtest 7 Dec item 17): the first press asks ("Sure?"), the second removes the player
 -- (KICK|<slot>: the relay drops it at once and its page says the host removed it). asked() is the slot asked about, ask(slot)
@@ -1248,163 +973,862 @@ end
 
 -- The friends who wait to come in (the safe way to join, letin.py: state.room, on the host's PC only). info.let_in(): the game
 -- is saved and reloaded now; info.let_in(slot): this friend of a public game may come in, at the next reload.
-UI.ROOM_TIP = 'The game is saved now and loaded again for everybody, with the friends who are ready'
-UI.ROOM_ASK_TIP = 'Let this player in: the game is then saved and loaded again for everybody'
-function UI.room_rows(ftable, cols, room, let_in)
-  UI.section(ftable, cols, 'Waiting to join', nil, 2)
-  local may = 0
-  for index, one in ipairs(room.friends) do
-    if type(one) == 'table' then
-      local row = ftable:addRow({id = 'x4lan_mp_friend' .. index}, {interactive = one.ask == true})
-      local name = type(one.name) == 'string' and one.name:gsub('[%c|]', ' '):gsub('^%s+', ''):gsub('%s+$', '') or ''
-      UI.text(row, 2, 2, name ~= '' and name or 'A friend', 'label')
-      if one.ask and type(let_in) == 'function' then
-        UI.text(row, 4, 1, one.ready and 'Ready' or 'Getting ready', 'label', {color = 'text_lowlight'})
-        UI.button(row, 5, 1, 'Let in', function() let_in(tonumber(one.slot)) end, true, UI.ROOM_ASK_TIP)
-      else
-        may = may + (one.ready and 1 or 0)
-        UI.text(row, 4, 2, one.ready and 'Ready' or 'Getting ready', 'label', {color = one.ready and 'text_positive' or 'text_lowlight'})
+UI.ROOM_TIP = 'Hotjoin: the game is saved now and loaded again for everybody, with the friends who are ready'
+UI.ROOM_ASK_TIP = 'Let this player in (Hotjoin): the game is then saved and loaded again for everybody'
+
+
+-- ---- the page during a game (the owner, 1 Jan 2027) ----------------------------------------------------------------
+-- On it stands what one needs while playing: in sync or not, the join code, the players (who waits at the door on top),
+-- sending credits, leaving. Two pages of their own hang on it, as X4's pages open each other (Back returns): Advanced stats
+-- (UI.stats_view: every number there is) and Send report (UI.report_view). Autosave, SETA and the companies' relations are
+-- set in the Host menu before the game, saving is X4's own save menu, the chat has its keys.
+-- info comes from the probe (native_gate_probe.lua, mp_menu): options (X4's menu), view (nil, 'stats', 'report'), open(view).
+UI.BIG = 46
+UI.GAME_TITLES = {stats = 'Advanced stats', report = 'Send report'}
+
+-- The frame as wide as X4's list pages (Load, Extensions).
+function UI.widen(options, frame)
+  local wide = tonumber(options.widthExtraWide)
+  if wide and tonumber(frame.properties.width) and frame.properties.width < wide then
+    frame.properties.width = wide
+  end
+  if type(frame.setBackground) == 'function' then
+    frame:setBackground('solid', {color = UI.PANEL})
+  end
+end
+
+-- Where the body starts: right under the head as it is now.
+function UI.body_y(head)
+  return head.properties.y + head:getVisibleHeight() + Helper.borderSize
+end
+
+-- The head (X4's title row) as wide as X4's list pages, with this title; returns where the body starts and its width.
+function UI.wide(options, frame, head, title)
+  UI.widen(options, frame)
+  local width = tonumber(options.table.widthExtraWide) or options.table.width
+  if tonumber(head.properties.width) and head.properties.width < width then
+    head.properties.width = width
+  end
+  local named = head.rows and head.rows[1] and head.rows[1][2]
+  if named and named.type == 'text' then   -- X4 draws the title of its own page
+    named.properties.text = title or named.properties.text
+    named.properties.titleColor = {r = 0, g = 0, b = 0, a = 0}   -- X4's line under it ends where its own, narrower table did
+  end
+  return UI.body_y(head), width
+end
+
+-- A table of the page's own in X4's frame, with the option menu's button, dropdown and edit box sizes.
+function UI.sizes(ftable)   -- also for X4's own head table, whose rows the lobby and the progress page use
+  if type(ftable.setDefaultCellProperties) ~= 'function' or type(ftable.setDefaultComplexCellProperties) ~= 'function' then
+    return
+  end
+  for _, kind in ipairs({'button', 'dropdown'}) do
+    ftable:setDefaultCellProperties(kind, {height = UI.ROW})
+    ftable:setDefaultComplexCellProperties(kind, 'text', {x = 5, fontsize = UI.TEXT})
+  end
+end
+function UI.body_table(frame, cols, x, y, width, height, tab_order)
+  local ftable = frame:addTable(cols, {tabOrder = tab_order, x = x, y = y, width = width, maxVisibleHeight = height})
+  UI.sizes(ftable)
+  return ftable
+end
+
+function UI.big_button(row, col, span, text, action, active, tip, on_error, color)
+  local cell = UI.cell(row, col, span)
+  local properties = {active = type(active) == 'function' and active or active ~= false, height = UI.BIG}
+  if type(tip) == 'string' and tip ~= '' then
+    properties.mouseOverText = tip
+  end
+  cell:createButton(properties):setText(text, {halign = 'center', font = UI.FONT_BOLD, fontsize = 14, color = UI.color(color)})
+  cell.handlers.onClick = function()
+    local ok, why = pcall(action)
+    if not ok and on_error then
+      on_error(why)
+    end
+  end
+  return cell
+end
+
+function UI.chain(head, ...)   -- the keyboard's and the controller's way through the screen's tables
+  local tables = {head}
+  for _, each in ipairs({...}) do
+    if each then
+      tables[#tables + 1] = each
+    end
+  end
+  for index = 2, #tables do
+    tables[index - 1].properties.nextTable = tables[index].index
+    tables[index].properties.prevTable = tables[index - 1].index
+  end
+end
+
+-- What the keyboard and the controller stand on. X4 takes the first table of the screen, which is the page's head: its back
+-- arrow (seen in a real X4, 1 Jan 2027). A page opened anew begins at the first thing in it that can be pressed, and not at
+-- one that changes the game for everybody; a page drawn again (a new list, a player who comes) keeps the place it had.
+-- tables: {{name, table}, ...} in their order.
+UI.NOT_FIRST = {x4lan_mp_resync = true, x4lan_mp_resync_offer = true, x4lan_mp_letin = true, x4lan_mp_friend1 = true,
+  x4lan_mp_friend2 = true, x4lan_mp_friend3 = true}
+function UI.note_focus()   -- right before the open page is drawn again
+  local seen, kept = UI.focus, nil
+  if seen and type(seen.frame) == 'table' and seen.frame.id and type(GetInteractiveObject) == 'function' then
+    local now, rows, cols = GetInteractiveObject(seen.frame.id), Helper.currentTableRow or {}, Helper.currentTableCol or {}
+    kept = {page = seen.page, at = 'head'}
+    for _, each in ipairs(seen.tables) do
+      local id = each[2].id
+      if id and id == now then
+        local row = each[2].rows[rows[id] or 0]
+        kept.at, kept.row, kept.col = each[1], row and type(row.rowdata) == 'table' and row.rowdata.id or nil, cols[id]
       end
     end
   end
+  UI.kept = kept
+end
+function UI.give_focus(frame, page, tables, options)
+  local kept = UI.kept and UI.kept.page == page and UI.kept or nil
+  UI.kept, UI.focus = nil, {frame = frame, page = page, tables = tables}
+  if kept and kept.at == 'head' then
+    return
+  end
+  local function choose(ftable, index, col)
+    ftable.properties.defaultInteractiveObject = true
+    ftable:setSelectedRow(index)
+    if col then ftable:setSelectedCol(col) end
+  end
+  local back = options and options.preselectOption   -- the row that opened the page one comes back from
+  local first, same
+  for _, each in ipairs(tables) do
+    for index, row in ipairs(each[2].rows or {}) do
+      local id = type(row.rowdata) == 'table' and row.rowdata.id
+      if id and (kept and kept.at == each[1] and kept.row == id or not kept and back == id) then
+        return choose(each[2], index, kept and kept.col)
+      elseif id and not UI.NOT_FIRST[id] then
+        first = first or {each[2], index}
+        if kept and kept.at == each[1] then same = same or {each[2], index} end   -- its row is gone: the same table's first
+      end
+    end
+  end
+  first = same or first
+  if first then choose(first[1], first[2]) end
+end
+
+-- A page during a game: its foot (six equal columns, filled by foot(table)) at the frame's lower edge, its body above it.
+function UI.game_tables(head, info, title, foot_rows)
+  local options, frame = info.options, info.options.optionsFrame
+  local y, width = UI.wide(options, frame, head, title)
+  local geometry = options.table
+  local bottom = geometry.y + geometry.height
+  local foot = UI.body_table(frame, 6, geometry.x, y, width, geometry.height, 3)
+  foot_rows(foot)
+  foot.properties.y = bottom - foot:getVisibleHeight()
+  local body = UI.body_table(frame, 5, geometry.x, y, width, math.max(Helper.scaleY(UI.BIG), foot.properties.y - y - 2 * Helper.borderSize), 2)
+  body:setColWidthPercent(1, 3)
+  body:setColWidthPercent(2, 34)
+  body:setColWidthPercent(3, 24)
+  body:setColWidthPercent(5, 16)
+  UI.chain(head, body, foot)
+  UI.drawn_tables = {{'body', body}, {'foot', foot}}
+  return body, foot
+end
+
+function UI.game_section(body, title, right)
+  body:addEmptyRow(UI.SECTION / 2)
+  UI.section(body, 5, title, right, 1, right and 1 or nil)
+  UI.line(body, 5, 1)
+end
+
+function UI.called(what, default)   -- a function of the probe's, or the default when it fails or is not there
+  if type(what) ~= 'function' then
+    return default
+  end
+  local ok, value = pcall(what)
+  if ok and value ~= nil then
+    return value
+  end
+  return default
+end
+
+-- The one line on top: in sync or not, in words. Returns the text, its colour and what its button does ('now', 'cancel', nil).
+UI.LONG_PCT = 95   -- a long game says so here from this share of X4's object numbers on (before: Advanced stats alone)
+function UI.sync_words(info)
+  if info.left then
+    return 'You left the session.', 'text_warning'
+  elseif not UI.called(info.active, false) then
+    return 'The session has ended.', 'text_warning'
+  end
+  local resync = type(info.resync) == 'table' and info.resync or {}
+  local s = UI.called(resync.state, {})
+  local may = resync.host or (s.server and resync.anybody) or false
+  if s.running or s.phase then
+    local text, color = UI.resync_text(s, resync.host, false)
+    return UI.says(text or 'Resync running...'), color or 'text_warning', resync.host and s.running and resync.cancel and 'cancel' or nil
+  elseif s.flagged then
+    local left = tonumber(UI.called(resync.left))
+    if left then
+      left = math.max(0, math.ceil(left))
+      return 'Out of sync. ' .. (left > 0 and string.format('Resyncs by itself in %d:%02d', math.floor(left / 60), left % 60)
+        or 'Resyncs by itself now'), 'text_warning', may and 'now' or nil
+    end
+    return may and 'Out of sync.' or 'Out of sync. Only the host can resync.', 'text_warning', may and 'now' or nil
+  elseif (tonumber(s.long) or 0) >= UI.LONG_PCT then
+    return 'A long game: ' .. math.floor(s.long) .. " % of X4's object numbers are used. "
+      .. (may and 'Resync at a quiet moment.' or 'The host can resync at a quiet moment.'), 'text_warning',
+      may and 'now' or nil
+  end
+  return 'In sync', 'text_positive'
+end
+-- What that line's row is drawn by: the page is drawn again when it changes (the probe's mp_menu_tick).
+function UI.sync_key(info)
+  local _, color, act = UI.sync_words(info)
+  local s = UI.called(type(info.resync) == 'table' and info.resync.state, {})
+  return tostring(color) .. ' ' .. tostring(act) .. ' ' .. tostring(type(s.offer) == 'table' and s.offer.tick) .. ' ' .. tostring(UI.called(info.mods))
+end
+
+function UI.sync_line(body, info)
+  local resync = type(info.resync) == 'table' and info.resync or {}
+  local _, _, act = UI.sync_words(info)
+  local row = body:addRow(act and {id = 'x4lan_mp_resync'} or false, {fixed = true, bgColor = UI.color('optionsmenu_cell_background')})
+  local function color()
+    local _, name = UI.sync_words(info)
+    return UI.color(name)
+  end
+  UI.text(row, 1, act and 4 or 5, function() return (UI.sync_words(info)) end, 'title', {color = color})
+  if act == 'cancel' then
+    UI.button(row, 5, 1, 'Cancel', function()
+      if not UI.second_click('resync') then   -- the press that put this button there, clicked twice (lobbyfix-1)
+        resync.cancel()
+      end
+    end, true, UI.hotjoin() and 'End the running Hotjoin: the game goes on at once, without the friend'
+      or 'End the running resync: every game goes on at once, the parted player stays out of sync')
+  elseif act then
+    UI.button(row, 5, 1, 'Resync now', function()
+      UI.pressed('resync')
+      resync.start()
+    end, true, UI.RESYNC_TIP, nil, 'text_positive')
+  end
+  local mods = UI.called(info.mods)   -- whose mods differ: why this game parted, so it stands on the page itself
+  if type(mods) == 'string' and mods ~= '' then
+    row = body:addRow(false, {fixed = true})
+    UI.text(row, 1, 5, mods, 'warning')
+  end
+  -- X4 refuses the resync's save for a minute (a call or cutscene): the launcher offers the last earlier save, the host's choice
+  local s = UI.called(resync.state, {})
+  if resync.host and s.running and type(s.offer) == 'table' and type(resync.offer) == 'function' then
+    row = body:addRow({id = 'x4lan_mp_resync_offer'}, {})
+    UI.text(row, 1, 4, "Or restart from the last save ('" .. tostring(s.offer.label or '?') .. "'): play since then is lost.", 'label')
+    UI.button(row, 5, 1, 'Take that save', function() resync.offer() end, true,
+      UI.says('The resync goes on from this earlier save instead of waiting for the save of now'))
+  end
+end
+
+-- A name as the page draws it: one line, no field separator.
+function UI.plain_name(name)
+  return type(name) == 'string' and (name:gsub('[%c|]', ' '):gsub('^%s+', ''):gsub('%s+$', '')) or ''
+end
+
+-- Who waits at the door (state.room, letin.py): a row each, with the host's LET IN for those the host is asked about; and
+-- when the others come in by themselves, with Let them in now.
+function UI.door_rows(body, room, let_in)
+  local may = 0
+  for index, one in ipairs(type(room) == 'table' and type(room.friends) == 'table' and room.friends or {}) do
+    if type(one) == 'table' then
+      local ask = one.ask == true and type(let_in) == 'function' and room.no ~= true
+      local row = body:addRow(ask and {id = 'x4lan_mp_friend' .. index} or false, {bgColor = UI.color('optionsmenu_cell_background')})
+      local name = UI.plain_name(one.name)
+      UI.square(row, 1, 'text_warning')
+      UI.text(row, 2, 1, (name ~= '' and name or 'A friend') .. ' waits at the door', 'strong', {color = 'text_warning'})
+      UI.text(row, 3, 2, one.ready and 'Ready' or 'Getting ready', 'label', {color = one.ready and 'text_positive' or 'text_lowlight'})
+      if ask then
+        UI.button(row, 5, 1, 'LET IN', function() let_in(tonumber(one.slot)) end, true, UI.ROOM_ASK_TIP, nil, 'text_positive')
+      elseif one.ready then
+        may = may + 1
+      end
+    end
+  end
+  if type(room) ~= 'table' or type(room.friends) ~= 'table' or #room.friends == 0 then
+    return
+  end
   local left = tonumber(room.left)
   if room.no == true and not room.under_way then   -- (letin.Door.refused)
-    UI.text(ftable:addRow(false, {}), 2, cols - 1, 'This game makes no saves while it runs, so nobody can be let in. They come in when you '
+    UI.text(body:addRow(false, {}), 2, 4, 'This game makes no saves while it runs, so nobody can be let in. They come in when you '
       .. 'restart it from its last save.', 'info')
   elseif room.under_way or left then
-    local row = ftable:addRow({id = 'x4lan_mp_letin'}, {interactive = not room.under_way})
-    UI.text(row, 2, 2, room.under_way and 'The game is being saved and loaded again.'
-      or 'The game is saved and loaded again in ' .. (left > 90 and math.ceil(left / 60) .. ' minutes.' or math.floor(left) .. ' s.'), 'info')
-    if not room.under_way and may > 0 and type(let_in) == 'function' then
-      UI.button(row, 4, 2, 'Let them in now', function() let_in() end, true, UI.ROOM_TIP)
+    local now = not room.under_way and may > 0 and type(let_in) == 'function'
+    local row = body:addRow(now and {id = 'x4lan_mp_letin'} or false, {})
+    UI.text(row, 2, now and 3 or 4, room.under_way and (UI.hotjoin() and 'Hotjoin: t' or 'T') .. 'he game is being saved and loaded again.'
+      or 'Hotjoin: the game reloads for everybody in ' .. (left > 90 and math.ceil(left / 60) .. ' minutes.' or math.floor(left) .. ' s.'), 'info')
+    if now then
+      UI.button(row, 5, 1, 'Let them in now', function() let_in() end, true, UI.ROOM_TIP)
     end
   end
 end
 
-function UI.session_page(ftable, info)
-  local cols = 5
-  if type(info.ended) == 'table' then
-    return ended_view(ftable, info, cols)
-  end
-  local status = function()
-    if info.left then
-      return 'You left the session.'
-    end
-    if not info.active() then
-      return 'The session has ended.'
-    end
-    return 'In the game. You are player ' .. tostring(info.slot) .. ' of ' .. tostring(info.clients) .. '.'
-      .. (type(info.seta) == 'string' and (' ' .. info.seta .. '.') or '')   -- the session's SETA rule (the probe's words)
-  end
-  local row = ftable:addRow(false, {fixed = true, bgColor = UI.color('optionsmenu_cell_background')})
-  UI.text(row, 2, cols - 1, status, 'status', nil, 'The game shares every step with the other players. Desyncs are '
-    .. 'not shown here; the host logs them.')
-  local state = type(info.lobby) == 'table' and info.lobby or {}
-  local code = type(state.code) == 'string' and state.code ~= '' and state.code or nil
-  if code or state.invite then
-    UI.spacer(ftable, 6)
-    UI.section(ftable, cols, 'Join code', nil, 2)
-    row = ftable:addRow({id = 'x4lan_mp_copy', callback = info.copy}, {bgColor = UI.color('optionsmenu_cell_background')})
-    if code and #code <= 12 then
-      UI.text(row, 2, 1, code, 'code')
-    else
-      UI.text(row, 2, 1, 'Invite code', 'strong', nil, code or state.invite)
-    end
-    local copy = UI.button(row, 3, 3, function()
-      return (info.copied and info.copied()) and 'Copied' or 'Copy'
-    end, info.copy, true, 'Put the code on the clipboard to send it to another player')
-    if code and #code <= 12 then   -- in the middle of the big code's row
-      copy.properties.y = math.floor((UI.CODE - UI.ROW) / 2)
-    end
-  end
-  if type(state.players) == 'table' and #state.players > 0 then
-    UI.spacer(ftable, 8)
-    local total = tonumber(info.clients)
-    local right = total and (#state.players .. ' / ' .. math.floor(total)) or nil
-    UI.section(ftable, cols, 'Players', right, 2, right and 2 or nil)
-    for index, player in ipairs(state.players) do
-      if type(player) == 'table' then
-        local slot = tonumber(player.slot) or index
-        local you = slot == info.slot
-        row = ftable:addRow({id = 'x4lan_mp_player' .. slot}, {interactive = false})
-        UI.icon(row, 1, 'widget_tick_01', 'icon_positive')
-        local pname = type(player.name) == 'string' and player.name:gsub('[%c|]', ' '):gsub('^%s+', ''):gsub('%s+$', '') or ''
-        local label = 'Player ' .. slot .. ((pname ~= '' and pname ~= ('Player ' .. slot)) and (' · ' .. pname) or '')
-        UI.text(row, 2, 1, label, you and 'strong' or 'label', you and {color = 'text_player_current'} or nil)
-        local role = player.host and (you and 'Host · You' or 'Host') or (you and 'You' or '')
-        UI.text(row, 3, 1, role, 'label', {color = 'text_lowlight'})
-        if not you and not player.host and type(info.kick) == 'function' then   -- the host's Remove (item 17; info.kick: the host's page only)
-          UI.text(row, 4, 1, 'In the game', 'label', {color = 'text_positive'})
-          UI.kick_button(row, 5, slot, info.kick, info.kick_asked, info.ask_kick)
-        else
-          UI.text(row, 4, 2, 'In the game', 'label', {color = 'text_positive'})
-        end
+-- The players: colour, name, host or you, company; only when it applies what is the matter; the host's Remove (asks once).
+-- No row says where a player is (the owner).
+function UI.player_rows(body, info, state)
+  local players = type(state.players) == 'table' and state.players or {}
+  local total = tonumber(info.clients)
+  UI.game_section(body, 'Players', total and (#players .. ' of ' .. math.floor(total)) or tostring(#players))
+  UI.door_rows(body, state.room, info.let_in)
+  for index, player in ipairs(players) do
+    if type(player) == 'table' then
+      local slot = tonumber(player.slot) or index
+      local you = slot == info.slot
+      local kick = not you and not player.host and type(info.kick) == 'function'
+      local row = body:addRow(kick and {id = 'x4lan_mp_player' .. slot} or false, {})
+      local color = type(info.color) == 'function' and UI.called(function() return info.color(slot) end) or nil
+      UI.square(row, 1, color, 'Player ' .. slot)
+      local name = UI.plain_name(player.name)
+      local role = player.host and (you and 'Host, you' or 'Host') or you and 'You' or nil
+      UI.text(row, 2, 1, (name ~= '' and name or 'Player ' .. slot) .. (role and '   (' .. role .. ')' or ''), you and 'strong' or 'label',
+        you and {color = 'text_player_current'} or nil, 'Player ' .. slot)
+      UI.text(row, 3, 1, type(info.company) == 'function' and UI.called(function() return info.company(slot) end, '') or '', 'label',
+        {color = 'text_lowlight'})
+      UI.text(row, 4, kick and 1 or 2, function()
+        return type(info.slow) == 'function' and not you and UI.called(function() return info.slow(slot) end, false) and 'slow connection' or ''
+      end, 'label', {color = 'text_warning'})
+      if kick then
+        UI.kick_button(row, 5, slot, info.kick, info.kick_asked, info.ask_kick)
       end
     end
   end
-  if type(state.room) == 'table' and type(state.room.friends) == 'table' and #state.room.friends > 0 then
-    UI.spacer(ftable, 8)
-    UI.room_rows(ftable, cols, state.room, info.let_in)
+end
+
+function UI.grouped(number)
+  local text = string.format('%.0f', math.floor(tonumber(number) or 0))
+  return (text:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', ''))
+end
+-- Whole credits as a player types them: 50000, 50,000, 50.000 or 50 000; nil for anything else (1.5 is no 15).
+function UI.credits_of(text)
+  text = tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  if text:match('^%d+$') then
+    return tonumber(text)
   end
-  if type(info.chat) == 'table' and type(info.chat.open) == 'function' then
-    UI.spacer(ftable, 8)
-    UI.chat_rows(ftable, cols, info.chat)
+  local head, mark = text:match("^(%d%d?%d?)([,%.' ])")
+  if not head then
+    return nil
   end
-  if type(info.save_status) == 'function' then
-    UI.spacer(ftable, 8)
-    UI.save_rows(ftable, cols, info)
-  end
-  if type(info.transfer) == 'table' and type(info.transfer.own) == 'function' then
-    UI.spacer(ftable, 8)
-    UI.transfer_rows(ftable, cols, info.transfer)
-  end
-  local has_resync = type(info.resync) == 'table' and type(info.resync.state) == 'function'
-  local has_restart = type(info.restart) == 'table' and type(info.restart.state) == 'function' and info.restart.host
-  if has_resync or has_restart then
-    UI.spacer(ftable, 8)
-    if has_resync then
-      UI.resync_rows(ftable, cols, info.resync)
+  local rest = text:sub(#head + 1)
+  local digits = head
+  while rest ~= '' do
+    local three = rest:sub(1, 1) == mark and rest:match('^.(%d%d%d)')
+    if not three then
+      return nil
     end
-    if has_restart then
-      if not has_resync then
-        UI.section(ftable, cols, 'Restart', nil, 2)
-      end
-      UI.restart_rows(ftable, cols, info.restart)
+    digits, rest = digits .. three, rest:sub(5)
+  end
+  return tonumber(digits)
+end
+
+-- Send credits (the owner: "just have a send credits with a dropdown to select the player"): one line, one press. Own
+-- companies alone; in one shared company the money is everybody's, and the line is not there.
+UI.CREDITS_TIP = 'Whole credits from your company\'s account. It cannot be undone. '
+function UI.credit_rows(body, tr)
+  if type(tr) ~= 'table' or not UI.called(tr.own, false) then
+    return
+  end
+  local list = UI.called(tr.receivers, {})
+  if type(list) ~= 'table' or #list == 0 then
+    return
+  end
+  UI.game_section(body, 'Send credits')
+  local choices, current = {}, nil
+  for _, p in ipairs(list) do
+    local company = UI.plain_name(p.company)
+    choices[#choices + 1] = {id = tostring(p.slot), text = UI.plain_name(p.name) .. (company ~= '' and '  (' .. company .. ')' or ''),
+      icon = '', displayremoveoption = false}
+    if tr.to() == p.slot then
+      current = tostring(p.slot)
     end
   end
-  local connection, details, ping, ping_ms = UI.connection(state.network)
-  UI.spacer(ftable, 8)
-  UI.section(ftable, cols, 'Connection', nil, 2)
-  row = ftable:addRow(false, {interactive = false})
-  -- no address here (0.25.1 had the relay's in this mouse-over): only the sync section's Show has it
-  UI.text(row, 2, 1, connection or 'Relay', 'label', nil, details)
-  UI.text(row, 3, 3, ping or '', 'label', {halign = 'right', color = UI.ping_color(ping_ms)})
-  UI.p2p_rows(ftable, state.p2p_paths)
-  row = ftable:addRow(false, {interactive = false})
-  UI.text(row, 2, 1, 'Playing for', 'label', {color = 'text_lowlight'})
-  UI.text(row, 3, 3, info.minutes, 'label', {halign = 'right'}, nil)
-  if type(info.sync) == 'table' and type(info.sync.lines) == 'function' then
-    UI.spacer(ftable, 8)
-    UI.sync_rows(ftable, cols, info.sync)
+  current = current or choices[1].id
+  local function over()
+    local credits, have = UI.credits_of(tr.amount()), tonumber(UI.called(tr.balance))
+    return credits ~= nil and have ~= nil and credits > have
   end
-  UI.spacer(ftable, 6)
-  UI.line(ftable, cols, 2)
-  UI.spacer(ftable, 4)
-  local can_leave = not info.left and info.active()
+  local row = body:addRow({id = 'x4lan_mp_credits'}, {})
+  UI.dropdown(row, 1, 2, choices, current, function(id) tr.set_to(tonumber(id)) end, true,
+    tr.stations and UI.TRANSFER_MAP or UI.TRANSFER_MAP_SHIP)
+  local cell = UI.cell(row, 3, 1)
+  UI.edit(cell, {name = 'Credits', hint = 'Amount', max = 16, get = tr.amount, set = tr.set_amount, typing = tr.typing, tip = UI.CREDITS_TIP})
+  UI.text(row, 4, 1, function()
+    local said = UI.called(tr.said)
+    if said then
+      return said
+    end
+    local have = tonumber(UI.called(tr.balance))
+    return have and 'You have ' .. UI.grouped(have) .. ' Cr' or ''
+  end, 'label', {halign = 'right', color = function()
+    local said, good = nil, nil
+    if type(tr.said) == 'function' then
+      said, good = tr.said()
+    end
+    return UI.color(said and (good and 'text_positive' or 'text_warning') or over() and 'text_warning' or 'text_lowlight')
+  end})
+  local send = UI.button(row, 5, 1, 'SEND', function()
+    local credits = UI.credits_of(tr.amount())
+    if credits and credits > 0 and not over() and not UI.second_click('credits') then   -- a double click sends once
+      UI.pressed('credits')
+      tr.send(tr.to() or tonumber(current), credits)
+    end
+  end, true, UI.CREDITS_TIP .. (tr.stations and UI.TRANSFER_MAP or UI.TRANSFER_MAP_SHIP))
+  send.properties.active = function()
+    return (UI.credits_of(tr.amount()) or 0) > 0 and not over()
+  end
+end
+
+-- LEAVE (asks once) and the small buttons below it: Restart from the last save (the host, asks once), Send report,
+-- Advanced stats.
+function UI.game_foot(foot, info)
+  local can_leave = not info.left and UI.called(info.active, false)
+  local row
   if info.confirming then
-    row = ftable:addRow(false, {bgColor = UI.color('optionsmenu_cell_background')})
-    UI.text(row, 2, 4, info.hosts and "Leave? You host: the game is saved on the others' PCs and ends for them too."
-      or 'Leave? The others play on without you; this game pauses.', 'warning')
-    row = ftable:addRow({id = 'x4lan_mp_leave_confirm'}, {})
-    UI.button(row, 3, 1, 'Leave', function() info.leave() end, can_leave, 'Stop taking part now', nil, 'text_warning')
-    UI.button(row, 4, 2, 'Stay', function() info.confirm(false) end, true)
+    UI.text(foot:addRow(false, {}), 1, 6, info.hosts and "Leave? You host: the game is saved on the others' PCs and ends for them too."
+      or 'Leave? The others play on without you; this game pauses.', 'warning', {halign = 'center'})
+    row = foot:addRow({id = 'x4lan_mp_leave_confirm'}, {})
+    UI.big_button(row, 2, 2, 'LEAVE', function() info.leave() end, can_leave, 'Stop taking part now', nil, 'text_warning')
+    UI.big_button(row, 4, 2, 'STAY', function() info.confirm(false) end, true)
   else
-    row = ftable:addRow({id = 'x4lan_mp_leave'}, {})
-    UI.button(row, 3, 3, 'Leave the game', function() info.confirm(true) end, can_leave,
+    row = foot:addRow({id = 'x4lan_mp_leave'}, {})
+    UI.big_button(row, 3, 2, 'LEAVE', function() info.confirm(true) end, can_leave,
       info.hosts and "Stop taking part: you host, so the game is saved on the others' PCs and ends for them too"
         or 'Stop taking part: the others play on without you, this game pauses')
   end
-  UI.session_report(ftable, info, cols, 'session')
+  foot:addEmptyRow(UI.SECTION / 2)
+  local restart = type(info.restart) == 'table' and type(info.restart.state) == 'function' and info.restart.host and info.restart or nil
+  local function asked()
+    return restart ~= nil and UI.called(restart.asked, false) == true
+  end
+  if restart and (asked() or UI.called(restart.state, {}).running) then
+    UI.text(foot:addRow(false, {}), 1, 6, function()
+      local s = UI.called(restart.state, {})
+      if s.running then
+        return s.phase == 'restarting' and tostring(s.text or '') or 'Restarting...'
+      end
+      return asked() and UI.restart_ask_text(s) or ''
+    end, 'warning')
+  end
+  UI.line(foot, 6, 1)
+  row = foot:addRow({id = 'x4lan_mp_foot'}, {})
+  local col = 1
+  if restart then
+    UI.button(row, col, 1, function() return asked() and 'Yes, restart' or 'Restart from the last save' end, function()
+      if UI.called(restart.state, {}).running then
+        return
+      end
+      if asked() or type(restart.ask) ~= 'function' then
+        if not (asked() and UI.second_click('restart ask')) then   -- double-clicked: its 'Yes, restart' not taken (lobbyfix-1)
+          restart.start()
+        end
+      else
+        UI.pressed('restart ask')
+        restart.ask()
+      end
+    end, not UI.called(restart.state, {}).running, 'If the game breaks. ' .. UI.RESTART_TIP)
+    col = col + 1
+  end
+  UI.button(row, col, 1, 'Send report', function() info.open('report') end, true, UI.REPORT_TIP)
+  UI.button(row, col + 1, 1, 'Advanced stats', function() info.open('stats') end, true,
+    'Step, digest, speed, every player\'s connection, the sync box on the screen')
+end
+
+-- What the launcher says about the code (state.code_note: text, home, hint, copied; homecode.py). home: the code is not for
+-- everybody, because the lobby server was not reached; hint: the line under the code, what to do now; copied: only of a code
+-- that works everywhere, which came later; false: nothing to say. A launcher that sends no such field: the code itself is looked at, X4MP- with an address that no one
+-- outside the host's network reaches.
+UI.CODE_NOTE = 'This code only works in your home network. A friend somewhere else cannot use it.'
+function UI.code_note(state)
+  local said = state.code_note
+  if said ~= nil then
+    return type(said) == 'table' and type(said.text) == 'string' and said.text ~= '' and said or nil
+  end
+  local a, b = tostring(state.invite or state.code or ''):match('^X4MP%-(%d+)%.(%d+)%.%d+%.%d+%-')
+  a, b = tonumber(a), tonumber(b)
+  if a and (a == 10 or a == 127 or a == 192 and b == 168 or a == 172 and b >= 16 and b <= 31 or a == 169 and b == 254) then
+    return {text = UI.CODE_NOTE, home = true, hint = 'For players in your home network: press Copy.'}
+  end
+end
+
+function UI.game_view(head, info)
+  local state = type(info.lobby) == 'table' and info.lobby or {}
+  local body = UI.game_tables(head, info, 'Multiplayer', function(foot) UI.game_foot(foot, info) end)
+  UI.sync_line(body, info)
+  local code = type(state.code) == 'string' and state.code ~= '' and state.code or nil
+  if code or state.invite then
+    body:addEmptyRow(UI.SECTION / 2)
+    local short = code and #code <= 12
+    local row = body:addRow({id = 'x4lan_mp_copy'}, {})
+    UI.text(row, 1, 2, short and 'Join code' or 'Invite code', 'label')
+    UI.text(row, 3, 2, short and code or 'press Copy and send it', short and 'title' or 'label', short and {font = UI.FONT_CODE} or nil, not short and (code or state.invite) or nil)
+    UI.button(row, 5, 1, function() return UI.called(info.copied, false) and 'Copied' or 'Copy' end, info.copy, true,
+      'Put the code on the clipboard to send it to another player')
+    local note = UI.code_note(state)
+    if note and note.home then
+      UI.text(body:addRow(false, {}), 1, 5, note.text, 'warning')
+    end
+  end
+  UI.player_rows(body, info, state)
+  UI.credit_rows(body, info.transfer)
+end
+
+-- Advanced stats: every line of the sync view (native_gate_syncview.lua), the ways the players' PCs reach each other, the
+-- box on the screen, the address (hidden), and all of it as text on the clipboard.
+function UI.stats_rows(info)   -- {label, text, color}, live
+  local out = {}
+  for _, line in ipairs(UI.called(type(info.sync) == 'table' and info.sync.lines, {})) do
+    out[#out + 1] = line
+  end
+  local state = type(info.lobby) == 'table' and info.lobby or {}
+  local way, _, ping, ping_ms = UI.connection(state.network)
+  out[#out + 1] = {label = 'Connection', text = (way or 'Relay') .. (ping and '   ' .. ping or ''), color = UI.ping_color(ping_ms)}
+  for _, path in ipairs(type(state.p2p_paths) == 'table' and state.p2p_paths or {}) do
+    local i, j = tostring(type(path) == 'table' and path.pair or ''):match('^(%d+)%-(%d+)$')
+    if i and UI.P2P_TIPS[path.way] then
+      out[#out + 1] = {label = '', text = 'players ' .. i .. ' and ' .. j .. ': ' .. path.way}
+    end
+  end
+  out[#out + 1] = {label = 'Playing for', text = tostring(UI.called(info.minutes, '-'))}
+  local s = UI.called(type(info.resync) == 'table' and info.resync.state, {})
+  if tonumber(s.long) then
+    out[#out + 1] = {label = 'Object numbers', text = math.floor(s.long) .. ' % used' .. (s.long_left and ', ' .. tostring(s.long_left) .. ' left at this pace' or '')}
+  end
+  return out
+end
+function UI.stats_text(info)   -- for a report: no address, and the players as numbers
+  local out = {UI.NAME .. ', Advanced stats'}
+  for _, line in ipairs(UI.stats_rows(info)) do
+    local text = tostring(line.text or '')
+    if line.slot then
+      text = text:gsub('^(%d+) .-   +', '%1   ', 1)
+    end
+    out[#out + 1] = string.format('%-15s %s', tostring(line.label or ''), text)
+  end
+  return table.concat(out, '\n')
+end
+-- A Back button: X4's own Back, with nothing of ours left on the stack (a tail call). X4 refuses its online calls while one
+-- of our functions called the page that asks (its Settings list does; seen 1 Jan 2027 as an X4 error line: 'Restricted
+-- function ... called from non-verified source').
+function UI.to_x4(cell, options)
+  if type(cell) == 'table' and cell.handlers and type(options) == 'table' and type(options.onCloseElement) == 'function' then
+    cell.handlers.onClick = function() return options.onCloseElement('back') end
+  end
+  return cell
+end
+function UI.back_foot(info)
+  return function(foot)
+    UI.line(foot, 6, 1)
+    foot:addEmptyRow(Helper.borderSize)
+    UI.to_x4(UI.big_button(foot:addRow({id = 'x4lan_mp_back'}, {}), 1, 1, 'Back', function() info.back() end, true), info.options)
+  end
+end
+UI.BOX_SIZES = {off = 'Off', full = 'On', line = 'One line'}
+function UI.stats_view(head, info)
+  local body = UI.game_tables(head, info, UI.GAME_TITLES.stats, UI.back_foot(info))
+  local cache = {at = -1, rows = {}}
+  local function rows()
+    local t = UI.now()
+    if t - cache.at >= 0.25 or cache.at < 0 then
+      cache.at, cache.rows = t, UI.stats_rows(info)
+    end
+    return cache.rows
+  end
+  for i = 1, #rows() do
+    local row = body:addRow(false, {})
+    UI.text(row, 1, 2, function() return tostring((rows()[i] or {}).label or '') end, 'label', {color = 'text_lowlight'})
+    UI.text(row, 3, 3, function() return tostring((rows()[i] or {}).text or '') end, 'mono', {color = function()
+      return UI.color((rows()[i] or {}).color or 'text_normal')
+    end})
+  end
+  local sync = type(info.sync) == 'table' and info.sync or {}
+  local row
+  if type(info.map) == 'function' then
+    UI.game_section(body, 'Dynamic sectors')
+    row = body:addRow({id = 'x4lan_mp_map'}, {})
+    UI.text(row, 1, 4, 'Whose PC works out which sector, as a map', 'label')
+    UI.button(row, 5, 1, 'Open the map', function() info.open('map') end, true, "The sectors in the players' colours, and each player's bubble")
+  end
+  UI.game_section(body, 'For videos and for help')
+  if type(sync.toggle) == 'function' then
+    row = body:addRow({id = 'x4lan_mp_syncview'}, {})
+    UI.text(row, 1, 4, 'A small box on the screen: in sync, speed, players', 'label', nil, 'At the top right (' .. UI.SYNC_KEY .. ' in the game)')
+    UI.button(row, 5, 1, function() return UI.BOX_SIZES[UI.called(sync.overlay, 'off')] or 'Off' end, function() sync.toggle() end, true,
+      'Off, the whole box, or its first line alone for a video (' .. UI.SYNC_KEY .. ' in the game)')
+  end
+  -- The relay's address, for a support request only: hidden until Show is pressed on this page (off at every start), and
+  -- never in the lines above, in the text of Copy all or in the box, so a video of the game does not show the host's address.
+  if type(sync.address) == 'function' and type(sync.address_shown) == 'function' and type(sync.show_address) == 'function' then
+    row = body:addRow({id = 'x4lan_mp_address'}, {})
+    UI.text(row, 1, 2, 'Address', 'label', nil, 'The address this game sends to, for a support request. Hidden by default: a video or stream would show it.')
+    UI.text(row, 3, 2, function() return sync.address_shown() and tostring(sync.address() or '-') or 'hidden' end, 'mono', {color = 'text_lowlight'})
+    UI.button(row, 5, 1, function() return sync.address_shown() and 'Hide' or 'Show' end, function() sync.show_address(not sync.address_shown()) end, true,
+      'Show the address for a support request; hide it again before a video or stream')
+  end
+  if type(info.copy_text) == 'function' then
+    row = body:addRow({id = 'x4lan_mp_copyall'}, {})
+    UI.text(row, 1, 4, 'Everything on this page as text, for a report', 'label', nil, 'Without the address and without names')
+    UI.button(row, 5, 1, function() return UI.called(info.text_copied, false) and 'Copied' or 'Copy all' end,
+      function() info.copy_text(UI.stats_text(info)) end, true, 'Put it on the clipboard')
+  end
+end
+
+-- ---- who works out what: the sectors and the players' bubbles -------------------------------------------------------
+-- The owner, 1 Jan 2027: "a special overview to show how various sectors are being split between players as well like a map
+-- ... also for the sectors map show the player bubbles". A page on Advanced stats: a hexagon a sector at its place on X4's
+-- map, in the colour of the player whose PC works it out, white where every PC does; each player's bubble (the sectors near
+-- them, by the very table the split is made by) as a line round them, and a mark where they are. Read only, this PC's own
+-- numbers (native_gate_syncview.lua M.map); drawn with X4's own graph widget. info.map() -> {sectors = {{name, x, y, slot,
+-- near, here, since, opening}}, spacing}, nil in a game that shares no sectors.
+UI.GAME_TITLES.map = 'Who works out what'
+UI.MAP_OFF = 'Dynamic sectors are off in this game: every PC works out every sector.'
+UI.MAP_WAIT = 'Every PC works out every sector just now: a game begins, or somebody is joining.'
+UI.MAP_WORDS = 'Each PC works out its own sectors and tells the others. Where the bubbles of two players touch, every PC works the '
+  .. 'sector out itself. The ms are what a PC works on one step: about alike is fair.'
+UI.MAP_OPEN = {r = 232, g = 236, b = 240, a = 100}
+
+function UI.slot_bit(mask, slot)   -- player 1 = 1, 2 = 2, 3 = 4, 4 = 8 ...
+  return math.floor((tonumber(mask) or 0) / 2 ^ (slot - 1)) % 2 == 1
+end
+
+-- The line round some places, `out` away from them, closed: a polygon of `sides` sides, each against the outermost place in
+-- its direction (so it never cuts one off, whatever the number of sides), side + 1 points.
+function UI.map_hull(places, out, sides)
+  if #places == 0 then
+    return {}
+  end
+  local lines = {}
+  for k = 0, sides - 1 do
+    local angle = (k + 0.5) * 2 * math.pi / sides
+    local c, s, far = math.cos(angle), math.sin(angle), nil
+    for _, place in ipairs(places) do
+      far = math.max(far or -math.huge, place.x * c + place.y * s)
+    end
+    lines[k] = {c = c, s = s, far = far + out}
+  end
+  local hull = {}
+  for k = 0, sides - 1 do   -- where a side meets the next one
+    local a, b = lines[k], lines[(k + 1) % sides]
+    local cross = a.c * b.s - a.s * b.c
+    hull[#hull + 1] = {x = (a.far * b.s - b.far * a.s) / cross, y = (b.far * a.c - a.far * b.c) / cross}
+  end
+  hull[#hull + 1] = hull[1]
+  return hull
+end
+
+-- X4 draws 200 points in a graph, one graph a page, and leaves out whole records that do not fit (READ, and seen in a real
+-- X4 on 1 Jan 2027: 152 sectors, two bubbles missing). The sectors come first, then what is left is shared by the players:
+-- the sides of a bubble (4 to 16) and a mark of one point or two. A galaxy with more sectors than fit: those farthest from
+-- every player are left out and the page says how many.
+UI.MAP_POINTS = 200
+function UI.map_share(sectors, players)
+  local here, near = {}, {}
+  for _, s in ipairs(sectors) do
+    for slot = 1, players do
+      if UI.slot_bit(s.here, slot) then here[slot] = s end
+      if UI.slot_bit(s.near, slot) then near[slot] = true end
+    end
+  end
+  local present = 0
+  for slot = 1, players do
+    present = present + ((here[slot] or near[slot]) and 1 or 0)
+  end
+  local shown, out = sectors, math.max(0, #sectors - (UI.MAP_POINTS - 6 * present))
+  if out > 0 then
+    local order = {}
+    for index, s in ipairs(sectors) do
+      local far = math.huge
+      for _, h in pairs(here) do
+        far = math.min(far, (s.x - h.x) ^ 2 + (s.y - h.y) ^ 2)
+      end
+      order[index] = {s = s, far = s.near ~= 0 and -1 or far, index = index}
+    end
+    table.sort(order, function(a, b) return a.far < b.far or a.far == b.far and a.index < b.index end)
+    shown = {}
+    for index = 1, #sectors - out do
+      shown[index] = order[index].s
+    end
+  end
+  local each = present > 0 and math.floor((UI.MAP_POINTS - #shown) / present) or 0
+  local ring = each >= 10
+  return shown, out, math.max(4, math.min(16, each - (ring and 3 or 2))), ring, here
+end
+
+-- The part of the galaxy the map shows, for a picture of this shape: x and y from, to, and pixels a unit.
+function UI.map_frame(sectors, spacing, width, height)
+  local x1, x2, y1, y2
+  for _, s in ipairs(sectors) do
+    x1, x2 = math.min(x1 or s.x, s.x), math.max(x2 or s.x, s.x)
+    y1, y2 = math.min(y1 or s.y, s.y), math.max(y2 or s.y, s.y)
+  end
+  local pad = spacing * 1.2
+  x1, x2, y1, y2 = x1 - pad, x2 + pad, y1 - pad, y2 + pad
+  local scale = math.min(width / (x2 - x1), height / (y2 - y1))
+  local spare_x, spare_y = (width / scale - (x2 - x1)) / 2, (height / scale - (y2 - y1)) / 2
+  return x1 - spare_x, x2 + spare_x, y1 - spare_y, y2 + spare_y, scale
+end
+
+function UI.map_color(info, slot)
+  local c = slot > 0 and type(info.color) == 'function' and UI.called(function() return info.color(slot) end) or nil
+  return type(c) == 'table' and tonumber(c.r) and {r = c.r, g = c.g, b = c.b, a = 100} or UI.MAP_OPEN
+end
+
+-- A sector is drawn in a darker shade of its player's colour: the bubble and the mark in the colour itself stand out on it.
+function UI.map_dark(c)
+  return {r = math.floor(c.r * 0.5), g = math.floor(c.g * 0.5), b = math.floor(c.b * 0.5), a = 100}
+end
+
+function UI.map_tip(info, s, step, hz)
+  local who = 'Every PC works it out'
+  if s.slot > 0 then
+    who = UI.map_player(info, s.slot) .. "'s PC works it out"
+  end
+  local minutes = tonumber(s.since) and step and math.floor((step - s.since) / hz / 60)
+  return (s.name or 'A sector you have not found') .. ': ' .. who
+    .. (minutes and minutes >= 1 and ', for ' .. minutes .. (minutes == 1 and ' minute' or ' minutes') or '')
+    .. (s.opening and ', being handed over' or '')
+end
+function UI.map_player(info, slot)
+  for index, player in ipairs(type(info.lobby) == 'table' and type(info.lobby.players) == 'table' and info.lobby.players or {}) do
+    if (tonumber(player.slot) or index) == slot and UI.plain_name(player.name) ~= '' then
+      return UI.plain_name(player.name)
+    end
+  end
+  return 'Player ' .. slot
+end
+
+function UI.map_graph(row, info, map, width, height)
+  local x1, x2, y1, y2, scale = UI.map_frame(map.sectors, map.spacing, width, height)
+  local graph = row[1]:createGraph({width = width, height = height, scaling = false})
+  local clear = {r = 0, g = 0, b = 0, a = 0}
+  graph:setXAxis({startvalue = x1, endvalue = x2, granularity = x2 - x1, offset = 0, grid = false, color = clear, gridcolor = clear})
+  graph:setYAxis({startvalue = y1, endvalue = y2, granularity = y2 - y1, offset = 0, grid = false, color = clear, gridcolor = clear})
+  local size = math.max(6, math.floor(map.spacing * scale * 0.82))
+  local players = tonumber(info.clients) or 0
+  local shown, left_out, sides, ring, where = UI.map_share(map.sectors, players)
+  for slot = 0, players do
+    local record
+    for _, s in ipairs(shown) do
+      if s.slot == slot then
+        record = record or graph:addDataRecord({markertype = UI.MAP_MARKER, markersize = size, markercolor = UI.map_dark(UI.map_color(info, slot))})
+        record:addData(s.x, s.y, nil, UI.map_tip(info, s, map.step, map.hz))
+      end
+    end
+  end
+  for slot = 1, players do   -- the bubbles, and where each player is
+    local near, here = {}, where[slot]
+    for _, s in ipairs(map.sectors) do
+      if UI.slot_bit(s.near, slot) then near[#near + 1] = s end
+    end
+    local color = UI.map_color(info, slot)
+    if #near > 0 then
+      local line = graph:addDataRecord({linetype = 'normal', linewidth = 4, linecolor = color, mouseOverText = UI.map_player(info, slot)})
+      for _, p in ipairs(UI.map_hull(near, map.spacing * (0.62 + 0.05 * slot), sides)) do   -- two bubbles on the same sectors stay apart
+        line:addData(p.x, p.y)
+      end
+    end
+    if here then
+      local beside = 0
+      for other = 1, slot - 1 do
+        beside = beside + (UI.slot_bit(here.here, other) and 1 or 0)
+      end
+      local x = here.x + beside * map.spacing * 0.3
+      local tip = UI.map_player(info, slot) .. (here.name and ', in ' .. here.name or '')
+      local marks = ring and {{0.66, {r = 8, g = 14, b = 20, a = 100}}, {0.44, color}} or {{0.5, color}}
+      for _, mark in ipairs(marks) do
+        graph:addDataRecord({markertype = 'diamond',   -- (X4 draws its 'circle' stretched, as a blob: seen 1 Jan 2027)
+          markersize = math.max(5, math.floor(size * mark[1])), markercolor = mark[2]})
+          :addData(x, here.y, nil, tip)
+      end
+    end
+  end
+  return graph, left_out
+end
+UI.MAP_MARKER = 'square'
+
+function UI.map_view(head, info)
+  local options, frame = info.options, info.options.optionsFrame
+  local y, width = UI.wide(options, frame, head, UI.GAME_TITLES.map)
+  local geometry = options.table
+  local foot = UI.body_table(frame, 6, geometry.x, y, width, geometry.height, 3)
+  UI.back_foot(info)(foot)
+  foot.properties.y = geometry.y + geometry.height - foot:getVisibleHeight()
+  local map, why = nil, nil
+  if type(info.map) == 'function' then
+    local ok
+    ok, map, why = pcall(info.map)
+    if not ok then
+      map, why = nil, nil
+    end
+  end
+  if not map then
+    local body = UI.body_table(frame, 5, geometry.x, y, width, geometry.height, 2)
+    UI.text(body:addRow(false, {}), 1, 5, why == 'wait' and UI.MAP_WAIT or UI.MAP_OFF, 'body')
+    UI.chain(head, foot)
+    UI.drawn_tables = {{'foot', foot}}
+    return
+  end
+  local gap = Helper.scaleX(20)
+  local side = math.floor(width * 0.31)
+  local wide, high = width - side - gap, foot.properties.y - y - 2 * Helper.borderSize
+  local left = UI.body_table(frame, 1, geometry.x, y, wide, high, 0)
+  local _, left_out = UI.map_graph(left:addRow(false, {}), info, map, wide, high)
+  local right = UI.body_table(frame, 4, geometry.x + wide + gap, y, side, high, 2)
+  right:setColWidthPercent(1, 8)
+  right:setColWidthPercent(3, 27)
+  right:setColWidthPercent(4, 23)
+  UI.section(right, 4, 'Players', nil, 1)
+  UI.line(right, 4, 1)
+  local counts, here = {}, {}
+  for _, s in ipairs(map.sectors) do
+    counts[s.slot] = (counts[s.slot] or 0) + 1
+    for slot = 1, tonumber(info.clients) or 0 do
+      if UI.slot_bit(s.here, slot) then here[slot] = s end
+    end
+  end
+  for slot = 1, tonumber(info.clients) or 0 do
+    local row = right:addRow(false, {})
+    UI.square(row, 1, UI.map_color(info, slot))
+    UI.text(row, 2, 1, UI.map_player(info, slot), slot == info.slot and 'strong' or 'label')
+    UI.text(row, 3, 1, (counts[slot] or 0) .. ' sectors', 'label', {halign = 'right'})
+    UI.text(row, 4, 1, function()
+      local ms = type(info.step_ms) == 'function' and UI.called(function() return info.step_ms(slot) end)
+      return ms and ms .. ' ms' or ''
+    end, 'label', {halign = 'right', color = 'text_lowlight'}, 'What this PC works on one step, waiting not counted')
+    if here[slot] and here[slot].name then
+      UI.text(right:addRow(false, {}), 2, 3, 'in ' .. here[slot].name, 'info')
+    end
+  end
+  local row = right:addRow(false, {})
+  UI.square(row, 1, UI.MAP_OPEN)
+  UI.text(row, 2, 1, 'Every PC', 'label', {color = 'text_lowlight'}, 'Every PC works these sectors out itself')
+  UI.text(row, 3, 1, (counts[0] or 0) .. ' sectors', 'label', {halign = 'right'})
+  right:addEmptyRow(UI.SECTION / 2)
+  UI.text(right:addRow(false, {}), 1, 4, "A line round some sectors is a player's bubble: their sector and one jump around it. The diamond is where they are.", 'info')
+  UI.text(right:addRow(false, {}), 1, 4, UI.MAP_WORDS, 'info')
+  if left_out > 0 then
+    UI.text(right:addRow(false, {}), 1, 4, left_out .. ' sectors far from every player are not drawn.', 'info')
+  end
+  UI.chain(head, foot)
+  UI.drawn_tables = {{'foot', foot}}
+end
+
+-- Send report: a few words, the button, what became of it; the one switch for what goes out by itself.
+function UI.report_view(head, info)
+  local state = type(info.lobby) == 'table' and info.lobby or {}
+  local body = UI.game_tables(head, info, UI.GAME_TITLES.report, UI.back_foot(info))
+  local why = type(state.trouble) == 'table' and state.trouble.kind == 'desync' and 'desync' or 'session'
+  local r = info.report
+  UI.report_section(body, 5, 1, {state = state, why = why, send = r.send, note = r.note, set_note = r.set_note, typing = r.typing})
+end
+
+function UI.session_page(ftable, info)
+  if type(info.ended) == 'table' then
+    return ended_view(ftable, info, 5)
+  end
+  local view = UI.GAME_TITLES[info.view] and info.view or 'game'
+  UI.drawn_tables = nil
+  UI[view .. '_view'](ftable, info)
+  if UI.drawn_tables then
+    UI.give_focus(info.options.optionsFrame, view, UI.drawn_tables, info.options)
+  end
 end
 
 if lobby_config.session then   -- after the load: the session is on, no menu
@@ -1436,7 +1860,7 @@ local MAX_STARTS_SHOWN = 20               -- the Start dropdown's options at mos
 -- form: what the player chose or typed on the page; it outlives redraws (X4 draws the page anew for every state).
 -- form.start: the start chosen in the Start dropdown (a gamestart id of state.host_starts); nil: the state's default.
 local form = {public = false, players = MIN_PLAYERS, open = 0, name = '', code = '', start = nil, company = 'shared',
-  seta = 'all', relations = 'friendly', report_note = '', report_names = false, saves = {},
+  seta = 'all', relations = 'friendly', report_note = '', saves = {},
   selected_save_game = nil, save_options_open = false,
   join_start = '', join_fresh = false}
 
@@ -1473,18 +1897,44 @@ local lobby = {
 -- HOST's field seta=<rule> (netplay.parse_host), none for 'all' (the default). Fields of the lobby table: the page's main
 -- chunk is at LuaJIT's 200 locals.
 lobby.SETA_CHOICES = {
-  {id = 'all', text = 'SETA: all players vote', icon = '', displayremoveoption = false},
-  {id = 'majority', text = 'SETA: a majority votes', icon = '', displayremoveoption = false},
-  {id = 'host', text = 'SETA: the host decides', icon = '', displayremoveoption = false},
-  {id = 'off', text = 'SETA off', icon = '', displayremoveoption = false},
+  {id = 'all', text = 'All players vote', icon = '', displayremoveoption = false},
+  {id = 'majority', text = 'A majority votes', icon = '', displayremoveoption = false},
+  {id = 'host', text = 'The host decides', icon = '', displayremoveoption = false},
+  {id = 'off', text = 'Off', icon = '', displayremoveoption = false},
 }
 lobby.SETA_RULE_IDS = {all = true, majority = true, host = true, off = true}
+-- The Host menu's Autosave, for a new game and for one that goes on (autosavechoice.py): state.autosave = {minutes} is the
+-- host's last choice for a new game (20 without one), a saved game's own stands in its row (game.autosave). HOST's and
+-- CONTINUE's field autosave=<off|minutes> goes out when the host chose another one than that. No state: no row (a native
+-- Linux X4 does not save in a game).
+lobby.AUTOSAVE_TIP = 'The game saves itself on every player\'s PC, all at the same moment, and then plays on. The newest three '
+  .. 'autosaves of a game are kept. It stays as it is set here until the game ends'
+function lobby.autosave_default(game)
+  local state = type(lobby.state.autosave) == 'table' and lobby.state.autosave or nil
+  local minutes = state and (type(game) == 'table' and tonumber(game.autosave) or tonumber(state.minutes))
+  return minutes and (minutes > 0 and 'm' .. string.format('%d', minutes) or 'off') or nil
+end
+function lobby.autosave_key(game)
+  return type(game) == 'table' and tostring(game.game or game.id) or 'new'
+end
+function lobby.autosave_of(game)
+  local default = lobby.autosave_default(game)
+  return default and ((form.autosave or {})[lobby.autosave_key(game)] or default)
+end
+function lobby.choose_autosave(game, id)
+  form.autosave = form.autosave or {}
+  form.autosave[lobby.autosave_key(game)] = id
+end
+function lobby.autosave_field(game)
+  local id, was = lobby.autosave_of(game), lobby.autosave_default(game)
+  return id and id ~= was and ('|autosave=' .. id:gsub('^m', '')) or ''
+end
 -- The form's Relations (own companies only): how the players' companies stand to each other at the start; HOST's field
 -- relations=<word> (netplay.parse_host), none for 'friendly' (the default, split companies D1).
 lobby.RELATION_CHOICES = {
-  {id = 'friendly', text = 'Companies friendly', icon = '', displayremoveoption = false},
-  {id = 'neutral', text = 'Companies neutral', icon = '', displayremoveoption = false},
-  {id = 'hostile', text = 'Companies hostile', icon = '', displayremoveoption = false},
+  {id = 'friendly', text = 'Friendly', icon = '', displayremoveoption = false},
+  {id = 'neutral', text = 'Neutral', icon = '', displayremoveoption = false},
+  {id = 'hostile', text = 'Hostile', icon = '', displayremoveoption = false},
 }
 lobby.RELATION_IDS = {friendly = true, neutral = true, hostile = true}
 lobby.RELATION_TIP = 'Own companies: how the players\' companies stand to each other at the start (friendly: allies; '
@@ -1508,7 +1958,7 @@ lobby.CARD_RULE_TIP = 'Players may bring their own start from X4\'s Custom Game 
 lobby.MY_CARD_TIP = 'A start you saved with Save (Export) inside X4\'s Custom Game Editor: pick that saved name to '
   .. 'bring its ship, money and place when the host allows own starts'
 lobby.NO_CARDS_HINT = 'No custom starts found: open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
-lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts below, and pick that saved name.'
+lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts under More settings, and pick that saved name.'
 lobby.SHARED_START = 'One shared company: its relations, research and blueprints stay as they are'
 function lobby.shared_start_line()   -- beside a joiner's own start: what it does not bring (nil: a company each, or not known)
   local game = lobby.state and lobby.state.game
@@ -1695,7 +2145,7 @@ function lobby.card_mismatch_warning(start_override)
       return "Your selected custom start is Creative: set Own starts to 'budgeted and creative' to use it."
     end
     if rule == 'off' then
-      return 'Own starts is Off: enable Own starts below to use your selected custom start.'
+      return 'Own starts is Off: enable Own starts under More settings to use your selected custom start.'
     end
     local cost = tonumber(chosen_item.value) or tonumber(chosen_item.money) or 0
     if budget > 0 and cost > budget then
@@ -1711,8 +2161,8 @@ end
 -- when it differs from the default (netkit.P2P_DEFAULT, the same): the session's own settings carry it to every player.
 lobby.P2P_DEFAULT = 'off'
 lobby.P2P_CHOICES = {
-  {id = 'on', text = 'Direct connections between players: on', icon = '', displayremoveoption = false},
-  {id = 'off', text = 'Direct connections between players: off', icon = '', displayremoveoption = false},
+  {id = 'on', text = 'On', icon = '', displayremoveoption = false},
+  {id = 'off', text = 'Off', icon = '', displayremoveoption = false},
 }
 lobby.P2P_IDS = {on = true, off = true}
 lobby.P2P_TIP = 'On: each player\'s moves also go straight to the other players, so the game waits less for the slowest path. '
@@ -1770,8 +2220,8 @@ lobby.JOINING_LINES = {
     .. 'third player on everybody reloads, as with the safe way.',
 }
 lobby.JOINING_EVERY = 'Experimental. You play on while a friend loads; their game can differ from yours, until a Resync.'
-lobby.JOINING_TIP = 'For friends who come while the game runs. Safe: the game is saved and everybody loads it, with the friend '
-  .. 'in it, as at a Resync. Fast: only the friend loads. For the games you host or continue; it is remembered.'
+lobby.JOINING_TIP = 'For friends who come while the game runs (Hotjoin). Safe: the game is saved and everybody loads it, with the '
+  .. 'friend in it. Fast: only the friend loads. For the games you host or continue; it is remembered.'
 function lobby.joining_view()   -- nil, or the way ('safe' / 'fast'), its line, whether the page may change it
   local view = type(lobby.state) == 'table' and type(lobby.state.join_way) == 'table' and lobby.state.join_way or nil
   if not view or not lobby.JOINING_LINES[view.way] then
@@ -1785,7 +2235,7 @@ function lobby.friend_alone()   -- whether a friend can come into the running ga
   return (lobby.joining_view()) == 'fast'
 end
 function lobby.later_tip()   -- the drop-in slots' tip, while there are such
-  return lobby.friend_alone() and 'More players who join while the game runs (it plays on the X4 Online server)'
+  return lobby.friend_alone() and 'More players who join while the game runs (it plays on the lobby server)'
     or 'Places for players who come while the game runs: it is then saved and loaded again for everybody, with them in it'
 end
 function lobby.joining_request(choice)   -- the request of a choice, nil for none (sent as loading_request's)
@@ -1854,7 +2304,7 @@ function log_place()
   if type(where) == 'string' and where ~= '' then
     return where
   end
-  return 'helper.log in the X4 Online folder (%LOCALAPPDATA%\\X4 Online\\repo\\.local)'
+  return "helper.log in the mod's folder (%LOCALAPPDATA%\\X4 Online\\repo\\.local)"
 end
 lobby.log_place = log_place
 
@@ -1867,9 +2317,9 @@ local function unsent(text, why)
   local state = lobby.state
   lobby.state = {stamp = state.stamp, phase = 'error', log = state.log, host_starts = state.host_starts,
     steam_play = state.steam_play, x4_copy = state.x4_copy, shop = state.shop, lines = {
-      "X4 Online's helper did not get the request (" .. kind .. '):',
+      "The mod's helper did not get the request (" .. kind .. '):',
       tostring(why):sub(1, 150),
-      'Try again. If it happens again, close X4, start "X4 Online" from its shortcut and press Send report here.'}}
+      'Try again. If it happens again, close X4, start "' .. UI.NAME .. '" from its shortcut and press Send report here.'}}
   lobby.redraw_next = true
 end
 lobby.unsent = unsent
@@ -2011,11 +2461,6 @@ end
 -- The Problem report section's functions on this page (UI.report_section): the request goes as every other one.
 local function report_info(why)
   return {state = lobby.state, why = why, send = request,
-    names = function() return form.report_names end,
-    set_names = function(on)
-      form.report_names = on and true or false
-      lobby.redraw_next = true
-    end,
     note = function() return form.report_note end,
     set_note = function(text) form.report_note = tostring(text or '') end,
     typing = function(on)
@@ -2111,7 +2556,7 @@ end
 
 local function page_open()
   local options = lobby.options
-  return options ~= nil and options.currentOption == PAGE
+  return options ~= nil and lobby.PAGES ~= nil and lobby.PAGES[options.currentOption] ~= nil
 end
 
 -- The page keeps its place when it is drawn again. X4's refresh keeps the place of its own table, the page's head, alone;
@@ -2157,7 +2602,17 @@ local function redraw()
     lobby.stale = true
     return
   end
+  if lobby.native.window_open() then   -- Join with code over the page: it alone is drawn again, until the join is under way
+    if free() or phase() == 'idle' or phase() == 'browsing' then
+      lobby.under_window = true
+      pcall(lobby.native.draw_join)
+      return
+    end
+    lobby.native.close_window()
+  end
+  lobby.under_window = nil
   local ok = pcall(lobby.note_places)
+  pcall(UI.note_focus)
   lobby.redrawing = ok
   pcall(options.refresh)
   lobby.redrawing = false
@@ -2411,7 +2866,7 @@ local function game_line(game)
     parts[#parts + 1] = players .. '/' .. (max or '?')
   end
   if game.state then
-    parts[#parts + 1] = GAME_STATE_NAMES[game.state] or field(game.state, 20)
+    parts[#parts + 1] = type(game.runs) == 'table' and 'running' or GAME_STATE_NAMES[game.state] or field(game.state, 20)
   end
   local start = game_start_name(game.start)
   if start then
@@ -2531,7 +2986,7 @@ local function host()
   local relations = (form.company == 'own' and form.relations ~= 'friendly' and lobby.RELATION_IDS[form.relations])
     and ('|relations=' .. form.relations) or ''   -- friendly (the default) or shared: no field
   request('HOST|' .. public .. '|' .. players .. '|' .. name .. (start and ('|' .. start.id) or '') .. company .. seta
-    .. relations .. lobby.others_field(start) .. lobby.slots_field() .. lobby.p2p_field())
+    .. relations .. lobby.others_field(start) .. lobby.slots_field() .. lobby.p2p_field() .. lobby.autosave_field())
 end
 
 lobby.join_suffix = join_suffix
@@ -2894,7 +3349,7 @@ function lobby.version_text()
   end
   local rel = st and type(st.release) == 'string' and st.release or ''
   if rel ~= '' then
-    return 'X4 Online (' .. rel:sub(1, 12) .. ')'
+    return 'Version ' .. rel:sub(1, 12)
   end
   return nil
 end
@@ -2908,9 +3363,9 @@ function lobby.version_card_title(uc)
     local cur = uc.current:gsub('^[vV]', '')
     if uc.channel == 'experimental' then
       local clean = cur:gsub('[%-%.][Ee][Xx][Pp][Ee][Rr][Ii][Mm][Ee][Nn][Tt][Aa][Ll]$', '')
-      return 'X4 Online v' .. clean .. ' (Experimental)'
+      return 'Version ' .. clean .. ' (Experimental)'
     end
-    return 'X4 Online v' .. cur
+    return 'Version ' .. cur
   end
   return lobby.version_text()
 end
@@ -2929,7 +3384,7 @@ function lobby.update_rows(rows)
   if status == 'update_available' then
     local label = latest ~= '' and (title .. ' - New version available: v' .. latest) or (title .. ' - New version available')
     local btn = latest ~= '' and ('Download v' .. latest) or 'Download update'
-    local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url) or 'Open the X4 Online GitHub Releases page in your browser'
+    local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url) or "Open the mod's releases page on GitHub in your browser"
     rows[#rows + 1] = button('x4lan_lobby_update', label, btn, function()
       request('OPENUPDATE')
     end, true, tip)
@@ -2940,7 +3395,7 @@ function lobby.update_rows(rows)
   else
     rows[#rows + 1] = button('x4lan_lobby_checkupdate', title, 'Check for updates', function()
       request('CHECKUPDATE')
-    end, true, 'Check GitHub for a newer release of X4 Online')
+    end, true, 'Check GitHub for a newer release of ' .. UI.NAME)
   end
 end
 function lobby.saves_folder_text()
@@ -3289,7 +3744,7 @@ function SAVES.choose(game, id)
   end
   return false
 end
--- When a save was made: the launcher's "Today 12:08" (savedgames.when_text), else its date.
+-- When a save was made: the launcher's "Today 12:08 PM" (savedgames.when_text), else its date.
 function SAVES.when(save)
   local when = field(save.when, 24)
   return when ~= '' and when or field(save.date, 20)
@@ -3383,7 +3838,7 @@ local function saved_line(game, save)
   end
   local saved = field(save.save, 80)
   local by = field(save.by, 40)
-  parts[#parts + 1] = 'saved ' .. field(save.date, 20) .. (saved ~= '' and (' (' .. saved .. ')') or '')
+  parts[#parts + 1] = 'saved ' .. SAVES.when(save):gsub('^%u%l%l%l', string.lower) .. (saved ~= '' and (' (' .. saved .. ')') or '')
     .. (by ~= '' and (' by ' .. by) or '')
   return table.concat(parts, ' · ')
 end
@@ -3428,7 +3883,8 @@ function SAVES.choices(game, plain)
     if plain then
       choice.text = SAVES.option_left(save, SAVES.PLAIN - #right - 4) .. ' · ' .. right
     else
-      choice.text, choice.text2 = SAVES.option_left(save, SAVES.LINE - #right), right
+      choice.text2 = SAVES.when(save)   -- its players and the time played stand in the line under the dropdown
+      choice.text = SAVES.shortened(SAVES.kind_name(save), SAVES.LINE - 14 - #choice.text2)
     end
     choices[#choices + 1] = choice
   end
@@ -3457,7 +3913,7 @@ SAVES.ADD = {OWN_START = 'own',
   RELOAD_TIP = 'At the start: the new players load the game with everyone. While the game runs: they come later with the '
     .. 'code; the game is then saved and loaded again for everybody, with them in it',
   JOIN_TIP = 'At the start: the new players load the game with everyone. While the game runs: they join later with the '
-    .. 'code; the game plays on the X4 Online server, the host must be player 1 of this save and every returning player '
+    .. 'code; the game plays on the lobby server, the host must be player 1 of this save and every returning player '
     .. 'must be there at the start',
   SAME = 'same',
   SLOT_TIP = "This new player's own start; 'Same as above' takes the start chosen for every new player",
@@ -3873,6 +4329,7 @@ local function continue_game(game, save)
   local slot = SAVES.play_as(game)   -- the host's "Play as" (9 Dec): CONTINUE's slot=K
   local text = 'CONTINUE|' .. (form.public and '1' or '0') .. '|' .. id .. '|' .. name .. SAVES.ADD.fields(game)
     .. (slot and ('|slot=' .. slot) or '') .. (save == SAVES.chosen(game) and SAVES.MODS.fields(game) or '')
+    .. lobby.autosave_field(game)
   if request(text) ~= false and lobby.taken and lobby.taken.text == text then
     lobby.taken.game = game   -- its row's button says 'Preparing...' (lobby.taken_label)
   end
@@ -3985,14 +4442,14 @@ local function continue_rows(rows)
   end
   rows[#rows + 1] = button('x4lan_lobby_opensaves', 'Saved games', 'Open saves folder', function()
     request('OPENSAVES')
-  end, true, 'Open the folder where X4 Online keeps your multiplayer saves')
+  end, true, 'Open the folder where ' .. UI.NAME .. ' keeps your multiplayer saves')
   rows[#rows + 1] = button('x4lan_lobby_changesaves', 'Save location', 'Change saves folder ...', function()
     request('CHANGESAVESDIR')
-  end, free, 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)')
+  end, free, 'Choose a folder on another drive for your multiplayer saves (moves existing saves automatically)')
   if type(lobby.state) == 'table' and lobby.state.saves_folder_custom == true then
     rows[#rows + 1] = button('x4lan_lobby_resetsaves', 'Save location', 'Reset to default folder', function()
       request('RESETSAVESDIR')
-    end, free, 'Switch back to the default X4 Online saves folder')
+    end, free, 'Switch back to the default saves folder')
   end
 end
 
@@ -4051,6 +4508,12 @@ local function host_rows(rows)
     value = function() return lobby.RELATION_CHOICES, form.relations end,
     callback = function(_, choice) if lobby.RELATION_IDS[choice] then form.relations = choice end end,
     selectable = function() return free() and form.company == 'own' end, mouseOverText = lobby.RELATION_TIP}
+  if lobby.autosave_of() then
+    rows[#rows + 1] = {id = 'x4lan_lobby_autosave', name = 'Autosave', valuetype = 'dropdown',
+      value = function() return UI.AUTOSAVE_CHOICES, lobby.autosave_of() end,
+      callback = function(_, choice) lobby.choose_autosave(nil, choice) end,
+      mouseOverText = lobby.AUTOSAVE_TIP, selectable = free}
+  end
   rows[#rows + 1] = {id = 'x4lan_lobby_seta', name = 'SETA', valuetype = 'dropdown',
     value = function() return lobby.SETA_CHOICES, form.seta end,
     callback = function(_, choice) if lobby.SETA_RULE_IDS[choice] then form.seta = choice end end,
@@ -4205,13 +4668,32 @@ local function list_rows(rows)
       request('FIREWALL')
     end
     rows[#rows + 1] = button('x4lan_lobby_lan_firewall', 'Windows Firewall may hide LAN games', 'Allow', allow, free,
-      'Ask Windows to let X4 Online hear LAN games and take direct connections (Windows asks for permission)')
+      'Ask Windows to let ' .. UI.NAME .. ' hear LAN games and take direct connections (Windows asks for permission)')
   end
+end
+
+function lobby.code_note()
+  return UI.code_note(lobby.state)
+end
+-- What the host has to know of this lobby (state.notice = {level, text}, nethost.host_notice): a line that changes its address
+-- all the time, a Move that did not happen, a save that could not be continued. Until 1 Jan 2027 no page drew it.
+function lobby.host_warning()
+  local said = lobby.state.notice
+  return type(said) == 'table' and type(said.text) == 'string' and said.text ~= '' and said.text or nil
 end
 
 -- The game being made or joined: its code, the connection, the players, Start (the host).
 local function game_rows(rows)
   local state = lobby.state
+  if lobby.code_note() then
+    rows[#rows + 1] = info('x4lan_lobby_codenote', lobby.code_note().text)
+    if type(lobby.code_note().hint) == 'string' then
+      rows[#rows + 1] = info('x4lan_lobby_codehint', lobby.code_note().hint)
+    end
+  end
+  if lobby.host_warning() then
+    rows[#rows + 1] = info('x4lan_lobby_hostwarning', lobby.host_warning())
+  end
   local code = type(state.code) == 'string' and state.code ~= '' and state.code or nil
   if code or state.invite then
     local name = code and ('Join code: ' .. field(code, MAX_NAME_BYTES)) or 'Copy the invite code again'
@@ -4429,7 +4911,7 @@ end
 -- X4 from GOG (state.shop 'gog', shop.py): no switch, for Steam's Play has nothing to do with it (steam.on is not there).
 -- A PC with both shops' X4 (state.x4_copy: now, next): which of them X4 Online plays, from its next start on.
 UI.SHOP_NAMES = {steam = 'Steam', gog = 'GOG'}
-UI.COPY_TIP = 'This PC has X4 from Steam and from GOG: both play X4 Online with everybody. X4 Online starts the one you choose here'
+UI.COPY_TIP = 'This PC has X4 from Steam and from GOG: both play with everybody. ' .. UI.NAME .. ' starts the one you choose here'
 function UI.copy_view()
   local copy = type(lobby.state.x4_copy) == 'table' and lobby.state.x4_copy or nil
   local now, next_one = copy and UI.SHOP_NAMES[copy.now], copy and UI.SHOP_NAMES[copy.next]
@@ -4437,7 +4919,7 @@ function UI.copy_view()
     return nil
   end
   local other = copy.next == 'gog' and 'steam' or 'gog'
-  return {text = 'X4 Online plays your X4 from ' .. next_one .. (now ~= next_one and ' from its next start on' or ''),
+  return {text = (now == next_one and 'Plays your X4 from ' or 'Next start: your X4 from ') .. next_one,
     button = 'Use X4 from ' .. UI.SHOP_NAMES[other], request = 'X4COPY|' .. other}
 end
 
@@ -4471,7 +4953,7 @@ local function steam_rows(rows)
         request('STEAMPLAY|' .. (on and '0' or '1'))
       end
     end
-    rows[#rows + 1] = button('x4lan_lobby_steamplay', "Steam's Play starts X4 Online", on and 'On' or 'Off', toggle, free,
+    rows[#rows + 1] = button('x4lan_lobby_steamplay', "Steam's Play starts " .. UI.NAME, on and 'On' or 'Off', toggle, free,
       'On: Play in Steam opens X4 here, in its multiplayer profile (Single-player is one click away). Off: Steam starts X4 as before')
     if steam.pending == true then
       rows[#rows + 1] = info('x4lan_lobby_steampending', 'This takes effect once Steam is closed.')
@@ -4551,31 +5033,14 @@ local function report_rows(rows, why)
   rows[#rows + 1] = header('Problem report')
   local auto = type(lobby.state.report_auto) == 'table' and lobby.state.report_auto or nil
   if auto and auto.notice then
-    rows[#rows + 1] = button('x4lan_report_notice', tostring(auto.text or 'X4 Online sends its game logs after each game and after autosaves.'),
+    rows[#rows + 1] = button('x4lan_report_notice', tostring(auto.text or UI.NAME .. ' sends its game logs after each game and after autosaves.'),
       'OK', function()
         request('REPORTNOTICE')
-      end, true, UI.AUTO_TIP)
+      end, true, UI.SEND_TIP)
   end
-  if auto then
-    rows[#rows + 1] = button('x4lan_report_auto', 'Send logs automatically', auto.on and 'On' or 'Off', function()
-      request('AUTOREPORT|' .. (auto.on and '0' or '1'))
-    end, true, UI.AUTO_TIP)
-  end
-  local rname = type(lobby.state.report_name) == 'table' and lobby.state.report_name or nil
-  if rname then
-    local tip = UI.REPORT_NAME_TIP
-    if type(rname.name) == 'string' and rname.name ~= '' then
-      tip = tip .. ' Current name: ' .. rname.name .. '.'
-    end
-    rows[#rows + 1] = button('x4lan_report_username', 'Include username in reports', rname.on and 'On' or 'Off', function()
-      request('REPORTNAME|' .. (rname.on and '0' or '1'))
-    end, true, tip)
-  end
-  local save = type(lobby.state.report_save) == 'table' and lobby.state.report_save or nil
-  if save then
-    rows[#rows + 1] = button('x4lan_report_save', 'Send save & inputs for replay tests', save.on and 'On' or 'Off', function()
-      request('SAVEREPORT|' .. (save.on and '0' or '1'))
-    end, true, UI.SAVE_TIP)
+  local value, _, tip, _, press = UI.send_switch(lobby.state)
+  if value then
+    rows[#rows + 1] = button('x4lan_report_all', UI.SEND_LABEL, value, function() request(press) end, true, tip)
   end
   for _, item in ipairs(UI.host_report_rows(lobby.state)) do
     if item.kind == 'text' then
@@ -4596,15 +5061,10 @@ local function report_rows(rows, why)
     fallback = info('x4lan_report_note', 'Send report without a note here (typing is not available)')}
   local report = UI.report_now(lobby.state)
   local busy = report and report.state == 'sending'
-  rows[#rows + 1] = button('x4lan_report_names', 'Chat names in the report', form.report_names and 'Included' or 'Left out',
-    function()
-      form.report_names = not form.report_names
-      lobby.redraw_next = true
-    end, true, 'Whether the players\' chat (their names and lines) goes into the report')
   rows[#rows + 1] = button('x4lan_report_send', 'Send a problem report', busy and 'Sending...' or 'Send', function()
     local now_shown = UI.report_now(lobby.state)
     if not (now_shown and now_shown.state == 'sending') then
-      request(UI.report_request(form.report_names, why, form.report_note))
+      request(UI.report_request(false, why, form.report_note))
     end
   end, not busy, UI.REPORT_TIP)
   local title, text, _, code = UI.report_words(report)
@@ -4753,6 +5213,30 @@ local function netplay_rows(rows)
       'X4 closes at once and comes back in its multiplayer profile')
     rows[#rows + 1] = button('x4lan_lobby_cancel', 'Cancel', 'Cancel', function() lobby.restart_cancel() end, true,
       'No restart: back to the Multiplayer page')
+  elseif lobby.mods_ask() and current ~= 'error' then   -- the host's mods: the same list and the same one press (native.mods_view)
+    local ask = lobby.mods_ask()
+    lobby.ask_note_shown(ask)
+    local mods, marked, fetched = lobby.ask_list(ask)
+    rows[#rows + 1] = info('x4lan_lobby_modstitle', lobby.MODS_TITLE)
+    for index, mod in ipairs(mods) do
+      rows[#rows + 1] = info('x4lan_lobby_mod' .. index, (lobby.ask_marked(mod) and '! ' or '') .. field(mod.name, 60) .. ' ' .. field(mod.version, 24)
+        .. ', ' .. lobby.ask_from(mod))
+    end
+    if lobby.ask_cannot(ask) then
+      rows[#rows + 1] = info('x4lan_lobby_modscannot', lobby.ask_cannot(ask))
+    end
+    if ask.busy ~= true then
+      if fetched then
+        rows[#rows + 1] = info('x4lan_lobby_modskept', lobby.MODS_KEPT)
+      end
+      if marked then
+        rows[#rows + 1] = info('x4lan_lobby_modswarning', lobby.MODS_WARNING)
+      end
+      rows[#rows + 1] = button('x4lan_lobby_modsno', 'No', 'No', function() request('CANCEL') end, true, 'Back to the list of games')
+      if ask.accept == true then
+        rows[#rows + 1] = button('x4lan_lobby_modsaccept', 'Yes, install and join', 'Yes', lobby.ask_press, lobby.ask_ready, lobby.ask_tip(ask))
+      end
+    end
   elseif current ~= 'session' and current ~= 'restart' then
     game_rows(rows)
   end
@@ -4761,12 +5245,12 @@ local function netplay_rows(rows)
       callback = function()
         request('OPENLOG')
       end,
-      mouseOverText = 'Show the X4 Online helper\'s log in Explorer: ' .. log_place()}
+      mouseOverText = "Show the mod's log in Explorer: " .. log_place()}
   end
   if free() then   -- the start and error phases (in the game, the in-session page has its own)
     report_rows(rows, current == 'error' and 'error' or 'manual')
   end
-  if cancellable() then
+  if cancellable() and not (lobby.mods_ask() and lobby.mods_ask().busy ~= true) then   -- (the mods' own No)
     rows[#rows + 1] = cancel_row(cancellable)
   end
 end
@@ -4798,7 +5282,7 @@ lobby.page_rows = page_rows
 local EDIT_TEXT_PROPERTIES, draw_rows   -- set in the block below, read after it
 do   -- drawing: their locals end with the block (the chunk is at LuaJIT's 200 locals)
 local TEXT_PROPERTIES = {font = 'Zekton outlined', fontsize = 10, x = 5, y = 2}   -- the options menu's standard text
-EDIT_TEXT_PROPERTIES = {fontsize = 10, x = 5}
+EDIT_TEXT_PROPERTIES = {fontsize = UI.TEXT, x = 5}
 local EDIT_BOX_HEIGHT = 19                                                         -- the menu's standard text height
 local DEFAULT_COLUMNS = 5                                                          -- the options page's table
 
@@ -4977,34 +5461,13 @@ local function status_row(head, text, color_name)
   return row
 end
 
--- Where the body starts: right under the head as it is now.
-local function body_y(head)
-  return head.properties.y + head:getVisibleHeight() + Helper.borderSize
-end
-
--- A table of the page's own in X4's frame, with the option menu's button, dropdown and edit box sizes.
-local function body_table(frame, cols, x, y, width, height, tab_order)
-  local ftable = frame:addTable(cols, {tabOrder = tab_order, x = x, y = y, width = width, maxVisibleHeight = height})
-  for _, kind in ipairs({'button', 'dropdown'}) do
-    ftable:setDefaultCellProperties(kind, {height = UI.ROW})
-    ftable:setDefaultComplexCellProperties(kind, 'text', {x = 5, fontsize = 10})
-  end
-  return ftable
-end
-
--- The frame as wide as X4's list pages (Load, Extensions), for the views with tables side by side.
-local function widen(options, frame)
-  local wide = tonumber(options.widthExtraWide)
-  if wide and tonumber(frame.properties.width) and frame.properties.width < wide then
-    frame.properties.width = wide
-  end
-end
+local body_y, body_table, widen = UI.body_y, UI.body_table, UI.widen
 
 -- An edit box in a cell, as edit_row's: typing holds a redraw back, Enter confirms (a click elsewhere does not).
 function native.edit(cell, id, spec)
-  local box = cell:createEditBox({height = UI.ROW, description = spec.name, defaultText = spec.hint, maxChars = spec.max,
-    active = free()})
-  box:setText(tostring(spec.get() or ''), EDIT_TEXT_PROPERTIES)
+  local box = cell:createEditBox({height = spec.big and native.BIG or UI.ROW, description = spec.name, defaultText = spec.hint,
+    maxChars = spec.max, active = free()})
+  box:setText(tostring(spec.get() or ''), spec.big and {fontsize = 18, x = 10, font = UI.FONT_CODE} or EDIT_TEXT_PROPERTIES)
   if spec.tip then
     cell.properties.mouseOverText = spec.tip
   end
@@ -5044,7 +5507,7 @@ local REASONS = {
 local function plain(text)
   text = tostring(text or '')
   text = text:gsub('[Tt]he master server', function(match)
-    return match:sub(1, 1) .. 'he X4 Online server'
+    return match:sub(1, 1) .. 'he lobby server'
   end)
   return REASONS[text] or text
 end
@@ -5054,7 +5517,7 @@ native.plain = plain
 -- idle, browsing, starting: the games on the left (X4's list style: columns, groups, Join per row), joining by code,
 -- hosting and Steam on the right.
 
-local OTHER_RELEASE_TIP = 'Made with another release of X4 Online: both players need the same release.'
+local OTHER_RELEASE_TIP = 'Made with another release of ' .. UI.NAME .. ': both players need the same release.'
 
 -- What a listed game shows: its key and request, its columns, and why it cannot be joined (the rows' rules above).
 local function game_facts(game, kind, index)
@@ -5076,6 +5539,13 @@ local function game_facts(game, kind, index)
   end
   if players and left then
     facts.players = facts.players .. ' · ' .. whole(left) .. ' left'
+  end
+  -- a running game and its waiting room are one line of the list: Join leads into the room
+  local runs = type(game.runs) == 'table' and game.runs or nil
+  local playing, waits = runs and tonumber(runs.playing), runs and tonumber(runs.waiting)
+  if playing and waits then
+    facts.players = whole(playing) .. ' playing' .. (waits > 0 and ' · ' .. whole(waits) .. ' waiting' or '')
+      .. (left and ' · ' .. whole(left) .. ' left' or '')
   end
   facts.cap = max and ('Up to ' .. count(whole(max), 'player', 'players') .. (players and (': ' .. whole(players) .. ' here'
     .. (left and (', ' .. count(whole(left), 'slot', 'slots') .. ' left') or '')) or '') .. '.') or nil
@@ -5099,6 +5569,9 @@ local function game_facts(game, kind, index)
     facts.why, facts.tip = 'Full', 'Every player of this game is here.'
   elseif not facts.request then
     facts.why, facts.tip = '-', 'This game cannot be joined from here.'
+  elseif playing and waits then
+    facts.tip = 'This game runs. You wait in its waiting room first, and come in when the game is saved and loaded again for everybody. '
+      .. (facts.cap or '')
   elseif running and free_slots and free_slots > 0 then
     facts.tip = 'A running game: you join it in one of its ' .. count(whole(free_slots), 'free drop-in slot', 'free drop-in slots') .. '.'
   end
@@ -5108,101 +5581,6 @@ local function game_facts(game, kind, index)
   return facts
 end
 native.game_facts = game_facts
-
-local function game_row(list_table, game, kind, index)
-  local facts = game_facts(game, kind, index)
-  local row = list_table:addRow({id = 'x4lan_lobby_' .. kind .. '_' .. facts.key}, {})
-  if facts.warn then
-    UI.icon(row, 1, 'workshop_error', 'icon_warning', facts.tip)
-  end
-  local joinable = facts.why == nil
-  UI.text(row, 2, 1, facts.name, joinable and 'label' or 'inactive', nil, facts.tip)
-  UI.text(row, 3, 1, facts.players, joinable and 'label' or 'inactive')
-  UI.text(row, 4, 1, facts.start, 'label', {color = 'text_lowlight'})
-  UI.text(row, 5, 1, facts.ping and (whole(facts.ping) .. ' ms') or '', 'label',
-    {halign = 'right', color = UI.ping_color(facts.ping)})
-  if joinable then
-    UI.button(row, 6, 1, lobby.taken_label('Join', facts.request), function()
-      if free() then
-        request(facts.request .. join_suffix())
-      end
-    end, free(), 'Join this game', action_error('x4lan_lobby_' .. kind .. '_' .. facts.key))
-  else
-    UI.text(row, 6, 1, facts.why, facts.warn and 'label' or 'inactive', {halign = 'center',
-      color = facts.warn and 'text_warning' or nil}, facts.tip)
-  end
-end
-
--- One group of the games table (Public, On your network): its name and count, its games, or why there are none.
-local function game_group(list_table, title, list, kind, empty)
-  local row = list_table:addRow(false, {})
-  UI.text(row, 2, 5, type(list) == 'table' and (title .. ' (' .. #list .. ')') or title, 'column')
-  if type(list) ~= 'table' then
-    row = list_table:addRow(false, {})
-    UI.text(row, 2, 5, phase() == 'browsing' and moving('Looking for games') or 'Refresh to list the games.', 'inactive')
-    return nil
-  end
-  if #list == 0 then
-    row = list_table:addRow(false, {})
-    UI.text(row, 2, 5, empty, 'inactive')
-    return 0
-  end
-  local shown = 0
-  for index, game in ipairs(list) do
-    if type(game) == 'table' and shown < MAX_LISTED_GAMES then
-      game_row(list_table, game, kind, index)
-      shown = shown + 1
-    end
-  end
-  if #list > shown then
-    row = list_table:addRow(false, {})
-    UI.text(row, 2, 5, 'and ' .. (#list - shown) .. ' more', 'inactive')
-  end
-  return shown
-end
-
-local function browse()
-  if free() then
-    request('BROWSE')
-  end
-end
-
-local function games_table(list_table)
-  local state = lobby.state
-  UI.section(list_table, 6, 'Games', function(row, col)
-    UI.button(row, col, 1, 'Refresh', browse, free(), 'Look for games again: the public games of the X4 Online server '
-      .. 'and the games on your network', action_error('x4lan_lobby_browse'))
-  end, 2)
-  local row = list_table:addRow(false, {})
-  UI.text(row, 2, 1, 'Name', 'column')
-  UI.text(row, 3, 1, 'Players', 'column')
-  UI.text(row, 4, 1, 'Start', 'column')
-  UI.text(row, 5, 1, 'Ping', 'column', {halign = 'right'})
-  local public = game_group(list_table, 'Public', state.games, 'game', 'Nobody is hosting a public game right now.')
-  UI.line(list_table, 6, 2)
-  local lan = game_group(list_table, 'On your network', state.lan, 'lan', 'No games found on your network.')
-  -- what the page showed (as list_rows: the launcher logs what it gave)
-  local lan_count = type(state.lan) == 'table' and #state.lan or -1
-  local drawn_lists = tostring(public or -1) .. '/' .. lan_count .. '/' .. tostring(state.stamp)
-  if drawn_lists ~= lobby.lists_noted then
-    lobby.lists_noted = drawn_lists
-    note('GAMES public=' .. tostring(public or 'none') .. ' lan=' .. (lan_count >= 0 and lan_count or 'none')
-      .. ' phase=' .. tostring(phase()) .. ' stamp=' .. tostring(state.stamp))
-  end
-  if state.firewall == 'blocked' then
-    row = list_table:addRow({id = 'x4lan_lobby_lan_firewall'}, {})
-    UI.icon(row, 1, 'workshop_error', 'icon_warning')
-    UI.text(row, 2, 4, lobby.firewall_text('Windows Firewall may hide games on your network.'), 'warning')
-    UI.button(row, 6, 1, 'Allow', lobby.firewall_ask, free(), 'Ask Windows to let X4 Online hear games on your network and take direct connections (Windows asks first)',
-      action_error('x4lan_lobby_lan_firewall'))
-  end
-end
-
-local function join_clipboard()
-  if free() then
-    request('JOIN' .. join_suffix())
-  end
-end
 
 local VISIBILITY_CHOICES = {
   {id = 'private', text = 'Private', icon = '', displayremoveoption = false},
@@ -5411,15 +5789,33 @@ function lobby.map_rows(rows)
   end
 end
 
-local function forms_table(form_table, width)
-  local cols = 4
-  local state = lobby.state
-  local row
+-- The screens' groups of rows: tables of four columns (the name, then what is chosen), each with its title and a line under it.
+function native.group(form_table, title, right, right_span)
+  if form_table.titled then
+    form_table:addEmptyRow(UI.SECTION / 2)
+  end
+  form_table.titled = true
+  UI.section(form_table, 4, title, right, 1, right_span)
+  UI.line(form_table, 4, 1)
+end
+
+native.COLOR_TIP = 'Your ship, your marks on the map and your lines in the chat, for every player, from the next game on. Automatic: by your place in '
+  .. 'the game. Somebody has it already: the chat says which one you have instead. /color in the chat changes it in a running game'
+native.NAMETAGS_TIP = 'The other players\' names over their ships and beside them on foot, on this PC, from the next game on. /nametags in the chat '
+  .. 'changes it in a running game'
+native.COLOR_CHOICES = {{id = 'automatic', text = 'Automatic', icon = '', displayremoveoption = false}}
+for name in ('lime violet rose mint lavender teal blue raspberry bronze steel sand orchid'):gmatch('%a+') do   -- K.PLAYER_PALETTE's
+  table.insert(native.COLOR_CHOICES, {id = name, text = name:sub(1, 1):upper() .. name:sub(2), icon = '', displayremoveoption = false})
+end
+
+-- Settings of this PC: the name the others see (NAME|<text>), the chat's keys (CHATKEY|<text>), the map in the browser.
+function native.you_rows(form_table)
+  local state, row = lobby.state, nil
   local view = type(state.player_name) == 'table' and state.player_name or nil
   if view then   -- names-1: the name the others see, from Steam or the player's own (NAME|<text>)
     local shown = type(view.name) == 'string' and field(view.name, MAX_NAME_BYTES) or ''
     local from = type(view.from) == 'string' and field(view.from, 80) or ''
-    UI.section(form_table, cols, 'You')
+    native.group(form_table, 'You')
     row = form_table:addRow({id = 'x4lan_lobby_playername'}, {})
     UI.text(row, 1, 1, 'Your name', free() and 'label' or 'inactive', nil, from ~= '' and ('Your name: ' .. from) or nil)
     native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_playername', {name = 'Your name', hint = 'Your name', max = PLAYER_NAME_CHARS,
@@ -5449,6 +5845,18 @@ local function forms_table(form_table, width)
         end,
         tip = CHAT_KEY_TIP .. (kfrom ~= '' and (' (' .. kfrom .. ')') or '')})
     end
+    local look = type(state.look) == 'table' and state.look or nil
+    if look then   -- how this player shows to the others and sees them (chatlook.py: COLOR|<name or empty>, NAMETAGS|<0/1>)
+      row = form_table:addRow({id = 'x4lan_lobby_color'}, {})
+      UI.text(row, 1, 1, 'Your colour', free() and 'label' or 'inactive', nil, native.COLOR_TIP)
+      UI.dropdown(row, 2, 3, native.COLOR_CHOICES, type(look.color) == 'string' and look.color ~= '' and look.color or 'automatic', function(id)
+        request('COLOR|' .. (id == 'automatic' and '' or id))
+      end, free(), native.COLOR_TIP)
+      row = form_table:addRow({id = 'x4lan_lobby_nametags'}, {})
+      UI.text(row, 1, 1, 'Names over ships', free() and 'label' or 'inactive', nil, native.NAMETAGS_TIP)
+      UI.button(row, 2, 3, look.nametags and 'On' or 'Off', function() request('NAMETAGS|' .. (look.nametags and '0' or '1')) end, free(),
+        native.NAMETAGS_TIP, nil, look.nametags and 'text_positive' or nil)
+    end
     local map_on, map_tip, map_asked = lobby.map_view()
     if map_on ~= nil then   -- this player's map of the running game (WEBMAP|0/1, mapchoice.py)
       row = form_table:addRow({id = 'x4lan_lobby_webmap'}, {})
@@ -5456,52 +5864,24 @@ local function forms_table(form_table, width)
       UI.button(row, 2, 3, map_on and 'On' or 'Off', function() request(map_asked) end, free() and map_asked ~= nil, map_tip,
         nil, map_on and 'text_positive' or nil)
     end
-    if lobby.my_cards() then   -- the start this player brings (CARD|<name>, customstarts.py)
-      local choices, current = lobby.my_card_choices()
-      row = form_table:addRow({id = 'x4lan_lobby_mycard'}, {})
-      UI.text(row, 1, 1, 'Your custom start', free() and 'label' or 'inactive', nil, lobby.MY_CARD_TIP)
-      UI.dropdown(row, 2, 3, choices, current, function(id)
-        local text = lobby.choose_card(choices, id)
-        if text then request(text) end
-      end, free(), lobby.MY_CARD_TIP, 'card')
-      if lobby.my_cards().cards ~= false and not lobby.has_saved_custom_starts() then
-        row = form_table:addRow({id = 'x4lan_lobby_mycard_hint'}, {interactive = false})
-        UI.text(row, 1, cols, lobby.NO_CARDS_HINT, 'info')
-      end
-    end
-    form_table:addEmptyRow(UI.SECTION / 2)
-    UI.line(form_table, cols, 1)
   end
-  UI.section(form_table, cols, 'Join with a code')
-  row = form_table:addRow({id = 'x4lan_lobby_code'}, {})
-  native.edit(UI.cell(row, 1, cols), 'x4lan_lobby_code', {name = 'Code or address', hint = 'Join code, invite code or address',
-    max = MAX_CODE_BYTES, get = function() return form.code end, set = function(text) form.code = text end,
-    confirm = join_typed, tip = 'A join code (K7QX-3FNA), an invite code (X4MP-...) or an address (10.0.0.5:47001); Enter joins'})
-  row = form_table:addRow({id = 'x4lan_lobby_joinrow'}, {})
-  UI.button(row, 1, 3, lobby.taken_label('Use the code on my clipboard', 'JOIN'), join_clipboard, free(), 'Copy the code the host sent you, then press this',
-    action_error('x4lan_lobby_join'))
-  UI.button(row, 4, 1, lobby.taken_label('Join', 'JOINCODE'), join_typed, free(), 'Join the game of the code typed above', action_error('x4lan_lobby_joincode'))
-  local jstarts = join_start_choices()
-  if #jstarts > 1 then
-    row = form_table:addRow({id = 'x4lan_lobby_join_start'}, {})
-    UI.text(row, 1, 1, 'Join start', free() and 'label' or 'inactive')
-    UI.dropdown(row, 2, 3, jstarts, form.join_start or '', function(id)
-      form.join_start = tostring(id or '')
-      lobby.redraw_next = true
-    end, free(), "Where you start as a new player of a running game, or when you start fresh (Default uses the host's start)", 'join_start')
+end
+
+-- The Host menu, a new game: its name and its start, with X4's picture of it and what it means for the players.
+function native.autosave_row(form_table, game)
+  local id = lobby.autosave_of(game)
+  if not id then
+    return
   end
-  row = form_table:addRow({id = 'x4lan_lobby_join_fresh'}, {})
-  UI.text(row, 1, 1, 'Rejoin mode', free() and 'label' or 'inactive')
-  UI.button(row, 2, 3, form.join_fresh and 'Start fresh (new ship / start)' or 'Resume existing ship (default)',
-    function()
-      if free() then
-        form.join_fresh = not form.join_fresh
-        lobby.redraw_next = true
-      end
-    end, free(), 'Default resumes your existing ship/progress when rejoining; toggle to start fresh with a new starter ship')
-  form_table:addEmptyRow(UI.SECTION / 2)
-  UI.line(form_table, cols, 1)
-  UI.section(form_table, cols, 'Host a game')
+  local row = form_table:addRow({id = 'x4lan_lobby_autosave'}, {})
+  UI.text(row, 1, 1, 'Autosave', free() and 'label' or 'inactive', nil, lobby.AUTOSAVE_TIP)
+  UI.dropdown(row, 2, 3, UI.AUTOSAVE_CHOICES, id, function(choice) lobby.choose_autosave(game, choice) end, free(),
+    lobby.AUTOSAVE_TIP, 'autosave')
+end
+
+function native.start_rows(form_table, width)
+  local cols, row = 4, nil
+  native.group(form_table, 'The game')
   row = form_table:addRow({id = 'x4lan_lobby_name'}, {})
   UI.text(row, 1, 1, 'Game name', free() and 'label' or 'inactive')
   native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_name', {name = 'Game name', hint = DEFAULT_GAME_NAME, max = MAX_NAME_BYTES,
@@ -5523,6 +5903,7 @@ local function forms_table(form_table, width)
         end
       end
     end, free(), 'The start every player of the game starts in')
+    native.autosave_row(form_table)
     if lobby.others_row_shown() then
       local others_list, others_current = lobby.others_choices()
       row = form_table:addRow({id = 'x4lan_lobby_others'}, {})
@@ -5558,9 +5939,14 @@ local function forms_table(form_table, width)
       row = form_table:addRow({id = 'x4lan_lobby_start_cardwarn'}, {interactive = false})
       UI.text(row, 1, cols, lobby.CARD_BLANK_START_WARNING, 'warning')
     end
+  else
+    native.autosave_row(form_table)
   end
-  lobby.native_mod_rows(form_table)
-  lobby.native_dlc_rows(form_table)
+end
+
+function native.rule_rows(form_table)
+  local row
+  native.group(form_table, 'Companies and rules')
   row = form_table:addRow({id = 'x4lan_lobby_company'}, {})
   UI.text(row, 1, 1, 'Company', free() and 'label' or 'inactive', nil, COMPANY_TIP)
   UI.dropdown(row, 2, 3, COMPANY_CHOICES, form.company, function(id)
@@ -5583,58 +5969,150 @@ local function forms_table(form_table, width)
       form.seta = id
     end
   end, free(), lobby.SETA_TIP)
-  if lobby.my_cards() and lobby.my_cards().cards ~= false then   -- the players' own custom starts: this PC's rules
-    local rule = lobby.card_rule()
-    row = form_table:addRow({id = 'x4lan_lobby_cardrules'}, {})
-    UI.text(row, 1, 1, 'Own starts', free() and 'label' or 'inactive', nil, lobby.CARD_RULE_TIP)
-    UI.dropdown(row, 2, rule == 'off' and 3 or 1, lobby.CARD_RULE_CHOICES, rule, function(id)
-      if lobby.CARD_RULE_IDS[id] then
-        request(lobby.card_rules_request(id, select(2, lobby.card_rule())))
-      end
-    end, free(), lobby.CARD_RULE_TIP, 'rule')
-    if rule ~= 'off' then
-      local budgets, budget = lobby.card_budget_choices()
-      UI.dropdown(row, 3, 2, budgets, budget, function(id)
-        request(lobby.card_rules_request((lobby.card_rule()), id))
-      end, free(), 'What an own start may be worth at most', 'budget')
-      local hchoices, hcurrent = lobby.my_card_choices(true)
-      row = form_table:addRow({id = 'x4lan_lobby_hostcard'}, {})
-      UI.text(row, 1, 1, "Host's custom start", free() and 'label' or 'inactive', nil, lobby.MY_CARD_TIP)
-      UI.dropdown(row, 2, 3, hchoices, hcurrent, function(id)
-        local text = lobby.choose_card(hchoices, id)
-        if text then request(text) end
-      end, free(), lobby.MY_CARD_TIP)
-      if not lobby.has_saved_custom_starts() then
-        row = form_table:addRow({id = 'x4lan_lobby_hostcard_hint'}, {interactive = false})
-        UI.text(row, 1, cols, lobby.NO_CARDS_HINT, 'info')
-      end
-      row = form_table:addRow({id = 'x4lan_lobby_cardrelations'}, {})
-      UI.text(row, 1, 1, 'Own start relations', (free() and form.company == 'own') and 'label' or 'inactive',
-        nil, lobby.CARD_RELATION_TIP)
-      UI.dropdown(row, 2, 3, lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()), function(id)
-        local r = lobby.card_relations_request(id)
-        if r then request(r) end
-      end, free() and form.company == 'own', lobby.CARD_RELATION_TIP, 'relations')
+end
+
+-- Who may join: for a new game with its number of players, for a saved one without (its save has them).
+function native.who_rows(form_table, saved)
+  local row
+  native.group(form_table, 'Who may join')
+  row = form_table:addRow({id = 'x4lan_lobby_public'}, {})
+  UI.text(row, 1, 1, 'Visibility', free() and 'label' or 'inactive', nil, VISIBILITY_TIP)
+  UI.dropdown(row, 2, 3, VISIBILITY_CHOICES, form.public and 'public' or 'private', function(id)
+    form.public = id == 'public'
+  end, free(), VISIBILITY_TIP)
+  if saved then
+    return
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_players'}, {})
+  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime' .. (lobby.friend_alone()
+      and ', unfilled slots stay open for mid-game hot-joining.' or '; a friend can come later, too.')
+    or 'How many players load the game together, you included'
+  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, players_tip)
+  UI.dropdown(row, 2, 3, player_choices(), tostring(form.players), function(id)
+    local value = tonumber(id)
+    if value and value >= 1 and value <= MAX_PLAYERS then
+      form.players = math.floor(value)
+      fit_counts('players')
+      lobby.redraw_next = true   -- the drop-in slots may have changed with it
     end
-    local warn = lobby.card_mismatch_warning()
-    local sel_start = chosen_start()
-    local shown_at_start = #starts_list > 0 and rule == 'off' and lobby.is_custom_editor_start(sel_start and sel_start.id or form.start)
-    if warn and not (shown_at_start and warn == lobby.CARD_BLANK_START_WARNING) then
-      row = form_table:addRow({id = 'x4lan_lobby_cardwarn'}, {interactive = false})
+  end, free(), players_tip)
+  if not drop_in_on() then   -- no drop-in joins in this version: nothing of them is shown
+    return
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_dropin'}, {})
+  UI.text(row, 1, 1, 'Drop-in slots', free() and 'label' or 'inactive', nil, lobby.later_tip())
+  UI.dropdown(row, 2, 3, DROP_IN_CHOICES, tostring(form.open or 0), function(id)
+    local value = tonumber(id)
+    if value and value >= 0 and value <= MAX_DROP_IN then
+      form.open = math.floor(value)
+      fit_counts('open')
+      lobby.redraw_next = true
+    end
+  end, free(), lobby.later_tip())
+  row = form_table:addRow(false, {})
+  UI.text(row, 1, 4, counts_text, 'info')
+end
+
+-- What few hosts need, folded: own starts, direct connections (they go with HOST only), dynamic sectors, how a friend comes
+-- in later; for a saved game also its new name and who the host plays (both in CONTINUE).
+function native.more_rows(form_table, sel_game)
+  local cols, row = 4, nil
+  local open = form.more_open == true
+  if form_table.titled then
+    form_table:addEmptyRow(UI.SECTION / 2)
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_more'}, {})
+  UI.text(row, 1, 3, 'More settings', free() and 'strong' or 'inactive', nil, native.MORE_TIP)
+  UI.button(row, 4, 1, open and 'Hide' or 'Show', function()
+    form.more_open = not open
+    lobby.redraw_next = true
+  end, free(), native.MORE_TIP)
+  UI.line(form_table, cols, 1)
+  if not open then
+    local cards = not sel_game and lobby.my_cards()
+    local warn = cards and cards.cards ~= false and lobby.card_mismatch_warning()
+    if warn and warn ~= lobby.CARD_BLANK_START_WARNING then   -- that one stands at the start itself
+      row = form_table:addRow(false, {})
       UI.text(row, 1, cols, warn, 'warning')
     end
+    return
   end
-  row = form_table:addRow({id = 'x4lan_lobby_p2p'}, {})
-  UI.text(row, 1, 1, 'Direct connections', free() and 'label' or 'inactive', nil, lobby.P2P_TIP)
-  UI.dropdown(row, 2, 3, lobby.P2P_CHOICES, form.p2p, function(id)
-    if lobby.P2P_IDS[id] then
-      form.p2p = id
+  if sel_game then
+    local SAVES = lobby.saves
+    local save = SAVES.chosen(sel_game)
+    if (tonumber(save.players) or 0) > 1 then
+      row = form_table:addRow({id = 'x4lan_lobby_continue_slot'}, {})
+      UI.text(row, 1, 1, 'Play as', free() and 'label' or 'inactive', nil,
+        'Which player of this save you play: your own by default; another one plays that player\'s ship, missions and story')
+      UI.dropdown(row, 2, cols - 1, SAVES.slot_choices(save),
+        SAVES.play_as(sel_game) or tostring(tonumber(save.slot) or 1), function(id)
+          local slot = tonumber(id)
+          if slot and slot >= 1 and slot <= MAX_PLAYERS then
+            local own = tonumber(SAVES.chosen(sel_game).slot)
+            SAVES.picked[tostring(sel_game.id)] = (slot ~= own) and tostring(math.floor(slot)) or nil
+            lobby.redraw_next = true
+          end
+        end, free())
     end
-  end, free(), lobby.P2P_TIP)
+    row = form_table:addRow({id = 'x4lan_lobby_name'}, {})
+    UI.text(row, 1, 1, 'Game name', free() and 'label' or 'inactive')
+    native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_name', {name = 'Game name', hint = DEFAULT_GAME_NAME, max = MAX_NAME_BYTES,
+      get = function() return form.name end, set = function(text) form.name = text end,
+      tip = 'Shown in the list of games; empty: "' .. DEFAULT_GAME_NAME .. '"'})
+  else
+    if lobby.my_cards() and lobby.my_cards().cards ~= false then   -- the players' own custom starts: this PC's rules
+      local rule = lobby.card_rule()
+      row = form_table:addRow({id = 'x4lan_lobby_cardrules'}, {})
+      UI.text(row, 1, 1, 'Own starts', free() and 'label' or 'inactive', nil, lobby.CARD_RULE_TIP)
+      UI.dropdown(row, 2, rule == 'off' and 3 or 1, lobby.CARD_RULE_CHOICES, rule, function(id)
+        if lobby.CARD_RULE_IDS[id] then
+          request(lobby.card_rules_request(id, select(2, lobby.card_rule())))
+        end
+      end, free(), lobby.CARD_RULE_TIP, 'rule')
+      if rule ~= 'off' then
+        local budgets, budget = lobby.card_budget_choices()
+        UI.dropdown(row, 3, 2, budgets, budget, function(id)
+          request(lobby.card_rules_request((lobby.card_rule()), id))
+        end, free(), 'What an own start may be worth at most', 'budget')
+        local hchoices, hcurrent = lobby.my_card_choices(true)
+        row = form_table:addRow({id = 'x4lan_lobby_hostcard'}, {})
+        UI.text(row, 1, 1, "Host's custom start", free() and 'label' or 'inactive', nil, lobby.MY_CARD_TIP)
+        UI.dropdown(row, 2, 3, hchoices, hcurrent, function(id)
+          local text = lobby.choose_card(hchoices, id)
+          if text then request(text) end
+        end, free(), lobby.MY_CARD_TIP, 'card')
+        if not lobby.has_saved_custom_starts() then
+          row = form_table:addRow({id = 'x4lan_lobby_hostcard_hint'}, {interactive = false})
+          UI.text(row, 1, cols, lobby.NO_CARDS_HINT, 'info')
+        end
+        row = form_table:addRow({id = 'x4lan_lobby_cardrelations'}, {})
+        UI.text(row, 1, 1, 'Own start relations', (free() and form.company == 'own') and 'label' or 'inactive',
+          nil, lobby.CARD_RELATION_TIP)
+        UI.dropdown(row, 2, 3, lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()), function(id)
+          local r = lobby.card_relations_request(id)
+          if r then request(r) end
+        end, free() and form.company == 'own', lobby.CARD_RELATION_TIP, 'relations')
+      end
+      local warn = lobby.card_mismatch_warning()
+      local sel_start = chosen_start()
+      local shown_at_start = #start_choices() > 0 and rule == 'off' and lobby.is_custom_editor_start(sel_start and sel_start.id or form.start)
+      if warn and not (shown_at_start and warn == lobby.CARD_BLANK_START_WARNING) then
+        row = form_table:addRow({id = 'x4lan_lobby_cardwarn'}, {interactive = false})
+        UI.text(row, 1, cols, warn, 'warning')
+      end
+    end
+    row = form_table:addRow({id = 'x4lan_lobby_p2p'}, {})
+    UI.text(row, 1, 1, 'Direct connections', free() and 'label' or 'inactive', nil, lobby.P2P_TIP)
+    UI.dropdown(row, 2, 3, lobby.P2P_CHOICES, form.p2p, function(id)
+      if lobby.P2P_IDS[id] then
+        form.p2p = id
+      end
+    end, free(), lobby.P2P_TIP)
+  end
   local loading, loading_line, loading_open = lobby.loading_view()
   if loading then
     row = form_table:addRow({id = 'x4lan_lobby_loading'}, {})
-    UI.text(row, 1, 1, 'Dynamic Sector Loading', (free() and loading_open) and 'label' or 'inactive', nil, lobby.LOADING_TIP)
+    UI.text(row, 1, 1, 'Dynamic sectors', (free() and loading_open) and 'label' or 'inactive', nil, lobby.LOADING_TIP)
     UI.dropdown(row, 2, 3, lobby.LOADING_CHOICES, loading, function(id)
       local text = lobby.loading_request(id)
       if text then request(text) end
@@ -5653,213 +6131,154 @@ local function forms_table(form_table, width)
     row = form_table:addRow({id = 'x4lan_lobby_joining_line'}, {interactive = false})
     UI.text(row, 1, cols, joining_line, 'info')
   end
-  row = form_table:addRow({id = 'x4lan_lobby_public'}, {})
-  UI.text(row, 1, 1, 'Visibility', free() and 'label' or 'inactive', nil, VISIBILITY_TIP)
-  UI.dropdown(row, 2, 3, VISIBILITY_CHOICES, form.public and 'public' or 'private', function(id)
-    form.public = id == 'public'
-  end, free(), VISIBILITY_TIP)
-  row = form_table:addRow({id = 'x4lan_lobby_players'}, {})
-  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime' .. (lobby.friend_alone()
-      and ', unfilled slots stay open for mid-game hot-joining.' or '; a friend can come later, too.')
-    or 'How many players load the game together, you included'
-  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, players_tip)
-  UI.dropdown(row, 2, 1, player_choices(), tostring(form.players), function(id)
-    local value = tonumber(id)
-    if value and value >= 1 and value <= MAX_PLAYERS then
-      form.players = math.floor(value)
-      fit_counts('players')
-      lobby.redraw_next = true   -- the drop-in slots may have changed with it
-    end
-  end, free())
-  local drop_in_tip = drop_in_on() and lobby.later_tip() or DROP_IN_OFF
-  UI.text(row, 3, 1, 'Drop-in slots', (free() and drop_in_on()) and 'label' or 'inactive', nil, drop_in_tip)
-  UI.dropdown(row, 4, 1, DROP_IN_CHOICES, tostring(drop_in_on() and form.open or 0), function(id)
-    local value = tonumber(id)
-    if value and value >= 0 and value <= MAX_DROP_IN then
-      form.open = math.floor(value)
-      fit_counts('open')
-      lobby.redraw_next = true
-    end
-  end, free() and drop_in_on(), not drop_in_on() and DROP_IN_OFF or nil)   -- greyed out at 0 while drop-in joins are off
-  row = form_table:addRow(false, {})
-  UI.text(row, 1, cols, counts_text, 'info')
-  row = form_table:addRow({id = 'x4lan_lobby_host'}, {})
-  UI.button(row, 3, 2, lobby.taken_label('Host the game', 'HOST'), host, free(), 'Make the game and get a join code for the other players',
-    action_error('x4lan_lobby_host'))
-  local saved = lobby.saved_games()
-  if #saved > 0 then
-    local SAVES = lobby.saves
-    form_table:addEmptyRow(UI.SECTION / 2)
-    UI.line(form_table, cols, 1)
-    UI.section(form_table, cols, 'Continue a game')
-    local sel_game, sel_index = SAVES.selected(saved)
-    -- Compact list of saved games: 1 row per game (no repeated per-save dropdowns/options)
-    for index, game in ipairs(saved) do
-      local is_sel = (index == sel_index)
-      local saves = SAVES.of(game)
-      row = form_table:addRow({id = 'x4lan_lobby_continue_pick' .. index},
-        is_sel and {bgColor = UI.color('optionsmenu_cell_background')} or {})
-      local title = field(game.name, MAX_NAME_BYTES)
-      UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME,
-        free() and (is_sel and 'strong' or 'label') or 'inactive')
-      UI.text(row, 3, 1, SAVES.when(saves[1]),
-        free() and (is_sel and 'strong' or 'info') or 'inactive', {halign = 'right'}, SAVES.WHEN_TIP)
-      UI.button(row, 4, 1, is_sel and 'Selected' or 'Select', function()
-        SAVES.select(game)
-      end, free() and not is_sel, 'Select this saved game to continue or choose a checkpoint')
-    end
-    -- Single selected-game panel below the list
-    if sel_game then
-      local saves = SAVES.of(sel_game)
-      local save = SAVES.chosen(sel_game)
-      local title = field(sel_game.name, MAX_NAME_BYTES)
-      UI.spacer(form_table, 6)
-      UI.line(form_table, cols, 1)
-      row = form_table:addRow({id = 'x4lan_lobby_continue'}, {bgColor = UI.color('optionsmenu_cell_background')})
-      UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME, free() and 'strong' or 'inactive')
-      UI.press_pick(UI.button(row, 3, 2, lobby.taken_label('Continue', function(taken) return taken.game == sel_game end),
-        function() lobby.continue_game(sel_game) end, free(),
-        'Host the selected game from the chosen checkpoint (Visibility and Game name above): every player comes back to '
-          .. 'their own ship and company', action_error('x4lan_lobby_continue')), 'continue', 'press')
-      if #saves > 1 then
-        row = form_table:addRow({id = 'x4lan_lobby_continue_save'}, {})
-        UI.text(row, 1, 1, 'Checkpoint', free() and 'label' or 'inactive', nil, SAVES.TIP)
-        UI.dropdown(row, 2, cols - 1, SAVES.choices(sel_game), save.id, function(id)
-          if SAVES.choose(sel_game, id) then
-            lobby.redraw_next = true
-          end
-        end, free(), SAVES.TIP)
+end
+
+-- The Host menu, a saved game: the list, one row a game, and beside it the one chosen.
+function native.saved_list(form_table, saved)
+  local row
+  native.group(form_table, 'Your saved games')
+  local SAVES = lobby.saves
+  local _, sel_index = SAVES.selected(saved)
+  for index, game in ipairs(saved) do
+    local is_sel = (index == sel_index)
+    row = form_table:addRow({id = 'x4lan_lobby_continue_pick' .. index},
+      is_sel and {bgColor = UI.color('optionsmenu_cell_background')} or {})
+    local title = field(game.name, MAX_NAME_BYTES)
+    UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME,
+      free() and (is_sel and 'strong' or 'label') or 'inactive')
+    UI.text(row, 3, 1, SAVES.when(SAVES.of(game)[1]),
+      free() and (is_sel and 'strong' or 'info') or 'inactive', {halign = 'right'}, SAVES.WHEN_TIP)
+    UI.button(row, 4, 1, is_sel and 'Selected' or 'Select', function()
+      SAVES.select(game)
+    end, free() and not is_sel, 'Select this saved game to continue or choose a checkpoint')
+  end
+end
+
+function native.saved_rows(form_table, sel_game)
+  local cols, row = 4, nil
+  local SAVES = lobby.saves
+  local saves, save = SAVES.of(sel_game), SAVES.chosen(sel_game)
+  local title = field(sel_game.name, MAX_NAME_BYTES)
+  native.group(form_table, title ~= '' and title or DEFAULT_GAME_NAME)
+  if #saves > 1 then
+    row = form_table:addRow({id = 'x4lan_lobby_continue_save'}, {})
+    UI.text(row, 1, 1, 'Checkpoint', free() and 'label' or 'inactive', nil, SAVES.TIP)
+    UI.dropdown(row, 2, cols - 1, SAVES.choices(sel_game), save.id, function(id)
+      if SAVES.choose(sel_game, id) then
+        lobby.redraw_next = true
       end
-      local ADD = lobby.add
-      if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
-        row = form_table:addRow({id = 'x4lan_lobby_continue_players'}, {})
-        UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
-        local choices, current = ADD.choices(sel_game)
-        UI.dropdown(row, 2, cols - 1, choices, current, function(id)
-          if ADD.choose_players(sel_game, id) then
-            lobby.redraw_next = true
-          end
-        end, free(), ADD.TIP, 'addplayers')
-        if ADD.players(sel_game) > ADD.saved(sel_game) then
-          row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
-          UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
-          local starts, start = ADD.start_choices(sel_game)
-          UI.dropdown(row, 2, cols - 1, starts, start, function(id)
-            lobby.redraw_next = ADD.choose_start(sel_game, id)
-          end, free(), ADD.START_TIP, 'addstart')
-          local slots = ADD.new_slots(sel_game)
-          if #slots > 1 then
-            for _, k in ipairs(slots) do
-              row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
-              UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
-              local mine, chosen = ADD.slot_start_choices(sel_game, k)
-              UI.dropdown(row, 2, cols - 1, mine, chosen, function(id)
-                lobby.redraw_next = ADD.choose_slot_start(sel_game, k, id)
-              end, free(), ADD.SLOT_TIP, 'addstart' .. k)
-            end
-          end
-          row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
-          UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
-          local joins, join = ADD.join_choices(sel_game)
-          UI.dropdown(row, 2, cols - 1, joins, join, function(id)
-            if ADD.choose_join(sel_game, id) then
-              lobby.redraw_next = true
-            end
-          end, ADD.join_free(), ADD.join_tip())
-          row = form_table:addRow(false, {})
-          UI.text(row, 1, cols, ADD.NOTE, 'info')
-          local starts_note = ADD.starts_note(sel_game)
-          if starts_note then
-            row = form_table:addRow(false, {})
-            UI.text(row, 1, cols, starts_note, 'info')
-          end
+    end, free(), SAVES.TIP)
+  end
+  local ADD = lobby.add
+  if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
+    row = form_table:addRow({id = 'x4lan_lobby_continue_players'}, {})
+    UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
+    local choices, current = ADD.choices(sel_game)
+    UI.dropdown(row, 2, cols - 1, choices, current, function(id)
+      if ADD.choose_players(sel_game, id) then
+        lobby.redraw_next = true
+      end
+    end, free(), ADD.TIP, 'addplayers')
+    if ADD.players(sel_game) > ADD.saved(sel_game) then
+      row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
+      UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
+      local starts, start = ADD.start_choices(sel_game)
+      UI.dropdown(row, 2, cols - 1, starts, start, function(id)
+        lobby.redraw_next = ADD.choose_start(sel_game, id)
+      end, free(), ADD.START_TIP, 'addstart')
+      local slots = ADD.new_slots(sel_game)
+      if #slots > 1 then
+        for _, k in ipairs(slots) do
+          row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
+          UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
+          local mine, chosen = ADD.slot_start_choices(sel_game, k)
+          UI.dropdown(row, 2, cols - 1, mine, chosen, function(id)
+            lobby.redraw_next = ADD.choose_slot_start(sel_game, k, id)
+          end, free(), ADD.SLOT_TIP, 'addstart' .. k)
         end
       end
-      SAVES.MODS.native_rows(form_table, sel_game)
-      row = form_table:addRow(false, {})
-      UI.text(row, 1, cols, lobby.saved_line(sel_game, save), 'info')
-      if ADD.saved(sel_game) > 0 then
-        row = form_table:addRow(false, {})
-        UI.text(row, 1, cols, ADD.who(sel_game, save), 'info')
-      end
-      local note_text = SAVES.note(sel_game, save)
-      if note_text ~= '' then
-        row = form_table:addRow(false, {})
-        UI.text(row, 1, cols, note_text, 'warning')
-      end
-      if SAVES.has_options(save) then
-        local open = form.save_options_open == true
-        row = form_table:addRow({id = 'x4lan_lobby_continue_options'}, {})
-        UI.text(row, 1, 3, 'Save options', free() and 'label' or 'inactive', nil, SAVES.OPTIONS_TIP)
-        UI.button(row, 4, 1, open and 'Hide' or 'Show', function()
-          form.save_options_open = not (form.save_options_open == true)
+      row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
+      UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
+      local joins, join = ADD.join_choices(sel_game)
+      UI.dropdown(row, 2, cols - 1, joins, join, function(id)
+        if ADD.choose_join(sel_game, id) then
           lobby.redraw_next = true
-        end, free(), SAVES.OPTIONS_TIP)
-        if open then
-          if (tonumber(save.players) or 0) > 1 then
-            row = form_table:addRow({id = 'x4lan_lobby_continue_slot'}, {})
-            UI.text(row, 1, 1, 'Play as', free() and 'label' or 'inactive', nil,
-              'Which player of this save you play: your own by default; another one plays that player\'s ship, missions and story')
-            UI.dropdown(row, 2, cols - 1, SAVES.slot_choices(save),
-              SAVES.play_as(sel_game) or tostring(tonumber(save.slot) or 1), function(id)
-                local slot = tonumber(id)
-                if slot and slot >= 1 and slot <= MAX_PLAYERS then
-                  local own = tonumber(SAVES.chosen(sel_game).slot)
-                  SAVES.picked[tostring(sel_game.id)] = (slot ~= own) and tostring(math.floor(slot)) or nil
-                  lobby.redraw_next = true
-                end
-              end, free())
-          end
         end
-      end
-    end
-    row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
-    UI.button(row, 1, 2, 'Change saves folder', function()
-      request('CHANGESAVESDIR')
-    end, free(), 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)',
-      action_error('x4lan_lobby_changesaves'))
-    UI.button(row, 3, 2, 'Open saves folder', function()
-      request('OPENSAVES')
-    end, true, 'Open the folder where X4 Online keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
-    local short_dir, full_dir = lobby.saves_folder_text()
-    if short_dir ~= '' then
-      row = form_table:addRow(state.saves_folder_custom == true and {id = 'x4lan_lobby_resetsaves'} or false, {})
-      UI.text(row, 1, state.saves_folder_custom == true and 3 or cols, 'Saves folder: ' .. short_dir, 'info', nil, full_dir)
-      if state.saves_folder_custom == true then
-        UI.button(row, 4, 1, 'Reset', function()
-          request('RESETSAVESDIR')
-        end, free(), 'Switch back to the default X4 Online saves folder', action_error('x4lan_lobby_resetsaves'))
-      end
-    end
-  else
-    local short_dir, full_dir = lobby.saves_folder_text()
-    if short_dir ~= '' then
-      form_table:addEmptyRow(UI.SECTION / 2)
-      UI.line(form_table, cols, 1)
-      UI.section(form_table, cols, 'Saves folder')
+      end, ADD.join_free(), ADD.join_tip())
       row = form_table:addRow(false, {})
-      UI.text(row, 1, cols, short_dir, 'info', nil, full_dir)
-      row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
-      UI.button(row, 1, 2, 'Change saves folder', function()
-        request('CHANGESAVESDIR')
-      end, free(), 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)',
-        action_error('x4lan_lobby_changesaves'))
-      UI.button(row, 3, state.saves_folder_custom == true and 1 or 2, 'Open folder', function()
-        request('OPENSAVES')
-      end, true, 'Open the folder where X4 Online keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
-      if state.saves_folder_custom == true then
-        UI.button(row, 4, 1, 'Reset', function()
-          request('RESETSAVESDIR')
-        end, free(), 'Switch back to the default X4 Online saves folder', action_error('x4lan_lobby_resetsaves'))
+      UI.text(row, 1, cols, ADD.NOTE, 'info')
+      local starts_note = ADD.starts_note(sel_game)
+      if starts_note then
+        row = form_table:addRow(false, {})
+        UI.text(row, 1, cols, starts_note, 'info')
       end
     end
   end
+  native.autosave_row(form_table, sel_game)
+  row = form_table:addRow(false, {})
+  UI.text(row, 1, cols, lobby.saved_line(sel_game, save), 'info')
+  if ADD.saved(sel_game) > 0 then
+    row = form_table:addRow(false, {})
+    UI.text(row, 1, cols, ADD.who(sel_game, save), 'info')
+  end
+  local note_text = SAVES.note(sel_game, save)
+  if note_text ~= '' then
+    row = form_table:addRow(false, {})
+    UI.text(row, 1, cols, note_text, 'warning')
+  end
+  native.who_rows(form_table, true)
+  if SAVES.MODS.list(sel_game) then
+    native.group(form_table, 'DLCs and mods')
+    SAVES.MODS.native_rows(form_table, sel_game)
+  end
+  native.more_rows(form_table, sel_game)
+end
+
+-- Settings of this PC: where the multiplayer saves are.
+function native.folder_rows(form_table)
+  local state = lobby.state
+  local short_dir, full_dir = lobby.saves_folder_text()
+  if short_dir == '' and #lobby.saved_games() == 0 then
+    return
+  end
+  native.group(form_table, 'Saves folder')
+  local row
+  if short_dir ~= '' then
+    row = form_table:addRow(false, {})
+    UI.text(row, 1, 4, short_dir, 'info', nil, full_dir)
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
+  UI.button(row, 1, 2, 'Change saves folder', function()
+    request('CHANGESAVESDIR')
+  end, free(), 'Choose a folder on another drive for your multiplayer saves (moves existing saves automatically)',
+    action_error('x4lan_lobby_changesaves'))
+  UI.button(row, 3, state.saves_folder_custom == true and 1 or 2, 'Open folder', function()
+    request('OPENSAVES')
+  end, true, 'Open the folder where ' .. UI.NAME .. ' keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
+  if state.saves_folder_custom == true then
+    UI.button(row, 4, 1, 'Reset', function()
+      request('RESETSAVESDIR')
+    end, free(), 'Switch back to the default saves folder', action_error('x4lan_lobby_resetsaves'))
+  end
+end
+
+-- Settings of this PC: which X4 plays and how it starts. Single-player: in an X4 that Steam's Play started through X4 Online.
+function native.steam_rows(form_table)
+  local cols, state, row = 4, lobby.state, nil
   local steam = type(state.steam_play) == 'table' and state.steam_play or nil
   local copy = UI.copy_view()
-  if steam or copy then
-    form_table:addEmptyRow(UI.SECTION / 2)
-    UI.line(form_table, cols, 1)
-    UI.section(form_table, cols, state.shop == 'gog' and 'X4 from GOG' or 'Steam')
+  if not steam and not copy and not lobby_config.single then
+    return
+  end
+  native.group(form_table, state.shop == 'gog' and 'X4 from GOG' or 'How X4 starts')
+  if lobby_config.single then
+    row = form_table:addRow({id = 'x4lan_lobby_single'}, {})
+    UI.text(row, 1, 2, 'Play alone, in your own profile', free() and 'label' or 'inactive', nil, native.SINGLE_TIP)
+    UI.button(row, 3, 2, 'Single-player', function()
+      if free() then
+        request('SINGLEPLAYER')
+      end
+    end, free(), native.SINGLE_TIP, action_error('x4lan_lobby_single'))
   end
   if copy then
     row = form_table:addRow({id = 'x4lan_lobby_x4copy'}, {})
@@ -5873,7 +6292,7 @@ local function forms_table(form_table, width)
   if steam and steam.on ~= nil then
     local on = steam.on == true
     row = form_table:addRow({id = 'x4lan_lobby_steamplay'}, {})
-    UI.text(row, 1, 3, "Steam's Play starts X4 Online", free() and 'label' or 'inactive', nil,
+    UI.text(row, 1, 3, "Steam's Play starts " .. UI.NAME, free() and 'label' or 'inactive', nil,
       'On: Play in Steam opens X4 here, in its multiplayer profile (Single-player is one click away). Off: Steam starts X4 as before')
     UI.button(row, 4, 1, on and 'On' or 'Off', function()
       if free() then
@@ -5904,48 +6323,53 @@ local function forms_table(form_table, width)
       end, free(), 'X4 closes once and opens again on this page in its multiplayer profile; your own profile, saves and settings stay as they are', action_error('x4lan_lobby_mpprofile'))
     end
   end
-  if lobby_config.netplay and phase() ~= 'starting' and phase() ~= 'nohelper' then
-    form_table:addEmptyRow(UI.SECTION / 2)
-    UI.line(form_table, cols, 1)
-    UI.report_section(form_table, cols, 1, report_info('manual'))
-  end
 end
 
-local function start_status()
-  local state = lobby.state
-  if phase() == 'starting' then
-    return moving('Connecting to the multiplayer helper')
-  end
-  local games = type(state.games) == 'table' and #state.games or nil
-  local lan = type(state.lan) == 'table' and #state.lan or nil
-  if games or lan then
-    if (games or 0) == 0 and (lan or 0) == 0 then
-      return 'Nobody is hosting right now. Host a game, or join one with a code.'
-    end
-    return count(games or 0, 'public game', 'public games') .. ', ' .. (lan or 0) .. ' on your network.'
-  end
-  if phase() == 'browsing' then
-    return moving('Looking for games')
-  end
-  return 'Host a game, or join one with a code or from the list.'
-end
-
-local function auto_notice(head)
-  local auto = type(lobby.state.report_auto) == 'table' and lobby.state.report_auto or nil
-  if not (auto and auto.notice) then
+-- Settings of this PC: Windows Firewall, only while it stands in the way (state.firewall, from the last look for games).
+function native.firewall_rows(form_table)
+  if lobby.state.firewall ~= 'blocked' then
     return
   end
-  local row = head_row(head, {id = 'x4lan_report_notice'}, {})
-  UI.text(row, 2, 2, tostring(auto.text or 'X4 Online sends its game logs to the '
-    .. 'developers after each game and after autosaves, to fix bugs.'), 'info', nil, UI.AUTO_TIP)
-  UI.button(row, 4, 1, 'OK', function()
-    request('REPORTNOTICE')
-  end, true, 'Keep it on (Send logs automatically, at the bottom right, turns it off)')
-  UI.button(row, 5, 1, 'Turn off', function()
-    request('AUTOREPORT|0')
-  end, true, 'Logs go to the developers only when you press Send report')
+  native.group(form_table, 'Connection')
+  local row = form_table:addRow({id = 'x4lan_lobby_lan_firewall'}, {})
+  UI.text(row, 1, 3, lobby.firewall_text('Windows Firewall may hide games on your network.'), 'warning')
+  UI.button(row, 4, 1, 'Allow', lobby.firewall_ask, free(), 'Ask Windows to let ' .. UI.NAME .. ' hear games on your network and take direct connections (Windows asks first)',
+    action_error('x4lan_lobby_lan_firewall'))
 end
-lobby.auto_notice = auto_notice
+
+-- Settings of this PC: this version, and whether there is a newer one (OPENUPDATE, CHECKUPDATE).
+function native.version_rows(form_table)
+  local uc = lobby.update_info()
+  local title = lobby.version_card_title(uc)
+  if not title or title == '' then
+    return
+  end
+  native.group(form_table, UI.NAME)   -- the name here, the number below: both in one cell would be cut
+  local status = uc and uc.status or ''
+  local row = form_table:addRow({id = 'x4lan_lobby_checkupdate'}, {})
+  UI.text(row, 1, uc and 2 or 4, title, 'label')
+  if status == 'update_available' then
+    local label, tip = native.update_words(uc)
+    UI.button(row, 3, 2, label, function() request('OPENUPDATE') end, true, tip, action_error('x4lan_lobby_update'), 'text_warning')
+  elseif status == 'checking' then
+    UI.text(row, 3, 2, moving('Checking for updates'), 'label', {color = 'text_lowlight'})
+  elseif uc then
+    if status == 'up_to_date' then
+      UI.text(row, 3, 1, 'Up to date', 'label', {color = 'text_positive'})
+    end
+    UI.button(row, status == 'up_to_date' and 4 or 3, status == 'up_to_date' and 1 or 2,
+      status == 'up_to_date' and 'Check again' or 'Check for updates', function()
+      request('CHECKUPDATE')
+    end, true, 'Check GitHub for a newer release of ' .. UI.NAME, action_error('x4lan_lobby_checkupdate'))
+  end
+end
+function native.update_words(uc)   -- the button's label and its tip
+  local latest = type(uc.latest) == 'string' and uc.latest:gsub('^[vV]', '') or ''
+  local url = type(uc.url) == 'string' and uc.url or ''
+  return latest ~= '' and ('Download v' .. latest) or 'Download update',
+    url ~= '' and ('Open the GitHub release page in your browser: ' .. url)
+      or "Open the mod's releases page on GitHub in your browser", latest
+end
 
 -- state.restarted (sticky, x4ls lobby --restarted): 'Restarted into the multiplayer profile for <game>', one line under
 -- the status in the views of an X4 the Steam helper started again for a game.
@@ -5958,116 +6382,539 @@ local function restarted_row(head)
 end
 native.restarted_row = restarted_row
 
--- state.background (netprep.page_view through the flow's idle state): the second X4 that prepares the first game in the
--- background, said before it starts, with its bar; once done 'The game is ready' (progress.ready).
-local function background_rows(head)
-  local lines = lobby.state.background
-  if type(lines) ~= 'table' or #lines == 0 then
+-- The page's screens (docs/MULTIPLAYER-PAGE.md, "The page and its screens") -------------------------------------------
+-- The page: two buttons and the public games. Host a game and the settings of this PC are pages of their own in X4's menu
+-- (lobby.PAGES), so that X4's Back leads from them; Join with code is one of X4's small windows over the page.
+native.BIG = UI.BIG             -- the page's two buttons, the buttons at a menu's foot
+native.JOIN_WIDTH = 480     -- the small window
+native.JOIN_WINDOW = 'x4lan_join'
+native.MORE_TIP = 'What few games need: the players\' own starts, direct connections, dynamic sectors'
+native.SINGLE_TIP = 'X4 starts again as Steam starts it, with your own profile, saves and settings'
+
+-- X4's page opened from this one as X4 opens its own (Back returns here); from: the row Back selects again.
+function native.open(screen, from)
+  lobby.options.openSubmenu(PAGE .. '_' .. screen, from)
+end
+function native.back()
+  lobby.options.onCloseElement('back')
+end
+
+native.big = UI.big_button
+
+-- The head (X4's title row) as wide as X4's list pages; returns where the body starts and its width.
+function native.wide(options, frame, head, screen)
+  return UI.wide(options, frame, head, lobby.TITLES[screen])
+end
+
+-- The one line above the games, only while there is something to say: its text, a colour, and up to two buttons
+-- ({id, label, action, tip}). The first that applies, in this order; each has its place in the settings too.
+function native.notice()
+  local state = lobby.state
+  local auto = type(state.report_auto) == 'table' and state.report_auto or nil
+  if auto and auto.notice then
+    return tostring(auto.text or UI.NAME .. ' sends logs, names, the save and the inputs of your games to the developers by itself, to fix bugs.'),
+      nil, {{'x4lan_report_notice', 'OK', function() request('REPORTNOTICE') end,
+        'Keep it on. You can turn it off any time: X4\'s Settings, Multiplayer'},
+      {'x4lan_report_off', 'Turn off', function() request('SENDALL|0') end,
+        'Logs go to the developers only when you press Send report'}}, UI.SEND_TIP
+  end
+  local steam = type(state.steam_play) == 'table' and state.steam_play or {}
+  if steam.pending == true and steam.steam_running == true and PIPE then
+    return "Steam must start again before its Play button follows your choice.", 'text_warning',
+      {{'x4lan_lobby_steamrestart', 'Restart Steam', function() if free() then request('STEAMRESTART') end end,
+        'Steam closes and starts again with this setting (X4 closes)'}}
+  end
+  local back = type(state.last_game) == 'table' and state.last_game or nil
+  if back and type(back.name) == 'string' and back.name ~= '' and type(back.code) == 'string' and back.code ~= '' then
+    return 'You were in "' .. field(back.name, MAX_NAME_BYTES) .. '", and it still runs.', nil,
+      {{'x4lan_lobby_back', lobby.taken_label('Back into the game', 'JOINCODE'), function()
+        if free() then request('JOINCODE|' .. field(back.code, MAX_CODE_BYTES)) end
+      end, 'You come back to your own ship and company'}}
+  end
+  local lines = type(state.background) == 'table' and state.background or {}
+  if #lines > 0 then
+    local progress = type(state.progress) == 'table' and state.progress or {}
+    local text = {}
+    for _, line in ipairs(lines) do
+      text[#text + 1] = plain(line)
+    end
+    return table.concat(text, ' '), progress.ready == true and 'text_positive' or nil, {}
+  end
+  if steam.mp_profile == true then   -- a Steam-started X4 in the player's own profile (the helper's steam_view)
+    return 'Host and join without a restart each time.', nil, {{'x4lan_lobby_mpprofile', 'Restart in the multiplayer profile',
+      function() if free() then request('MPPROFILE') end end,
+      'X4 closes once and opens again on this page in its multiplayer profile; your own profile, saves and settings stay as they are'}}
+  end
+  local uc = lobby.update_info()
+  if uc and uc.status == 'update_available' then
+    local label, tip, latest = native.update_words(uc)
+    return latest ~= '' and ('Version ' .. latest .. ' is out.') or 'A new version is out.', 'text_warning',
+      {{'x4lan_lobby_update', label, function() request('OPENUPDATE') end, tip}}
+  end
+  if type(state.restarted) == 'string' and state.restarted ~= '' then
+    return plain(state.restarted), 'text_positive', {}
+  end
+  return nil
+end
+
+function native.notice_rows(top)
+  local text, color, buttons, tip = native.notice()
+  if not text then
     return
   end
-  local progress = type(lobby.state.progress) == 'table' and lobby.state.progress or {}
-  local ready = progress.ready == true
-  for _, text in ipairs(lines) do
-    local row = head:addRow(false, {})
-    UI.text(row, 2, 4, plain(text), ready and 'strong' or 'info', ready and {color = 'text_positive'} or nil)
-  end
-  if not ready and progress.what == 'prepare' then
-    local row = head:addRow(false, {})
-    UI.bar(row, 2, 4, function()
-      local state = type(lobby.state.progress) == 'table' and lobby.state.progress or {}
-      return tonumber(state.done)
-    end)
+  top:addEmptyRow(Helper.borderSize * 2)
+  local row = top:addRow(#buttons > 0 and {id = buttons[1][1]} or false, {bgColor = UI.color('optionsmenu_cell_background')})
+  UI.text(row, 1, 4 - #buttons, text, 'body', color and {color = color} or nil, tip)
+  for index, entry in ipairs(buttons) do
+    UI.button(row, 4 - #buttons + index, 1, entry[2], entry[3], true, entry[4], action_error(entry[1]))
   end
 end
-native.background_rows = background_rows
 
--- Prominent Version & Live Update-Check Header Card at the very top of the Multiplayer page (spanning full width
--- above the Games and Right panels, strictly inside the start-menu OptionsMenu table — never on the gameplay HUD).
-function native.version_header_card(head)
-  local uc = lobby.update_info()
-  local title = lobby.version_card_title(uc)
-  if not title or title == '' then
+-- The games of one's own network and the public ones in one list: those that can be joined first, one's own network first
+-- among them. Each keeps its place in its own list, which JOINLAN names.
+function native.listed_games()
+  local out = {}
+  for _, source in ipairs({{'lan', lobby.state.lan}, {'game', lobby.state.games}}) do
+    for index, game in ipairs(type(source[2]) == 'table' and source[2] or {}) do
+      if type(game) == 'table' then
+        local facts = game_facts(game, source[1], index)
+        out[#out + 1] = {game = game, kind = source[1], facts = facts, order = #out
+          + (facts.why and 10000 or 0) + (source[1] == 'game' and 1000 or 0)}
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.order < b.order end)
+  return out
+end
+
+function native.players_text(game)
+  local players, max = tonumber(game.players), tonumber(game.max)
+  if not players then
+    return ''
+  end
+  local running = game.state == 'started' or game.state == 'running'
+  local runs = type(game.runs) == 'table' and game.runs or nil   -- a running game and its waiting room are one line
+  local playing, waits = runs and tonumber(runs.playing), runs and tonumber(runs.waiting)
+  if playing and waits then
+    return whole(playing) .. (max and max > 0 and ' of ' .. whole(max) or '') .. ', running'
+      .. (waits > 0 and (waits == 1 and ', 1 waits' or ', ' .. whole(waits) .. ' wait') or '')
+  end
+  return (max and max > 0 and (whole(players) .. ' of ' .. whole(max)) or tostring(whole(players))) .. (running and ', running' or '')
+end
+
+function native.game_tip(facts)   -- what the line itself does not say: the cap or why not, the start, the ping
+  local parts = {facts.tip}
+  if facts.start ~= '' then
+    parts[#parts + 1] = 'Start: ' .. facts.start
+  end
+  if facts.ping then
+    parts[#parts + 1] = 'Ping: ' .. whole(facts.ping) .. ' ms'
+  end
+  return table.concat(parts, '\n')
+end
+
+function native.listed_row(list_table, entry)
+  local facts, kind = entry.facts, entry.kind
+  local id = 'x4lan_lobby_' .. kind .. '_' .. facts.key
+  local joinable, tip = facts.why == nil, native.game_tip(facts)
+  local style = joinable and 'label' or 'inactive'
+  local row = list_table:addRow({id = id}, {})
+  UI.text(row, 2, 1, facts.name, joinable and 'strong' or 'inactive', nil, tip)
+  UI.text(row, 3, 1, kind == 'lan' and 'your network' or '', 'label', {color = joinable and 'text_lowlight' or 'text_inactive'}, tip)
+  UI.text(row, 4, 1, native.players_text(entry.game), style, nil, tip)
+  if facts.warn then
+    UI.text(row, 5, 1, 'Other version', 'label', {color = 'text_warning'}, tip)
+    UI.text(row, 6, 1, '', 'inactive')
     return
   end
-  local card_bg = UI.color('optionsmenu_cell_background')
-  local status = uc and type(uc.status) == 'string' and uc.status or ''
-  local latest = uc and type(uc.latest) == 'string' and uc.latest:gsub('^[vV]', '') or ''
-  local url = uc and type(uc.url) == 'string' and uc.url or ''
-  if status == 'update_available' then
-    local notice = latest ~= '' and ('New version available: v' .. latest) or 'New version available'
-    local btn = latest ~= '' and ('Download v' .. latest) or 'Download update'
-    local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url)
-      or 'Open the X4 Online GitHub Releases page in your browser'
-    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
-    UI.icon(row, 1, 'menu_recommended', 'icon_warning', notice)
-    UI.text(row, 2, 4, title, 'title', nil, tip)
-    row = head_row(head, {id = 'x4lan_lobby_update'}, {fixed = true, bgColor = card_bg})
-    UI.text(row, 2, 1, notice, 'strong', {color = 'text_warning'}, tip)
-    UI.button(row, 3, 3, btn, function()
-      request('OPENUPDATE')
-    end, true, tip, action_error('x4lan_lobby_update'), 'text_warning')
-  elseif status == 'up_to_date' then
-    local tip = 'You are running the latest version of X4 Online'
-    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
-    UI.icon(row, 1, 'widget_tick_01', 'icon_positive', tip)
-    UI.text(row, 2, 1, title, 'title', nil, tip)
-    UI.text(row, 3, 3, 'Up to date', 'strong', {halign = 'right', color = 'text_positive'}, tip)
-  elseif status == 'checking' then
-    local tip = 'Checking GitHub for a newer release of X4 Online'
-    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
-    UI.icon(row, 1, 'order_wait', 'text_inprogress', tip)
-    UI.text(row, 2, 1, title, 'title', nil, tip)
-    UI.text(row, 3, 3, 'Checking for updates...', 'status', {halign = 'right', color = 'text_lowlight'}, tip)
-  elseif uc then
-    local tip = 'Check GitHub for a newer release of X4 Online'
-    local row = head_row(head, {id = 'x4lan_lobby_checkupdate'}, {fixed = true, bgColor = card_bg})
-    UI.text(row, 2, 1, title, 'title')
-    UI.button(row, 3, 3, 'Check for updates', function()
-      request('CHECKUPDATE')
-    end, true, tip, action_error('x4lan_lobby_checkupdate'))
+  UI.text(row, 5, 1, 'Fits', style, joinable and {color = 'text_positive'} or nil, tip)
+  if joinable then
+    UI.button(row, 6, 1, lobby.taken_label('Join', facts.request), function()
+      if free() then
+        request(facts.request .. join_suffix())
+      end
+    end, free(), 'Join this game', action_error(id))
   else
-    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
-    UI.text(row, 2, 4, title, 'title')
+    UI.text(row, 6, 1, facts.why, 'inactive', {halign = 'center'}, tip)
   end
-  UI.line(head, 5, 2)
+end
+
+function native.games_list(list_table)
+  local state = lobby.state
+  UI.section(list_table, 6, 'Public games', function(row, col)
+    UI.button(row, col, 1, 'Refresh', function()
+      if free() then
+        request('BROWSE')
+      end
+    end, free(), 'Look for games again: the public games of the lobby server and the games on your network',
+      action_error('x4lan_lobby_browse'))
+  end, 1)
+  UI.line(list_table, 6, 1)
+  -- what the page showed (as list_rows: the launcher logs what it gave)
+  local public, lan = type(state.games) == 'table' and #state.games or nil, type(state.lan) == 'table' and #state.lan or nil
+  local drawn_lists = tostring(public or -1) .. '/' .. (lan or -1) .. '/' .. tostring(state.stamp)
+  if drawn_lists ~= lobby.lists_noted then
+    lobby.lists_noted = drawn_lists
+    note('GAMES public=' .. tostring(public or 'none') .. ' lan=' .. tostring(lan or 'none')
+      .. ' phase=' .. tostring(phase()) .. ' stamp=' .. tostring(state.stamp))
+  end
+  local row
+  local listed = native.listed_games()
+  local first = tostring(type(state.lines) == 'table' and state.lines[1] or '')
+  local silent = first:find('^The lobby server cannot be reached') ~= nil   -- never 'no games' when nobody could be asked
+  if silent and (public or lan) then
+    row = list_table:addRow(false, {})
+    UI.text(row, 2, 5, plain(first), 'warning', nil, lines_tip())
+  end
+  if #listed == 0 then
+    row = list_table:addRow(false, {})
+    if phase() == 'starting' then
+      UI.text(row, 2, 5, moving('Connecting to the multiplayer helper'), 'inactive')
+    elseif not public and not lan then
+      UI.text(row, 2, 5, phase() == 'browsing' and moving('Looking for games') or 'Press Refresh to look for games.', 'inactive')
+    elseif not silent then
+      UI.text(row, 2, 5, 'No public games right now.', 'inactive')
+    end
+    return
+  end
+  row = list_table:addRow(false, {})
+  UI.text(row, 2, 2, 'Game', 'column')
+  UI.text(row, 4, 1, 'Players', 'column')
+  UI.text(row, 5, 1, 'Version', 'column')
+  for index, entry in ipairs(listed) do
+    if index > MAX_LISTED_GAMES then
+      row = list_table:addRow(false, {})
+      UI.text(row, 2, 5, 'and ' .. (#listed - MAX_LISTED_GAMES) .. ' more', 'inactive')
+      break
+    end
+    native.listed_row(list_table, entry)
+  end
 end
 
 function native.start_view(options, frame, head)
   local geometry = options.table
-  widen(options, frame)
-  local wide_table = tonumber(geometry.widthExtraWide)
-  if wide_table and tonumber(head.properties.width) and head.properties.width < wide_table then
-    head.properties.width = wide_table
-  end
-  native.version_header_card(head)
-  status_row(head, start_status())
-  restarted_row(head)
-  background_rows(head)
-  auto_notice(head)
-  local y = body_y(head)
-  local height = geometry.y + geometry.height - y
-  local left_width = geometry.width
-  local list_table = body_table(frame, 6, geometry.x, y, left_width, height, 2)
-  list_table:setColWidth(1, geometry.arrowColumnWidth or Helper.scaleY(UI.ROW), false)
-  list_table:setColWidthPercent(2, 31)
-  list_table:setColWidthPercent(3, 21)
-  list_table:setColWidthPercent(4, 19)
-  list_table:setColWidthPercent(5, 10)
-  games_table(list_table)
-  local right_x = geometry.x + left_width + Helper.borderSize
-  local right_width = (tonumber(geometry.widthExtraWide) or math.floor(left_width * 1.6)) - left_width - Helper.borderSize
-  local form_table = body_table(frame, 4, right_x, y, right_width, height, 3)
-  form_table:setColWidthPercent(1, 30)
-  form_table:setColWidthPercent(2, 19)
-  form_table:setColWidthPercent(3, 27)
-  forms_table(form_table, right_width)
-  head.properties.nextTable = list_table.index
-  list_table.properties.prevTable = head.index
-  list_table.properties.nextHorizontalTable = form_table.index
-  form_table.properties.prevHorizontalTable = list_table.index
-  form_table.properties.prevTable = head.index
-  lobby.body = {list = list_table, forms = form_table}
+  local y, width = native.wide(options, frame, head, 'page')
+  local bottom = geometry.y + geometry.height
+  local top = body_table(frame, 4, geometry.x, y, width, bottom - y, 2)
+  local row = top:addRow({id = 'x4lan_lobby_open'}, {})
+  native.big(row, 1, 2, 'JOIN WITH CODE', native.open_join, free(), 'You have a code from the host', action_error('x4lan_lobby_open_join'))
+  native.big(row, 3, 2, 'HOST A GAME', function() native.open('host', 'x4lan_lobby_open') end, free(),
+    'Make a new game or continue a saved one', action_error('x4lan_lobby_open_host'))
+  native.notice_rows(top)
+  y = y + top:getVisibleHeight() + Helper.scaleY(UI.SECTION / 2)
+  local list_table = body_table(frame, 6, geometry.x, y, width, bottom - y, 3)
+  list_table:setColWidth(1, Helper.borderSize, false)
+  list_table:setColWidthPercent(3, 14)
+  list_table:setColWidthPercent(4, 17)
+  list_table:setColWidthPercent(5, 15)
+  list_table:setColWidthPercent(6, 13)
+  native.games_list(list_table)
+  head.properties.nextTable = top.index
+  top.properties.prevTable = head.index
+  top.properties.nextTable = list_table.index
+  list_table.properties.prevTable = top.index
+  lobby.body = {list = list_table}
   lobby.give_places()
+  UI.give_focus(frame, 'page', {{'top', top}, {'list', list_table}}, options)
+end
+
+-- The Host menu: New game or a saved one, its groups in two columns, and what begins it at the foot. A short screen scrolls
+-- the two columns, never the foot.
+function native.columns(frame, options, y, width)
+  local geometry, gap = options.table, Helper.scaleX(20)
+  local half = math.floor((width - gap) / 2)
+  local height = geometry.y + geometry.height - y   -- (native.foot takes its own from it)
+  local left = body_table(frame, 4, geometry.x, y, half, height, 3)
+  local right = body_table(frame, 4, geometry.x + half + gap, y, half, height, 4)
+  for _, each in ipairs({left, right}) do
+    each:setColWidthPercent(1, 31)
+    each:setColWidthPercent(2, 19)
+    each:setColWidthPercent(3, 25)
+  end
+  return left, right, half
+end
+
+-- The foot under these columns. It is as high as X4 makes its rows, never as a formula says: X4 scales each row by the screen and
+-- the player's UI scale, and a foot higher than its room scrolls, with its button out of sight (2 Jan 2027: no button to host on
+-- every screen above 1080p).
+function native.foot(frame, options, width, columns, label, action, active, tip, on_error, pick)
+  local geometry = options.table
+  local foot = body_table(frame, 4, geometry.x, geometry.y, width, geometry.height, 5)
+  foot:setColWidthPercent(1, 20)
+  foot:setColWidthPercent(4, 30)
+  UI.line(foot, 4, 1)
+  foot:addEmptyRow(Helper.borderSize)
+  local row = foot:addRow({id = 'x4lan_lobby_foot'}, {})
+  UI.to_x4(native.big(row, 1, 1, 'Back', native.back, true, nil, action_error('x4lan_lobby_back_button')), lobby.options)
+  if label then
+    local cell = native.big(row, 4, 1, label, action, active, tip, on_error)
+    if pick then
+      UI.press_pick(cell, pick, 'press')
+    end
+  end
+  foot.properties.y = geometry.y + geometry.height - foot:getVisibleHeight()
+  for _, each in ipairs(columns) do
+    each.properties.maxVisibleHeight = math.max(1, foot.properties.y - each.properties.y - 2 * Helper.borderSize)
+  end
+  return foot
+end
+
+native.chain = UI.chain
+
+function native.host_view(options, frame, head)
+  local geometry = options.table
+  local y, width = native.wide(options, frame, head, 'host')
+  local saved = lobby.saved_games()
+  local goes_on = form.host_saved == true and #saved > 0
+  local tabs = body_table(frame, 2, geometry.x, y, width, Helper.scaleY(UI.SECTION * 2), 2)
+  local row = tabs:addRow({id = 'x4lan_lobby_tabs'}, {})
+  for index, entry in ipairs({{'New game', false, true, 'A new game: its start, its rules, its mods'},
+      {'Continue a saved game', true, #saved > 0, #saved > 0 and 'Every player comes back to their own ship and company'
+        or 'There is no saved multiplayer game on this PC yet'}}) do
+    local chosen = entry[2] == goes_on
+    local cell = UI.cell(row, index, 1)
+    cell:createButton({active = entry[3] and free(), height = UI.SECTION + 6, mouseOverText = entry[4],
+      bgColor = chosen and UI.color('row_background_selected') or nil}):setText(entry[1], {halign = 'center',
+      font = chosen and UI.FONT_BOLD or UI.FONT, fontsize = chosen and 12 or 11,
+      color = not chosen and UI.color('text_lowlight') or nil})
+    cell.handlers.onClick = function()
+      form.host_saved = entry[2]
+      lobby.redraw_next = true
+    end
+  end
+  y = y + tabs:getVisibleHeight() + 2 * Helper.borderSize
+  local left, right, half = native.columns(frame, options, y, width)
+  local foot
+  if goes_on then
+    local game = lobby.saves.selected(saved)
+    native.saved_list(left, saved)
+    native.saved_rows(right, game)
+    foot = native.foot(frame, options, width, {left, right}, lobby.taken_label('CONTINUE', function(taken) return taken.game == game end),
+      function() lobby.continue_game(game) end, free(), 'Host this game from the chosen checkpoint: every player comes back to '
+      .. 'their own ship and company', action_error('x4lan_lobby_continue'), 'continue')
+  else
+    native.start_rows(left, half)
+    native.who_rows(left)
+    native.rule_rows(right)
+    native.group(right, 'DLCs and mods')
+    lobby.native_dlc_rows(right)
+    lobby.native_mod_rows(right)
+    native.more_rows(right)
+    foot = native.foot(frame, options, width, {left, right}, lobby.taken_label('OPEN THE LOBBY', 'HOST'), host, free(),
+      'Make the game and get a join code for the other players. You start it from the lobby', action_error('x4lan_lobby_host'), 'host')
+  end
+  native.chain(head, tabs, left, foot)
+  left.properties.nextHorizontalTable = right.index
+  right.properties.prevHorizontalTable = left.index
+  right.properties.prevTable, right.properties.nextTable = tabs.index, foot.index
+  lobby.body = goes_on and {saved_left = left, saved_right = right} or {new_left = left, new_right = right}
+  lobby.give_places()
+  UI.give_focus(frame, 'host', {{'tabs', tabs}, {'left', left}, {'right', right}, {'foot', foot}}, options)
+end
+
+-- The settings of this PC: 'Multiplayer' in X4's own Settings.
+function native.settings_view(options, frame, head)
+  local y, width = native.wide(options, frame, head, 'settings')
+  local left, right = native.columns(frame, options, y, width)
+  native.you_rows(left)
+  local info = report_info('manual')
+  native.group(left, 'What this PC sends')
+  UI.report_switches(left, 4, 1, info)
+  native.group(left, 'Report a problem')
+  UI.report_ask(left, 4, 1, info)
+  local row = left:addRow({id = 'x4lan_lobby_openlog'}, {})
+  UI.button(row, 1, 4, 'Open log folder', function() request('OPENLOG') end, true, "Show the mod's log in its folder: " .. log_place(),
+    action_error('x4lan_lobby_openlog'))
+  UI.report_sent(left, 4, 1, info)
+  native.version_rows(right)
+  native.steam_rows(right)
+  native.firewall_rows(right)
+  native.folder_rows(right)
+  local foot = native.foot(frame, options, width, {left, right})
+  native.chain(head, left, foot)
+  left.properties.nextHorizontalTable = right.index
+  right.properties.prevHorizontalTable = left.index
+  right.properties.prevTable, right.properties.nextTable = head.index, foot.index
+  lobby.body = {settings_left = left, settings_right = right}
+  lobby.give_places()
+  UI.give_focus(frame, 'settings', {{'left', left}, {'right', right}, {'foot', foot}}, options)
+end
+
+-- Join with code: one of X4's small windows (its "user question") over the page, closed by X4's own Back and Escape. The
+-- launcher reads the clipboard when it opens (CLIP; state.clip = {n, kind, code}): a join code stands in the field at once.
+-- An invite code or an address is named, never shown. Nothing typed: JOIN takes what is on the clipboard, as it always did.
+function native.window_open()
+  local options = lobby.options
+  return options ~= nil and options.contextMenuMode == 'userquestion' and type(options.contextMenuData) == 'table'
+    and options.contextMenuData.id == native.JOIN_WINDOW
+end
+function native.close_window()
+  if native.window_open() then
+    pcall(lobby.options.closeContextMenu)
+  end
+end
+function native.draw_join()
+  local options = lobby.options
+  options.contextMenuMode = 'userquestion'
+  options.contextMenuData = {id = native.JOIN_WINDOW, width = Helper.scaleX(native.JOIN_WIDTH), y = Helper.viewHeight / 2}
+  options.createContextMenu()
+end
+function native.open_join()
+  local clip = type(lobby.state.clip) == 'table' and lobby.state.clip or {}
+  lobby.clip_before, lobby.clip_text, form.code_typed = tonumber(clip.n) or 0, nil, false
+  request('CLIP')
+  native.draw_join()
+end
+-- The launcher's answer to CLIP: into the field, unless the player has typed since.
+function native.take_clip()
+  local clip = type(lobby.state.clip) == 'table' and lobby.state.clip or nil
+  if not clip or not lobby.clip_before or (tonumber(clip.n) or 0) <= lobby.clip_before then
+    return
+  end
+  lobby.clip_before, lobby.clip_kind = nil, clip.kind
+  if not form.code_typed then
+    lobby.clip_text = clip.kind == 'code' and field(clip.code, MAX_CODE_BYTES) or nil
+    form.code = lobby.clip_text or form.code
+  end
+end
+function native.clip_line()
+  if lobby.clip_text and form.code == lobby.clip_text then
+    return 'This code was on your clipboard. Type another one if you like.'
+  elseif lobby.clip_kind == 'invite' or lobby.clip_kind == 'address' then
+    return 'Your clipboard holds ' .. (lobby.clip_kind == 'invite' and 'an invite code' or 'an address') .. '. Leave the field empty and press Join.'
+  elseif lobby.clip_kind == 'none' then
+    return 'Type the code the host sent you, or paste it with Ctrl+V.'
+  end
+  return 'Type the code the host sent you. An empty field takes the one on your clipboard.'
+end
+function native.join_pressed()
+  if field(form.code, MAX_CODE_BYTES) ~= '' then
+    join_typed()
+  elseif free() then
+    request('JOIN' .. join_suffix())
+  end
+end
+function native.join_window(frame)
+  frame:setBackground2('gradient_alpha_04', {color = UI.color('frame_background_semitransparent'), width = Helper.viewWidth,
+    height = Helper.viewHeight})   -- the page behind it darkens, as behind X4's own windows
+  local edge = 3 * Helper.borderSize
+  local ftable = frame:addTable(4, {tabOrder = 1, x = edge, y = edge, width = lobby.options.contextMenuData.width, defaultInteractiveObject = true})
+  UI.sizes(ftable)
+  local row = ftable:addRow(false, {})
+  UI.text(row, 1, 4, 'Join with code', 'title')
+  UI.line(ftable, 4, 1)
+  ftable:addEmptyRow(UI.SECTION / 2)
+  row = ftable:addRow({id = 'x4lan_lobby_code'}, {})
+  native.edit(UI.cell(row, 1, 4), 'x4lan_lobby_code', {name = 'Code or address', hint = 'Code', max = MAX_CODE_BYTES, big = true,
+    get = function() return form.code end,
+    set = function(text)
+      form.code_typed = form.code_typed or text ~= form.code
+      form.code = text
+    end, confirm = native.join_pressed,
+    tip = 'A join code (K7QX-3FNA), an invite code (X4MP-...) or an address (10.0.0.5:47001); Enter joins'})
+  row = ftable:addRow(false, {})
+  UI.text(row, 1, 4, native.clip_line, 'info')
+  ftable:addEmptyRow(UI.SECTION / 2)
+  row = ftable:addRow({id = 'x4lan_lobby_join'}, {})
+  native.big(row, 1, 3, lobby.taken_label('JOIN', function(taken) return taken.kind == 'JOIN' or taken.kind == 'JOINCODE' end),
+    native.join_pressed, free(), 'Join the game of this code', action_error('x4lan_lobby_joincode'))
+  UI.to_x4(native.big(row, 4, 1, 'Back', native.back, true), lobby.options)
+  ftable:addEmptyRow(UI.SECTION / 2)
+  local open = form.fresh_open == true or form.join_fresh or form.join_start ~= ''
+  row = ftable:addRow({id = 'x4lan_lobby_join_more'}, {})
+  UI.text(row, 1, 3, 'Come back with a new ship', free() and 'label' or 'inactive', nil, native.FRESH_TIP)
+  UI.button(row, 4, 1, open and 'Hide' or 'Show', function()
+    form.fresh_open = not open
+    if open then   -- folded away again: nothing of it counts unseen
+      form.join_fresh, form.join_start = false, ''
+    end
+    lobby.redraw_next = true
+  end, free(), native.FRESH_TIP)
+  if open then
+    row = ftable:addRow({id = 'x4lan_lobby_join_fresh'}, {})
+    UI.text(row, 1, 2, 'If you played in this game', free() and 'label' or 'inactive')
+    UI.button(row, 3, 2, form.join_fresh and 'Start anew' or 'Keep my old ship', function()
+      form.join_fresh = not form.join_fresh
+      lobby.redraw_next = true
+    end, free(), 'Your old ship and company, or a new start with a new ship')
+    local starts = join_start_choices()
+    if #starts > 1 then
+      row = ftable:addRow({id = 'x4lan_lobby_join_start'}, {})
+      UI.text(row, 1, 2, 'Where you start', free() and 'label' or 'inactive')
+      UI.dropdown(row, 3, 2, starts, form.join_start or '', function(id)
+        form.join_start = tostring(id or '')
+        lobby.redraw_next = true
+      end, free(), "As a new player of a running game, or when you start anew (Default: the host's start)", 'join_start')
+    end
+  end
+  return ftable:getVisibleHeight()
+end
+native.FRESH_TIP = 'For your next join, with a code or from the list: a new start instead of the ship you had in that game'
+
+-- X4's pages of ours: which view draws one in this phase. A game being made, joined or started has the page for itself: the
+-- Host menu and the settings give way to it (and are no way back from it).
+lobby.PAGES = {[PAGE] = 'page', [PAGE .. '_host'] = 'host', [PAGE .. '_settings'] = 'settings'}
+lobby.TITLES = {host = 'Host a game', settings = 'Multiplayer settings'}
+function native.screen_of(parameter)
+  local screen, view = lobby.PAGES[parameter], native.VIEWS[phase()] or 'start'
+  if screen == 'host' and view ~= 'start' or screen == 'settings' and view ~= 'start' and view ~= 'game' and view ~= 'error' then
+    local history = lobby.options.history
+    if type(history) == 'table' and type(history[1]) == 'table' and history[1].optionParameter == PAGE then
+      table.remove(history, 1)
+    end
+    return PAGE, 'page'
+  end
+  return parameter, screen
+end
+
+-- A test's picks (X4LS_TEST_PAGE_PICKS) are taken as their controls are drawn: the page opens the menu that has them, once.
+native.SAVED_PICKS = {savemods = true, savemod = true, addplayers = true, addstart = true, ['continue'] = true}
+function native.follow_picks()
+  local picks = type(lobby_config.picks) == 'table' and lobby_config.picks or nil
+  if not picks or lobby.picks_followed or not page_open() or not free() or lobby.PAGES[lobby.options.currentOption] ~= 'page' then
+    return
+  end
+  local saved, host_menu = false, false
+  for _, pick in ipairs(picks) do
+    local key = tostring(pick):match('^([%w_]+)=') or ''
+    saved = saved or native.SAVED_PICKS[key:gsub('%d+$', '')] == true
+    host_menu = host_menu or not native.ELSEWHERE_PICKS[key]
+  end
+  if saved and #lobby.saved_games() == 0 or not saved and #host_starts() == 0 then
+    return   -- the launcher has not told them yet
+  end
+  lobby.picks_followed = true
+  if host_menu then
+    form.host_saved, form.more_open = saved, true
+    native.open('host')
+  end
+end
+native.ELSEWHERE_PICKS = {roomlist = true, join_start = true}
+
+-- A preview's state (x4ls lobby --page-preview; the launcher sends no such field) names the screen its picture is of: 'page',
+-- 'host', 'saved', 'settings', 'join', or X4's own 'x4settings' and 'main'.
+function native.follow_preview()
+  local screen, stamp = lobby.state.screen, lobby.state.stamp
+  if lobby_config.show ~= true or type(screen) ~= 'string' or lobby.previewed == stamp or not page_open() and lobby.previewed == nil then
+    return
+  end
+  lobby.previewed = stamp
+  native.close_window()
+  local options = lobby.options
+  options.history = {}
+  form.host_saved, form.more_open = screen == 'saved', lobby.state.more_open == true
+  if screen == 'x4settings' or screen == 'main' then
+    options.submenuHandler(screen == 'main' and 'main' or 'settings')
+    return
+  end
+  options.submenuHandler(PAGE)
+  if screen == 'host' or screen == 'saved' then
+    native.open('host')
+  elseif screen == 'settings' then
+    native.open('settings')
+  elseif screen == 'join' then
+    native.open_join()
+  end
 end
 
 -- The progress view ---------------------------------------------------------------------------------------------------
@@ -6222,6 +7069,158 @@ function native.progress_view(options, frame, head)
 end
 end
 
+-- The mods of the game one joins (state.mods_ask, docs/MODS.md "Accept and join"), simple by the owner's word of 1 Jan 2027: the
+-- list, one warning when a mod in it may have program code nobody of us has checked, YES or NO. The join waits meanwhile and its
+-- place is kept. Unseen: YES carries the list's key, so that it counts for the list on the screen alone, and only MODS_READ_S
+-- after that very list appeared (the second of two clicks is no yes to something nobody has read); the keyboard and the
+-- controller begin at NO, for a changed list again. What a press does (the subscriptions stay, X4 starts once) is YES's tip.
+do
+local MODS_READ_S, MODS_PRESSED_S = 1.5, 5
+lobby.MODS_TITLE = 'This game uses these mods'
+lobby.MODS_WARNING = 'Mods marked ! may contain program code. Say yes only if you trust this host.'   -- (may: one that is still to be
+                                                                       -- fetched from the Workshop cannot be looked into before)
+lobby.MODS_KEPT = 'Steam keeps the Workshop mods afterwards.'
+-- Whether a mod is here or comes by itself behind YES; the others: lobby.ask_cannot.
+local COMES = {on = true, get = true, update = true}
+local function comes(mod)
+  return mod.state == 'on' or mod.comes == true or mod.comes == nil and COMES[mod.state] == true
+end
+
+function lobby.mods_ask()   -- the list, as long as the launcher asks
+  local ask = lobby.state.mods_ask
+  if type(ask) ~= 'table' or type(ask.rows) ~= 'table' or #ask.rows == 0 then
+    lobby.ask_shown, lobby.ask_pressed = nil, nil
+    return nil
+  end
+  return ask
+end
+-- Program code nobody of us has checked. Not said at all: yes, for everything that has to come.
+function lobby.ask_marked(mod)
+  return mod.program == true or mod.program == nil and mod.state ~= 'on'
+end
+function lobby.ask_from(mod)
+  if mod.state == 'on' then
+    return 'already on this PC'
+  end
+  return mod.source == 'host' and 'from the host' or 'Steam Workshop'
+end
+-- The mods that come or are here; whether one of them is marked; whether one has to be fetched from the Workshop.
+function lobby.ask_list(ask)
+  local out, marked, fetched = {}, false, false
+  for _, mod in ipairs(ask.rows) do
+    if type(mod) == 'table' and comes(mod) then
+      out[#out + 1] = mod
+      marked = marked or lobby.ask_marked(mod)
+      fetched = fetched or mod.state ~= 'on' and mod.source ~= 'host'
+    end
+  end
+  return out, marked, fetched
+end
+-- What cannot come this way, in one line with what the player can do; nil: everything can.
+function lobby.ask_cannot(ask)
+  local host, own = {}, {}
+  for _, mod in ipairs(ask.rows) do
+    if type(mod) == 'table' and not comes(mod) then
+      local names = mod.state == 'host' and host or own
+      names[#names + 1] = (field(mod.name, 60) .. ' ' .. field(mod.version, 24)):gsub('%s+$', '')
+    end
+  end
+  local out = {}
+  if #own > 0 then
+    out[1] = 'Cannot come this way: ' .. table.concat(own, ', ') .. '. Get ' .. (#own == 1 and 'it' or 'them') .. " from the author, put "
+      .. (#own == 1 and 'it' or 'them') .. " into X4's extensions folder and join again."
+  end
+  if #host > 0 then
+    out[#out + 1] = 'Yours is newer than the host\'s: ' .. table.concat(host, ', ') .. '. Ask the host to update ' .. (#host == 1 and 'it.' or 'them.')
+  end
+  return #out > 0 and table.concat(out, ' ') or nil
+end
+function lobby.ask_ready()   -- may YES be pressed now
+  local ask = lobby.mods_ask()
+  if not ask or ask.accept ~= true or ask.busy == true or not tostring(ask.key):match('^%x+$') then
+    return false
+  end
+  local shown, pressed = lobby.ask_shown, lobby.ask_pressed
+  return shown ~= nil and shown.key == ask.key and now() - shown.at >= MODS_READ_S
+    and not (pressed and pressed.key == ask.key and now() - pressed.at < MODS_PRESSED_S)
+end
+function lobby.ask_press()
+  if lobby.ask_ready() then
+    local key = lobby.mods_ask().key
+    lobby.ask_pressed = {key = key, at = now()}
+    request('GETMODS|' .. key)
+  end
+end
+function lobby.ask_note_shown(ask)
+  if not lobby.ask_shown or lobby.ask_shown.key ~= ask.key then
+    lobby.ask_shown = {key = ask.key, at = now()}
+  end
+  if ask.busy == true then
+    lobby.ask_pressed = nil
+  end
+end
+function lobby.ask_tip(ask)
+  return type(ask.text) == 'string' and ask.text ~= '' and ask.text or 'The mods are fetched, and you join by yourself'
+end
+
+function native.mods_view(options, frame, head)
+  local ask, geometry = lobby.mods_ask(), options.table
+  lobby.ask_note_shown(ask)
+  local busy, mods, marked, fetched = ask.busy == true, lobby.ask_list(ask)
+  local y, width = UI.wide(options, frame, head, lobby.MODS_TITLE)
+  local foot = body_table(frame, 4, geometry.x, y, width, geometry.height, 2)
+  foot:setColWidthPercent(1, 20)
+  foot:setColWidthPercent(4, 30)
+  local cannot = lobby.ask_cannot(ask)
+  if cannot then
+    UI.text(foot:addRow(false, {}), 1, 4, cannot, 'body')
+  end
+  if busy then   -- pressed: what goes on
+    for index = 1, 2 do
+      if line(index) ~= '' then
+        UI.text(foot:addRow(false, {}), 1, 4, plain(line(index)), index == 1 and 'strong' or 'body')
+      end
+    end
+  else
+    if fetched then
+      UI.text(foot:addRow(false, {}), 1, 4, lobby.MODS_KEPT, 'info')
+    end
+    if marked then
+      UI.text(foot:addRow(false, {}), 1, 4, lobby.MODS_WARNING, 'warning')
+    end
+  end
+  UI.line(foot, 4, 1)
+  foot:addEmptyRow(Helper.borderSize)
+  local row = foot:addRow({id = 'x4lan_lobby_modsfoot'}, {})
+  native.big(row, 1, 1, busy and 'Cancel' or 'NO', function() request('CANCEL') end, true, 'Back to the list of games', action_error('x4lan_lobby_cancel'))
+  if ask.accept == true and not busy then
+    native.big(row, 4, 1, 'YES, INSTALL AND JOIN', lobby.ask_press, lobby.ask_ready, lobby.ask_tip(ask), action_error('x4lan_lobby_modsaccept'))
+  end
+  foot.properties.y = geometry.y + geometry.height - foot:getVisibleHeight()
+  local list = body_table(frame, 5, geometry.x, y, width, foot.properties.y - y - 2 * Helper.borderSize, 3)
+  list:setColWidthPercent(1, 3)
+  list:setColWidthPercent(3, 15)
+  list:setColWidthPercent(4, 22)
+  list:setColWidthPercent(5, 12)
+  for index, mod in ipairs(mods) do
+    local item = mod.state ~= 'on' and type(mod.item) == 'string' and mod.item:match('^%d+$') or nil
+    row = list:addRow(item and {id = 'x4lan_lobby_mod' .. index} or false, {})
+    UI.text(row, 1, 1, lobby.ask_marked(mod) and '!' or '', 'strong', {halign = 'center', color = 'text_warning'})
+    UI.text(row, 2, 1, field(mod.name, 60), 'strong')
+    UI.text(row, 3, 1, field(mod.version, 24), 'label')
+    UI.text(row, 4, 1, lobby.ask_from(mod), 'label', {color = 'text_lowlight'})
+    if item then
+      UI.button(row, 5, 1, 'Page', function() request('MODPAGE|' .. item) end, true, "This mod's own page in the Steam Workshop",
+        action_error('x4lan_lobby_mod' .. index))
+    end
+  end
+  UI.chain(head, list, foot)
+  lobby.body = {mods = list}
+  lobby.give_places()
+  UI.give_focus(frame, 'mods ' .. tostring(ask.key), {{'foot', foot}, {'list', list}}, options)   -- at NO, and there again for another list
+end
+end
+
 -- The game view -------------------------------------------------------------------------------------------------------
 -- hosting, waiting: the join code big with Copy, the players with ready marks, the connection, Start.
 
@@ -6308,7 +7307,8 @@ local function step_text(step, ready)
       text = text .. ' (' .. mb(amounts[1]) .. ' of ' .. mb(amounts[2]) .. ' MB)'
     end
   else
-    text = STEP_TEXT[step.what] or 'Getting ready'
+    text = step.what == 'lookup' and (step.why == 'mods?' and 'Reads the list of mods' or step.why == 'mods' and 'Getting the mods')
+      or STEP_TEXT[step.what] or 'Getting ready'
   end
   local age = tonumber(step.age_s)
   if age and age >= STALL_S and step.what ~= 'ready' then
@@ -6336,7 +7336,7 @@ function native.slot_info_of(state)
   return out
 end
 -- What a slot is, in words: "Ben's player", "Your player last time", "New player", or '' (a new game's slot); with
--- when it was last played (names-1): "Ben's player · last played 10 Dec 22:40".
+-- when it was last played (names-1): "Ben's player · last played 10 Dec 10:40 PM".
 function native.slot_owner_text(info)
   if not info then
     return ''
@@ -6543,6 +7543,24 @@ function native.game_view(options, frame, head)
   local state = lobby.state
   status_row(head, game_status())
   restarted_row(head)
+  local said = lobby.code_note()
+  if said then   -- above the code: it is read before the code is sent
+    UI.spacer(head, 6)
+    local row = head:addRow(false, {interactive = false})
+    if said.home then
+      UI.icon(row, 1, 'workshop_error', 'icon_warning')
+    elseif said.copied ~= nil then   -- a tick only for the code that works everywhere, not for a server that is silent
+      UI.icon(row, 1, 'widget_tick_01', 'icon_positive')
+    end
+    UI.text(row, 2, 4, said.text, said.home and 'warning' or 'body')
+  end
+  local warned = lobby.host_warning()
+  if warned then
+    UI.spacer(head, 6)
+    local row = head:addRow(false, {interactive = false})
+    UI.icon(row, 1, 'workshop_error', 'icon_warning')
+    UI.text(row, 2, 4, warned, 'warning')
+  end
   local code = type(state.code) == 'string' and state.code ~= '' and state.code or nil
   local invite = type(state.invite) == 'string' and state.invite ~= '' and state.invite or nil
   if code or invite then
@@ -6561,8 +7579,11 @@ function native.game_view(options, frame, head)
       copy.properties.y = math.floor((UI.CODE - UI.ROW) / 2)
     end
     row = head:addRow(false, {})
-    UI.text(row, 2, 4, state.host and ((invite and 'The invite code' or 'The code') .. ' is on your clipboard. Send it to the other players.')
-      or 'Others can join this game with this code.', 'info')
+    local where = (invite and 'The invite code' or 'The code') .. ' is on your clipboard. Send it to the other players.'
+    if said and type(said.hint) == 'string' then
+      where = said.hint
+    end
+    UI.text(row, 2, 4, state.host and where or 'Others can join this game with this code.', 'info')
     local game = type(state.game) == 'table' and state.game or {}
     -- no address on the page (a stream would show it): LAN players find the game in their list or use the code
     if state.host and type(game.address) == 'string' and game.address:match('^[%d%.]+$') then
@@ -6793,6 +7814,11 @@ function native.error_view(options, frame, head)
     row = head:addRow(false, {})
     UI.text(row, 2, 4, lines[index], 'body')
   end
+  local ask = lobby.mods_ask()
+  if ask and lobby.ask_cannot(ask) then   -- mods that no press brings: which, and what to do
+    row = head:addRow(false, {})
+    UI.text(row, 2, 4, lobby.ask_cannot(ask), 'body')
+  end
   UI.line(head, 5, 2)
   row = head_row(head, {id = 'x4lan_lobby_actions'}, {})
   if helperless then
@@ -6816,24 +7842,18 @@ function native.error_view(options, frame, head)
       row = head:addRow(false, {})
       UI.text(row, 2, 4, get.text, 'body')
     end
-    if type(get.items) == 'table' and #get.items > 0 then
-      row = head_row(head, {id = 'x4lan_lobby_getmods'}, {})
-      if get.page then   -- Steam refused it, or X4's sync did not bring it: the one step left is the player's own
-        UI.button(row, 2, 2, 'Open its Workshop page', function()
-          request('MODPAGE')
-        end, true, 'Steam shows ' .. tostring(get.page) .. ': press Subscribe there', action_error('x4lan_lobby_modpage'))
-      end
-      UI.button(row, 4, 2, 'Get this game\'s mods', function()
-        request('GETMODS')
-      end, true, 'Steam subscribes you to these Workshop items; then X4 starts once in your own profile and its Workshop sync fetches them',
-        action_error('x4lan_lobby_getmods'))
+    if type(get.items) == 'table' and #get.items > 0 and get.page then   -- Steam refused it, or X4's sync did not bring it: the
+      row = head_row(head, {id = 'x4lan_lobby_getmods'}, {})             -- one step left is the player's own. (No button here takes
+      UI.button(row, 4, 2, 'Open its Workshop page', function()          -- several mods with one press: Try again asks for each.)
+        request('MODPAGE')
+      end, true, 'Steam shows ' .. tostring(get.page) .. ': press Subscribe there', action_error('x4lan_lobby_modpage'))
     end
   end
   if lobby_config.netplay and PIPE then   -- the Steam helper's log, in Explorer
     row = head_row(head, {id = 'x4lan_lobby_openlog'}, {})
     UI.button(row, 4, 2, 'Open log folder', function()
       request('OPENLOG')
-    end, true, 'Show the X4 Online helper\'s log in Explorer: ' .. log_place(),
+    end, true, "Show the mod's log in Explorer: " .. log_place(),
       action_error('x4lan_lobby_openlog'))
   end
   if lobby_config.netplay then   -- a failed host or join: Send report is offered at once
@@ -7003,15 +8023,32 @@ function native.choosing_view(options, frame, head)
   end, 'info')
 end
 
--- The in-session page in the start menu (x4ls lobby --page-preview, phase preview_session, no launcher sends it): the
--- probe's page as UI.session_page draws it in a session, from the state (slot, clients, confirming), to see it in X4.
+-- The page during a game in the start menu (x4ls lobby --page-preview, phase preview_session, no launcher sends it): the
+-- probe's page as UI.session_page draws it in a session, from the state, to see it in X4. state.view: 'stats' or 'report';
+-- state.sync, state.resync, state.companies, state.receivers, state.colors: what the probe would know.
 function native.preview_session_view(options, frame, head)
   local state = lobby.state
-  UI.session_page(head, {slot = tonumber(state.slot) or 2, clients = tonumber(state.clients) or 2, left = state.left == true,
-    lobby = state, confirming = state.confirming == true, relay = 'Relay 127.0.0.1:47000',
+  local amount = state.amount or ''
+  UI.MAP_MARKER = type(state.marker) == 'string' and state.marker or 'square'   -- (to see X4's marks side by side)
+  UI.session_page(head, {options = options, view = state.view, slot = tonumber(state.slot) or 2, clients = tonumber(state.clients) or 2,
+    mods = function() return state.mods end, left = state.left == true, hosts = state.hosts == true, lobby = state, confirming = state.confirming == true,
     active = function() return state.left ~= true end, minutes = function() return '12:34' end,
-    copy = function() request('COPY') end, copied = function() return false end,
-    confirm = function() end, leave = function() end})
+    copy = function() request('COPY') end, copied = function() return false end, kick = state.hosts == true and function() end or nil,
+    let_in = state.hosts == true and function() end or nil,
+    confirm = function() end, leave = function() end, open = function() end, back = function() end, copy_text = function() end,
+    color = function(slot) return type(state.colors) == 'table' and state.colors[slot] or nil end,
+    company = function(slot) return type(state.companies) == 'table' and state.companies[slot] or nil end,
+    slow = function(slot) return slot == tonumber(state.slow) end,
+    resync = {host = state.hosts == true, state = function() return type(state.resync) == 'table' and state.resync or {} end,
+      left = function() return type(state.resync) == 'table' and state.resync.left or nil end, start = function() end},
+    restart = {host = state.hosts == true, state = function() return {} end, start = function() end},
+    map = function() return type(state.map) == 'table' and state.map or nil, 'off' end, step_ms = function(slot) return type(state.step_ms) == 'table' and state.step_ms[slot] or nil end,
+    sync = {lines = function() return type(state.sync) == 'table' and state.sync or {} end, toggle = function() end,
+      address = function() return '203.0.113.77:47000' end, address_shown = function() return false end, show_address = function() end},
+    transfer = {own = function() return type(state.receivers) == 'table' end, receivers = function() return state.receivers end, stations = true,
+      to = function() end, set_to = function() end, amount = function() return amount end, set_amount = function(text) amount = text end,
+      balance = function() return 1250000 end, send = function() end},
+    report = {send = function() end, note = function() return '' end, set_note = function() end, typing = function() end}})
 end
 
 local VIEWS = {idle = 'start', browsing = 'start', starting = 'start', preparing = 'progress', joining = 'progress',
@@ -7037,7 +8074,12 @@ local function draw_native(options, head)
     return false
   end
   lobby.body = nil
-  local view = native[(VIEWS[phase()] or 'start') .. '_view']
+  local named = VIEWS[phase()] or 'start'
+  if named == 'progress' and lobby.mods_ask() then
+    named = 'mods'
+  end
+  local view = native[((lobby.screen == 'host' or lobby.screen == 'settings') and lobby.screen or named) .. '_view']
+  UI.sizes(head)
   local ok, why = pcall(view, options, options.optionsFrame, head)
   if not ok then
     lobby.native_off = true
@@ -7051,7 +8093,7 @@ lobby.draw_native = draw_native
 -- X4's own Extensions page in X4 Online's X4: its On/Off on an official pack counts for the next new game hosted here (the
 -- launcher reads what X4 wrote: dlcs.py), and one sentence of ours above X4's own says so, and why a saved game may show
 -- another list. X4 asks its menu for that text at every draw. Not in a Steam-started X4 (PIPE): that page is the player's own.
-lobby.EXTENSIONS_TEXT = 'X4 Online: a DLC pack turned on or off here counts for the next NEW game you host, after X4 was '
+lobby.EXTENSIONS_TEXT = UI.NAME .. ': a DLC pack turned on or off here counts for the next NEW game you host, after X4 was '
   .. 'started again. A saved game keeps the packs it was made with.'
 function lobby.extensions_page(options)
   local stock = options.warningExtensions
@@ -7064,6 +8106,12 @@ function lobby.extensions_page(options)
   end
 end
 
+lobby.settings_entry = {id = PAGE .. '_settings', name = 'Multiplayer', submenu = PAGE .. '_settings'}
+lobby.single_entry = {id = 'x4lan_single', name = 'Single-player: your own X4', callback = function()
+  if free() then
+    request('SINGLEPLAYER')
+  end
+end}
 local function install(options)
   local rows = page_rows()
   -- lobby.title: the entry's name (a playtest kit's menu says so, so a PC with it and an X4 Online install shows two
@@ -7086,32 +8134,40 @@ local function install(options)
     local main = options.currentOption == 'main' and options.isStartmenu
     if main and type(option) == 'table' and option.id == 'settings' then
       pcall(stock_row, ftable, entry, ...)
+      if lobby_config.single then   -- X4 that Steam's Play started through X4 Online: the player's own game, one press away
+        pcall(stock_row, ftable, lobby.single_entry, ...)
+      end
+    end
+    if options.currentOption == 'settings' and options.isStartmenu and lobby_config.netplay and not lobby.native_off
+        and type(option) == 'table' and option.id == 'privacy' then
+      pcall(stock_row, ftable, lobby.settings_entry, ...)
     end
     return stock_row(ftable, option, ...)
   end
   options.displayOptions = function(parameter, ...)
-    if parameter ~= PAGE then
+    if not lobby.PAGES[parameter] then
       return stock_draw(parameter, ...)
     end
+    parameter, lobby.screen = lobby.native.screen_of(parameter)
     lobby.drawing = true
     lobby.drawn = false
     lobby.editing = false   -- a new page has no active edit box
     lobby.stale = false
     local ok, why = pcall(stock_draw, 'multiplayer', ...)
     lobby.drawing = false
-    options.currentOption = PAGE   -- a refresh draws this page again
+    options.currentOption = parameter   -- a refresh draws this page again
     if not ok then
       note('DRAW_ERROR ' .. tostring(why))
     elseif not lobby.drawn then
       note('DRAW_EMPTY the menu drew no row of the multiplayer page')
     end
-    note('PAGE phase=' .. tostring(lobby.state.phase))   -- the page was drawn (opened, or refreshed for a new state)
+    note('PAGE phase=' .. tostring(lobby.state.phase) .. (lobby.screen ~= 'page' and ' screen=' .. tostring(lobby.screen) or ''))   -- the page was drawn (opened, or refreshed for a new state)
   end
   options.submenuHandler = function(parameter, ...)
-    if parameter == PAGE then
-      return options.displayOptions(PAGE)
+    if lobby.PAGES[parameter] then
+      return options.displayOptions(parameter)
     end
-    if parameter == nil and options.currentOption == PAGE then   -- Back from the page to a nameless entry (show_once)
+    if parameter == nil and page_open() then   -- Back from the page to a nameless entry (show_once)
       note('BACK_UNNAMED the page was left to an entry with no page name: as from a first page')
       if options.isStartmenu then
         return stock_handle('main', ...)
@@ -7121,6 +8177,13 @@ local function install(options)
       end
     end
     return stock_handle(parameter, ...)
+  end
+  local stock_window = options.createContextMenuUserQuestion
+  options.createContextMenuUserQuestion = function(frame, ...)
+    if lobby.native.window_open() then
+      return lobby.native.join_window(frame)
+    end
+    return stock_window(frame, ...)
   end
   lobby.extensions_page(options)
   lobby.options = options
@@ -7293,6 +8356,7 @@ local function apply_state(state)
   local changed = state.phase ~= lobby.state.phase
   lobby.state = state
   lobby.firewall_hears(state)
+  lobby.native.take_clip()
   local load_in = tonumber(state.load_in)   -- the countdown's start (load_countdown); kept through 'session'
   if (state.phase == 'loading' or state.phase == 'session') and load_in then
     -- 'session' may be the first state with it (a start a few seconds ahead: the 'loading' ones fell between two reads)
@@ -7392,6 +8456,11 @@ local function update()
     lobby.editing = false
     redraw()
   end
+  if lobby.under_window and not lobby.native.window_open() then   -- the window closed: the page under it as it is now
+    redraw()
+  end
+  pcall(lobby.native.follow_picks)
+  pcall(lobby.native.follow_preview)
   if UI.report_due() then   -- a Send report the launcher did not answer: the button is free again
     lobby.redraw_next = true
   end
@@ -7409,7 +8478,7 @@ local function update()
       end
     end
   end
-  if polls % (PIPE and PIPE_POLL_FRAMES or POLL_FRAMES) ~= 0 then   -- a few times a second
+  if polls % (lobby.previewed and 2 or PIPE and PIPE_POLL_FRAMES or POLL_FRAMES) ~= 0 then   -- a few times a second
     return
   end
   local state, why = read_state()

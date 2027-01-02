@@ -104,3 +104,29 @@ of nine games, and whether their live place is this step's or the last one's han
 INFERENCE until a game shows it: that the copy was old on the second PC in that step. The other way to the same look is a
 yes that our wrapper took back because the door's animations were not there. `door_place=` tells the two apart: `far` with
 its step (the two more than a metre apart, and the answer another) for the first, `cold` unlike on two PCs for the second.
+
+## 1 January 2027: open for the eyes, shut for the body
+
+A wish of 30 December and of 1 January: "the door animation opens but they still can't walk through it". READING: a
+body's collision shape holds its moving parts where they were at its last refresh (0xbff80 -> 0xc2c00). X4 refreshes in
+every step only what the universe's player is aboard of (the first object of class 0x49 among its parents, all that
+stands in it, all it stands in); anything else gets a due time 0.4 to 0.5 s later with a view near, 5 s with none
+(0xc2810, ours: `region_camera/shape`). That player is player 1 on every PC. So where player 1 is not aboard, the two
+halves of a door stand in the way up to half a second after they were seen to open, and on a server whose place 1 is its
+own for everybody.
+
+`perf/shape_aboard.rs` puts the due time of what the walking players 2 to 8 are aboard of to now, in both places that ask
+it: the stub of 0xbffb7, and the early way out of the physics step (`X4MP_SHAPE_DUE`), which would pass it over. From there
+X4 goes its own way, as for player 1. `X4MP_DOORS_FREE=0`: as before.
+
+## 1 January 2027: a door opens for who is on their way to it
+
+MEASURED in older games at 50 steps a second (the body's place in every step): player 1 at a battleship's bridge booth is
+seen by the door 2.09 m before it, reaches it 20 steps later and is let through 13 steps after that, 33 steps (0.66 s) after
+the door was asked; a station's corridor door lets through 15 to 19 steps after. That is X4's own: its halves need that long.
+At a server's 10 steps a second the quarter of a second before the booth is most of a second.
+
+`pilot_foot_doors/ahead.h`: X4's presence test is asked as well for where a walking player, player 1 too, will be in 0.45 s
+by their body's own motion in the trigger component's frame. X4's room test and filter come first, so locked doors and those
+of other rooms stay shut; nobody passes a shut one. `doors=`'s last number counts the answers it gave. `X4MP_DOORS_AHEAD=0`:
+as X4 has it. OPEN: behind a fast way in the newcomer's PC has no last place for one step; that way is off.

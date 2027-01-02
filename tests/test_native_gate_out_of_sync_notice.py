@@ -191,16 +191,19 @@ class OutOfSyncNotice(unittest.TestCase):
                 self.assertEqual(list(self.g.held.values()), ['apart', 'apart'])
                 self.assertFalse(self.g.X4LAN_RESYNC_UI.state().flagged)
                 self.assertEqual(m.page_line(5), '240 steps differed from step 3430 and matched again: the game is in sync')
-                # the next one that stays is told as out of sync, and stays so
+                # the next one that stays is told as out of sync, and as in sync again in its turn
                 self.view('16070|310|3430|1|1:aa,2:bb||-|-|||16001:16070||')
                 self.assertTrue(self.watch(500, 16071))
                 self.assertIn('OUT OF SYNC since step 16001', self.chat()[-1])
                 self.view('18000|310|3430|0|1:aa,2:aa||-|-|||16001:16070||')
-                self.assertFalse(self.watch(700, 18001))
-                self.assertEqual(len(self.chat()), 3)
-                self.assertTrue(self.g.X4LAN_RESYNC_UI.state().flagged)
+                self.assertTrue(self.watch(700, 18001))
+                self.assertEqual((len(self.chat()), self.chat()[-1]), (4, 'The game is in sync again, nothing is needed.'))
+                self.assertFalse(self.g.X4LAN_RESYNC_UI.state().flagged)
+                m.split_gate()                                     # what was unlike in a split ends no session behind it
+                self.assertEqual(set(self.g.held.values()), {'apart'})
+                self.assertEqual([r for r in self.g.logs.values() if r.startswith('UI_REF_SPLIT') and 'in_sync' in r], [])
                 rows = [r.split(' ')[0] for r in self.g.logs.values() if r.startswith('OOS_') and 'STILL' not in r]
-                self.assertEqual(rows, ['OOS_NOTICE', 'OOS_BACK', 'OOS_NOTICE'])
+                self.assertEqual(rows, ['OOS_NOTICE', 'OOS_BACK', 'OOS_NOTICE', 'OOS_BACK'])
 
     def test_one_step_splits_that_match_again_are_in_sync_and_save_nothing(self):
         """11 Dec, the owner's games: one step differed (23392, then 30561; 577 in another game), the next was equal again;

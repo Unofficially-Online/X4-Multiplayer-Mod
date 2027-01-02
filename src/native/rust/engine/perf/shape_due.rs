@@ -8,8 +8,8 @@
 //!
 //! The answer stays X4's, bit for bit. A body goes the whole way when the time has come, when our table has not
 //! aligned its holder yet (its first question, and the first one after a join or a load forgot the table), when the
-//! battle fixture or a dock keys it, when a lift carries it, when it is, holds or stands on the player's own object, and
-//! when a step is not an ordinary one.
+//! battle fixture or a dock keys it, when a lift carries it, when it is, holds or stands on the player's own object or
+//! what another player on foot is aboard of (`shape_aboard`), and when a step is not an ordinary one.
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{class_id, component, physics_body_record as record_at, shape_holder, thread_state, universe};
@@ -18,7 +18,7 @@ use x4::hook::Code;
 use x4::patch::{Site, Stub};
 use x4::{Address, Cell, Row, gate, image, tls};
 
-use super::{ab, v3_register};
+use super::{ab, shape_aboard, v3_register};
 use crate::determinism::physics::shape as body;
 
 /// X4's update of one body's shape.
@@ -285,7 +285,8 @@ extern "C" fn asked(record: usize, force: u8) {
         && is_aligned(entry)
         && !(0..FIXTURE_COUNT.get()).any(|i| FIXTURE.at(i) == owner)
         && !is_own(|i| OWN.at(i), OWN_COUNT.get(), owner)
-        && !body::on_a_lift(Address::new(owner), runtime);
+        && !body::on_a_lift(Address::new(owner), runtime)
+        && !shape_aboard::has(Address::new(owner));
     if pass {
         PASSED.fetch_add(1, Relaxed);
         if mode() == PASS {

@@ -12,6 +12,12 @@
 //! of each PC's own (`leave::only_here`), so the list of the world's things, the meshes and the players' clicks go on as if it
 //! were left out (`plan::Plan::is_outside`).
 //! The space a player is in is checked always, but when its sector has an owner.
+//! WHO OPENED OTHERWISE IS COUNTED ON EVERY PC (`sown_bk_loud` and `_last`, the same everywhere). `sown_eq_loud` is the owner's own.
+//! MEASURED (a public round of 0.29.9.6, the log of one PC): another PC opened two sectors so, one of them was not the same behind it
+//! (`sown_bk_apart`), and this PC's own count said 0. `sown_bk_apart_last` names the sector that was not the same.
+//! SUCH A WORD MAY COME TOO LATE: all PCs found the sector equal meanwhile, and it opened by itself. Then it is no opening and counts in
+//! `sown_bk_late_words` alone. What was raised in the sector goes with the word, and it was told to nobody before row 652; what goes with
+//! the word of an equal opening always was. `sown_bk_late_bytes`: how much that is.
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::{Cell, Row, net, os};
@@ -74,6 +80,16 @@ static TOLD: [Cell<Option<u64>>; PLAYERS_MAX + 1] = [const { Cell::new(None) }; 
 static WERE_SAME: AtomicU64 = AtomicU64::new(0);
 /// and those that were not. More than 0: the PCs are apart there.
 static WERE_APART: AtomicU64 = AtomicU64::new(0);
+/// The last of them, by its key.
+static LAST_APART: AtomicU64 = AtomicU64::new(0);
+/// Sectors that opened though a ship was otherwise somewhere, by their owner's word: the same on every PC. Must stay 0;
+static OTHERWISE: AtomicU64 = AtomicU64::new(0);
+/// the last one's key.
+static LAST_OTHERWISE: AtomicU64 = AtomicU64::new(0);
+/// Such words that came when the sector had opened by itself, found equal by all PCs,
+static LATE: AtomicU64 = AtomicU64::new(0);
+/// and the bytes of what was raised in it that went with them: told all the same. Both the same on every PC.
+static LATE_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Sectors that came back in the step they opened: the same on every PC.
 static AT_ONCE: AtomicU64 = AtomicU64::new(0);
 /// Sums that came too late: the sector had an owner again, or somebody joined.
@@ -88,7 +104,19 @@ pub(super) fn forget() {
     let length = net::environment_variable(SWITCH, &mut text) as usize;
     let mode = text.get(..length).and_then(super::plan::number).unwrap_or(ON);
     MODE.store(mode, Relaxed);
-    [&WERE_SAME, &WERE_APART, &AT_ONCE, &STALE, &READ_US].iter().for_each(|count| count.store(0, Relaxed));
+    let of_all = [
+        &WERE_SAME,
+        &WERE_APART,
+        &LAST_APART,
+        &OTHERWISE,
+        &LAST_OTHERWISE,
+        &LATE,
+        &LATE_BYTES,
+        &AT_ONCE,
+        &STALE,
+        &READ_US,
+    ];
+    of_all.iter().for_each(|count| count.store(0, Relaxed));
 }
 
 /// Sectors that had an owner come back into the check, the same on every PC.
@@ -101,6 +129,24 @@ pub(super) fn at_once(place: usize) {
     if brings_back() {
         PLAN.set_outside(place, AGAIN);
         AT_ONCE.fetch_add(1, Relaxed);
+    }
+}
+
+/// Every PC in the step the sector `key` opens though its owner says that a ship is otherwise somewhere. `hurries`: for a resync,
+/// behind which all load one PC's world: that is no fault.
+pub(super) fn opens_otherwise(key: u64, hurries: bool) {
+    if !hurries {
+        OTHERWISE.fetch_add(1, Relaxed);
+        LAST_OTHERWISE.store(key, Relaxed);
+    }
+}
+
+/// Every PC in the same step: an owner's word about the opening came when his sector had opened by itself, with so many `bytes` of what
+/// was raised in it. `is_loud`: it said that a ship is otherwise somewhere.
+pub(super) fn word_too_late(is_loud: bool, bytes: usize) {
+    if is_loud {
+        LATE.fetch_add(1, Relaxed);
+        LATE_BYTES.fetch_add(bytes as u64, Relaxed);
     }
 }
 
@@ -151,6 +197,9 @@ pub(super) fn go(tick: u64, there: u32, is_quiet: bool) {
         };
         PLAN.set_outside(place, state);
         count.fetch_add(1, Relaxed);
+        if let Some((key, _)) = PLAN.named(place).filter(|_| !same) {
+            LAST_APART.store(key, Relaxed);
+        }
         stop();
     } else if READS.load(Relaxed) {
         read(tick);
@@ -239,6 +288,14 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_bk_at_once", AT_ONCE.load(Relaxed));
     row.u64("sown_bk_stale", STALE.load(Relaxed));
     row.u64("sown_bk_read_us", READ_US.load(Relaxed));
+}
+
+/// The part of `PERF_NOW`, the same on every PC.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_bk_loud", OTHERWISE.load(Relaxed))
+        .hex_u64("sown_bk_loud_last", LAST_OTHERWISE.load(Relaxed));
+    row.hex_u64("sown_bk_apart_last", LAST_APART.load(Relaxed));
+    row.u64("sown_bk_late_words", LATE.load(Relaxed)).u64("sown_bk_late_bytes", LATE_BYTES.load(Relaxed));
 }
 
 /// What C calls (session/own_snap/sums.h).

@@ -7,6 +7,7 @@ X4's own save menu, in a game of his own, stays (own_saves). A profile that a ru
 started with is never wiped: it belongs to another session on this PC.
 """
 import gzip
+import html
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from pathlib import Path
 import shutil
 
 from . import game, report, wineplat
+from .modname import MOD_NAME, NAMES
 
 ALL_PROFILES = (45850, 45851, 45853, 45854, 45855, 45856, 45857, 45858, 45859, 45860, 45861, 45862,
                 45863, 45864, 45865, 45866, 45867, 45868, 45869, 45870)
@@ -32,8 +34,9 @@ PLAYER_PROFILE = PROFILES[0]
 CAPTURE_PROFILE = 45841  # tools/dev/native_gate_snapshot.lua only saves inside .../45841/save
 SNAPSHOT_SLOT = 'save_009.xml.gz'
 OWN_SAVES = re.compile(r'(?:save_\d{3}|quicksave|autosave_\d{2})\.xml\.gz')   # the names of X4's own save menu
-# (saves.save_description, the probe's and the capture's SaveGame, the library's own saves: a join's or resync's and the timed ones)
-SESSION_NAMES = ('X4 Online: ', 'X4 game', 'Native lockstep ', 'MP join ', 'MP save ')
+# (saves.save_description, the probe's and the capture's SaveGame, the library's own saves: a join's or resync's and the timed ones;
+# the mod's own name stands before ': ', in saves of older versions the old one)
+SESSION_NAMES = (*(f'{name}: ' for name in NAMES), 'X4 game', 'Native lockstep ', 'MP join ', 'MP save ')
 SAVES_NOTE = 'x4lan-saves.json'   # in a player's profile: the files of save/ as the launcher left them (note_saves)
 
 
@@ -94,14 +97,14 @@ def profile_folder_error(path, error=None):
             "Windows' Documents folder is pointing to a OneDrive folder that no longer exists or cannot be written to "
             "(X4 itself reads Windows' Documents folder directly). "
             "Open File Explorer, right-click Documents -> Properties -> Location -> Restore Default "
-            "(or turn off Documents backup in OneDrive; if Windows Security Controlled folder access is on, allow X4 Online), "
+            f"(or turn off Documents backup in OneDrive; if Windows Security Controlled folder access is on, allow {MOD_NAME}), "
             "then try again."
         )
     return (
         f"Cannot access X4's multiplayer profile folder at {path} ({detail}). "
         "X4 stores its profiles in Windows' Documents folder. "
         "Check that the folder exists and is writable; if Windows Security -> Ransomware protection -> "
-        "Controlled folder access is turned on, allow X4 Online (or turn it off), then try again."
+        f"Controlled folder access is turned on, allow {MOD_NAME} (or turn it off), then try again."
     )
 
 
@@ -747,7 +750,7 @@ def of_a_session(save):
             found = saves.SAVE_XML_NAME.search(f.read(1 << 16))
     except (OSError, EOFError, ValueError):
         return False
-    return found is not None and found.group(2).decode('utf-8', 'replace').startswith(SESSION_NAMES)
+    return found is not None and html.unescape(found.group(2).decode('utf-8', 'replace')).startswith(SESSION_NAMES)
 
 
 def bring_back(profile, runs, lane, root=None):

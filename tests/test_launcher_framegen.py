@@ -207,7 +207,7 @@ class HeldOff(Folder):
         self.assertFalse(self.note.exists())
         self.assertEqual(framegen.off_text(), '')
 
-    def test_the_page_puts_it_back(self):
+    def test_an_older_pages_switch_still_does_what_it_says(self):
         self.own_config()
         self.start()
         framegen.ended(['client1'])
@@ -284,7 +284,7 @@ class HeldOff(Folder):
         self.x4_sets('on')
         self.assertEqual(self.start(), 'on')
 
-    def test_a_note_that_cannot_be_read_means_off_and_nothing_is_written(self):
+    def test_a_note_that_cannot_be_read_means_off(self):
         self.own_config()
         self.start()
         framegen.ended(['client1'])
@@ -305,9 +305,11 @@ class HeldOff(Folder):
         for broken in ('[]', '{', '{"off": "yes"}'):
             self.note.write_text(broken, encoding='utf-8')
             self.assertEqual(self.start(), 'off')
-            self.assertEqual(self.note.read_text(encoding='utf-8'), broken)
-        framegen.choose(True)                                  # the page's switch is there and puts it back
-        self.assertEqual(self.start(), 'on')
+            self.assertEqual(framegen.note().get('written'), True)   # a whole note in its place: X4's own settings
+            self.assertEqual(framegen.off_text(), '')
+            self.x4_sets('on')                                       # turn it on again, as behind any such end
+            self.assertEqual((self.start(), self.start()), ('on', 'on'))
+            self.assertEqual(framegen.note(), {})
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows: a file held open cannot be replaced')
     def test_a_file_held_open_on_windows(self):
@@ -336,6 +338,12 @@ class HeldOff(Folder):
         framegen.choose(True)
         self.start()
         self.assertIn('has crashed X4 for some players', framegen.chat_line(self.profile, None, 'linux'))
+
+    def test_the_words_name_x4s_own_settings_not_the_page(self):
+        for text in framegen.OFF_LINES[1:] + (framegen.OFF_TEXT,):
+            self.assertIn(framegen.WHERE, text)
+            self.assertIn('in multiplayer', text)
+            self.assertNotIn('page', text)
 
     def test_the_page_request(self):
         for text, on in (('FRAMEGEN|1', True), ('FRAMEGEN|0', False)):

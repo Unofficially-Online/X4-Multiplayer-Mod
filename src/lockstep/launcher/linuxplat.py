@@ -48,6 +48,7 @@ import threading
 from pathlib import Path
 
 from . import gogplat
+from .modname import MOD_NAME, OLD_NAMES
 
 APP_ID = '392160'
 X4_FOLDER = 'X4 Foundations'
@@ -233,13 +234,13 @@ RUNTIME_FOLDERS = {'1628350': 'SteamLinuxRuntime_sniper', '1391110': 'SteamLinux
 VALVE_PROTONS = {'proton_experimental': 'Proton - Experimental', 'proton_hotfix': 'Proton Hotfix'}
 
 FORCE_PROTON_STEPS = (
-    'X4 Online plays the Windows version of X4 through Proton, but this Steam has the native Linux version installed.',
+    f'{MOD_NAME} plays the Windows version of X4 through Proton, but this Steam has the native Linux version installed.',
     'In Steam: right-click X4: Foundations, Properties..., Compatibility, tick "Force the use of a specific Steam Play '
     'compatibility tool" and choose Proton 11.0 (or newer).',
     'Steam then downloads the Windows version of X4. Start X4 once from Steam (to the main menu, then quit), then run '
     'this installer again.')
 # GOG's own Linux X4, which Heroic and Lutris offer before the Windows one
-GOG_NATIVE = '{found}. X4 Online needs the Windows version, which {runs}.'
+GOG_NATIVE = f'{{found}}. {MOD_NAME} needs the Windows version, which {{runs}}.'
 GOG_NATIVE_STEPS = {
     gogplat.HEROIC: 'In Heroic: open X4: Foundations and choose Uninstall, then Install again, and pick Windows under "Select Platform '
                     'Version to Install".',
@@ -433,7 +434,7 @@ def find_x4(roots, environ=None):
     never shadows a real Proton install with X4.exe in another library. Honors X4ONLINE_GAME if set."""
     environ = os.environ if environ is None else environ
     if not roots:
-        raise Problem('no-steam', ['X4 Online found no Steam in your home folder (native, Flatpak or snap Steam).',
+        raise Problem('no-steam', [f'{MOD_NAME} found no Steam in your home folder (native, Flatpak or snap Steam).',
                                    'Install Steam, sign in, install X4: Foundations, then run this again.'])
     chosen = environ.get(GAME_ENV, '').strip()
     if chosen:
@@ -480,7 +481,7 @@ def find_native_x4(roots, environ=None):
         return steam, library, game
     if not roots:
         raise Problem('no-steam', [
-            'X4 Online (native Linux) found no Steam in your home folder and X4ONLINE_GAME is not set.',
+            f'{MOD_NAME} (native Linux) found no Steam in your home folder and X4ONLINE_GAME is not set.',
             'Install Steam with native Linux X4: Foundations, or set X4ONLINE_GAME=/path/to/X4 Foundations.',
         ])
     windows_only, bad_elf = [], []
@@ -499,7 +500,7 @@ def find_native_x4(roots, environ=None):
         listed = ', '.join(str(p) for p in windows_only)
         raise Problem('windows-build', [
             f'Found Windows X4.exe in {listed}, not native Linux ELF64 X4.',
-            'Use X4 Online (Proton) for Windows X4.exe, or disable Steam Play compatibility for X4 to install native Linux X4.',
+            f'Use {MOD_NAME} (Proton) for Windows X4.exe, or disable Steam Play compatibility for X4 to install native Linux X4.',
         ])
     raise Problem('no-x4', [
         'Native Linux X4: Foundations is not installed in this Steam (' + ', '.join(map(str, roots)) + ').',
@@ -801,11 +802,11 @@ def discover_gog(home, environ, roots, chosen=None):
         raise Problem('no-prefix', [f'X4 has not run in {named} on this PC yet (no {drive}).', GOG_START_ONCE.format(program=named)])
     if runner is None and copy.program:
         what = f'"{name}"' if name else 'no Wine or Proton'
-        raise Problem('no-proton', [f'{copy.program} runs X4 with {what}, which X4 Online cannot find on this PC.',
+        raise Problem('no-proton', [f'{copy.program} runs X4 with {what}, which {MOD_NAME} cannot find on this PC.',
                                     f'In {copy.program}: open the settings of X4: Foundations, choose a Wine or Proton version that is '
                                     'installed, start X4 once (to the main menu, then quit), then run this again.'])
     if runner is None:
-        raise Problem('no-proton', ['X4 Online found no Proton for the X4 in ' + str(copy.game) + '.',
+        raise Problem('no-proton', [f'{MOD_NAME} found no Proton for the X4 in ' + str(copy.game) + '.',
                                     'Install Heroic or Lutris and a Proton in it (Heroic: Wine Manager), or name one: '
                                     f'{PROTON_ENV}=/path/to/Proton, then run this again.'])
     wine = gogplat.x64_program(runner) if kind == 'wine' else None
@@ -1439,7 +1440,7 @@ def clipboard_tool(environ=None, which=shutil.which):
     return None
 
 
-NO_CLIPBOARD = ('X4 Online cannot read the clipboard on this PC. On the Join page, click the box under "Join with a code", press Ctrl+V, '
+NO_CLIPBOARD = (f'{MOD_NAME} cannot read the clipboard on this PC. On the Multiplayer page press Join with code, click the field, press Ctrl+V, '
                 'then press Join. (Or install wl-clipboard or xclip with your system\'s package manager.)')
 
 
@@ -1705,7 +1706,7 @@ def _hard_or_soft(real_link):
 
 # ---- the commands: check, play, folder, x4ls ----
 
-OWN_PREFIX = ("Note: neither Heroic nor Lutris knows this X4, so X4 Online runs it in a Wine prefix of its own. Your own keys, settings "
+OWN_PREFIX = (f"Note: neither Heroic nor Lutris knows this X4, so {MOD_NAME} runs it in a Wine prefix of its own. Your own keys, settings "
               'and custom starts are not known there; everything else works.')
 
 def kit_folder():
@@ -1716,7 +1717,7 @@ def kit_folder():
 def check(as_json=False, out=print):
     """install.sh's and the run script's check: 0 and the Setup, or the Problem's code and its words."""
     if sys.version_info < MIN_PYTHON:
-        out(f'X4 Online needs Python {".".join(map(str, MIN_PYTHON))} or newer; this python3 is {sys.version.split()[0]}.')
+        out(f'{MOD_NAME} needs Python {".".join(map(str, MIN_PYTHON))} or newer; this python3 is {sys.version.split()[0]}.')
         return 2
     try:
         found = discover()
@@ -1724,8 +1725,8 @@ def check(as_json=False, out=print):
         out(json.dumps({'ok': False, 'problem': problem.kind, 'lines': problem.lines}) if as_json else str(problem))
         return CODES.get(problem.kind, 1)
     if found.flavour != 'native' and not in_sandbox():
-        note = (f'Your Steam is the {found.flavour} package: start X4 Online from its entry in your Steam library '
-                '(install.sh --steam-entry adds it), so that it runs inside Steam\'s sandbox.')
+        note = (f'Your Steam is the {found.flavour} package: start {MOD_NAME} from its entry in your Steam library '
+                '(the installer\'s --steam-entry adds it), so that it runs inside Steam\'s sandbox.')
     else:
         note = ''
     if as_json:
@@ -1783,14 +1784,14 @@ def play(kit=None, run=subprocess.run, out=print, extra=()):
     kit = Path(kit or kit_folder())
     found = setup()
     if found.flavour != 'native' and not in_sandbox():
-        out(f'Note: your Steam is the {found.flavour} package; if X4 does not start, start X4 Online from its entry in '
+        out(f'Note: your Steam is the {found.flavour} package; if X4 does not start, start {MOD_NAME} from its entry in '
             'your Steam library.')
     running = linux_x4s(found)
     if running:
-        out(f'X4 is running already (pid {running[0][0]}): close it, then start X4 Online again.')
+        out(f'X4 is running already (pid {running[0][0]}): close it, then start {MOD_NAME} again.')
         return 3
     if found.program == STEAM_PROGRAM and not steam_pids():
-        out('Steam is not running. Start Steam and sign in, then start X4 Online again.')
+        out(f'Steam is not running. Start Steam and sign in, then start {MOD_NAME} again.')
         return 4
     if found.program != STEAM_PROGRAM and found.runtime is not None and not container_starts(found.runtime, run):
         out('The Steam Linux Runtime does not start on this system: X4 runs without it.')
@@ -1800,7 +1801,7 @@ def play(kit=None, run=subprocess.run, out=print, extra=()):
         out(OWN_PREFIX)
         if not found.drive_c.is_dir() and not make_prefix(found, run):
             out(f'{found.proton_name} could not make the Wine prefix {found.compatdata}. Look at '
-                f'{PROTON_LOG_ENV}=1 x4-online, or play this X4 with Heroic or Lutris and start X4 Online again.')
+                f'{PROTON_LOG_ENV}=1 x4-online, or play this X4 with Heroic or Lutris and start {MOD_NAME} again.')
             return CODES['no-prefix']
     if found.program != STEAM_PROGRAM or game.gog_install():
         os.environ[GAME_ENV] = str(found.game)    # one X4 (and its prefix) for this whole start, also when the page picks the other
@@ -1831,7 +1832,7 @@ def choose_folder(folder, out=print):
     if folder.strip() == '-':
         settings.pop('game', None)
         game.write_settings(settings)
-        out('X4 Online looks for X4 in Steam, Heroic and Lutris again.')
+        out(f'{MOD_NAME} looks for X4 in Steam, Heroic and Lutris again.')
         return 0
     path = Path(folder).expanduser()
     path = Path(os.path.abspath(path.parent if path.name.lower() == 'x4.exe' else path))
@@ -1849,34 +1850,62 @@ def choose_folder(folder, out=print):
         return CODES['no-x4']
     settings['game'] = str(path)
     game.write_settings(settings)
-    out(f'X4 Online plays the X4 in {path} from now on.' + ('\n' + OWN_PREFIX if found.own_prefix else ''))
+    out(f'{MOD_NAME} plays the X4 in {path} from now on.' + ('\n' + OWN_PREFIX if found.own_prefix else ''))
     return 0
 
 
-STEAM_ENTRY = 'X4 Online'
+STEAM_ENTRY = MOD_NAME
 
 
 def steam_entry(action, program, home=None, out=print, running=None):
-    """The "X4 Online" entry in the Steam library (a non-Steam game shortcut that runs `program`, the installed
-    x4-online script): Steam starts it inside its own sandbox (Flatpak, snap) and in the Steam Deck's Game Mode. Steam
-    rewrites shortcuts.vdf while it runs, so this is done only while Steam is closed (steamlib's rule). 0 when done."""
+    """The mod's entry in the Steam library (a non-Steam game shortcut that runs `program`, the installed x4-online
+    script): Steam starts it inside its own sandbox (Flatpak, snap) and in the Steam Deck's Game Mode. Steam rewrites
+    shortcuts.vdf while it runs, so this is done only while Steam is closed (steamlib's rule). 0 when done. One that an older
+    version added under its name gets today's name ('add') or is taken out ('remove'): steamlib.names_of.
+
+    'update' (install.sh, every time) gives an entry with the old name today's and makes none; 'find' (uninstall.sh) changes
+    nothing. Both: 0 when one of ours is there, 1 when none is. They ask Steam's own file, for the install's record may not
+    know the entry: under the old name install.sh forgot it at every update without --steam-entry.
+
+    A file of Steam's that cannot be read is said in one line, never as an error of Python, and stays as it is."""
     from . import steamlib
-    if (steam_pids(home) if running is None else running):
+    configs = [config for root in steam_roots(home) for config in steamlib.user_configs(root)]
+    names = {}   # of our entries, for each Steam user whose file can be read
+    for config in configs:
+        try:
+            names[config] = steamlib.shortcut_names(config, STEAM_ENTRY, str(program))
+        except (OSError, steamlib.VdfError) as error:
+            out(f"Steam's library file {config / 'shortcuts.vdf'} cannot be read ({error}) and stays as it is."
+                + (f' If your Steam library shows "{STEAM_ENTRY}" or "{OLD_NAMES[0]}", remove it there (right-click, Manage, '
+                   'Remove non-Steam game).' if action in ('find', 'remove') else ''))
+    there, old = any(names.values()), [config for config in names if set(names[config]) - {STEAM_ENTRY}]
+    if action == 'find':
+        return 0 if there else 1
+    if action == 'remove' and not there:
+        return 0
+    running = steam_pids(home) if running is None else running
+    if action == 'update' and (running or not old):
+        if old:
+            out(f'The entry in your Steam library still has the old name, {OLD_NAMES[0]}: it starts the mod all the same. '
+                'To rename it, close Steam and run this installer again.')
+        return 0 if there else 1
+    if running:
         out('Close Steam first (Steam, Exit), then run this again: Steam rewrites its library file while it runs.')
         return 5
-    roots = steam_roots(home)
-    configs = [config for root in roots for config in steamlib.user_configs(root)]
-    if not configs:
-        out('No Steam user has signed in on this PC yet: start Steam once and sign in, then run this again.')
+    if action == 'add' and not names:
+        if not configs:
+            out('No Steam user has signed in on this PC yet: start Steam once and sign in, then run this again.')
         return 6
-    changed = 0
-    for config in configs:
-        if action == 'add':
-            changed += steamlib.add_shortcut(config, STEAM_ENTRY, str(program), str(Path(program).parent), '')
-        else:
+    changed, todo = 0, old if action == 'update' else names
+    for config in todo:
+        if action == 'remove':
             changed += steamlib.remove_shortcut(config, STEAM_ENTRY, str(program))
-    out(f'Steam library entry "{STEAM_ENTRY}": {"added" if action == "add" else "removed"} '
-        f'({changed} of {len(configs)} Steam user(s) changed).')
+        else:
+            changed += steamlib.add_shortcut(config, STEAM_ENTRY, str(program), str(Path(program).parent), '')
+    done = {'add': 'added', 'update': 'renamed', 'remove': 'removed'}[action]
+    out(f'Steam library entry "{STEAM_ENTRY}": {done} ({changed} of {len(todo)} Steam user(s) changed).')
+    if old and action != 'remove':
+        out("If you had chosen a controller layout for the old entry, look whether Steam still has it: it goes by the entry's name.")
     return 0
 
 
@@ -1886,18 +1915,18 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['x4ls']:
         return x4ls(argv[1:])
-    p = argparse.ArgumentParser(prog='x4-online', description='X4 Online on Linux (Proton): docs/LINUX-PROTON.md')
+    p = argparse.ArgumentParser(prog='x4-online', description=f'{MOD_NAME} on Linux (Proton): docs/LINUX-PROTON.md')
     sub = p.add_subparsers(dest='command', required=True)
     c = sub.add_parser('check', help='find X4 (Windows build; Steam, or GOG with Heroic or Lutris), its prefix, its Proton and runtime')
     c.add_argument('--json', action='store_true')
     sub.add_parser('play', help='open X4 on the Multiplayer page (the default of the x4-online command); options after '
                    'it go to x4ls lobby, e.g. --port 47100 when another program holds TCP 47001')
-    sub.add_parser('paths', help='where X4 Online and X4 keep their files on this PC (JSON)')
+    sub.add_parser('paths', help=f'where {MOD_NAME} and X4 keep their files on this PC (JSON)')
     f = sub.add_parser('folder', help="play the X4 in this folder (it holds X4.exe); '-': look in Steam, Heroic and Lutris again")
     f.add_argument('path')
     sub.add_parser('x4ls', help='the launcher command line: x4ls ARGS')
-    e = sub.add_parser('steam-entry', help='add or remove the "X4 Online" entry in the Steam library (Steam closed)')
-    e.add_argument('action', choices=('add', 'remove'))
+    e = sub.add_parser('steam-entry', help=f'add or remove the "{MOD_NAME}" entry in the Steam library (Steam closed)')
+    e.add_argument('action', choices=('add', 'update', 'find', 'remove'))
     e.add_argument('program', help='the installed x4-online script')
     extra = []
     if argv[:1] == ['play']:   # the rest is the player's x4ls lobby options, passed on unread

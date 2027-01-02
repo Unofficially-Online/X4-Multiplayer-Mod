@@ -654,8 +654,9 @@ class LoadingBarControlsTest(unittest.TestCase):
                 self.assertGreater(height, 40)
 
     def test_taskbar_text(self):
-        self.assertEqual(progresswin.taskbar_title(ACTIVE), 'X4 Online - 20 % - Starting your multiplayer game')
-        self.assertTrue(progresswin.taskbar_title(dict(ACTIVE, state='failed')).startswith('X4 Online - '))
+        # what changes stands first: the taskbar's button shows the beginning alone
+        self.assertEqual(progresswin.taskbar_title(ACTIVE), "20 % - Starting your multiplayer game - Silver's Multiplayer Mod")
+        self.assertTrue(progresswin.taskbar_title(dict(ACTIVE, state='failed')).endswith(" - Silver's Multiplayer Mod"))
 
 
 class LoadingBarMinimizeTest(unittest.TestCase):

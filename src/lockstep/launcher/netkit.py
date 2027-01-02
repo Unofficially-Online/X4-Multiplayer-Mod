@@ -124,8 +124,9 @@ GAME_READY_TEXT = 'The game is ready.'
 
 
 def second_x4_text(what='this game'):
-    """'X4 Online is starting a second X4 in the background to prepare and save <what> (about 2 minutes, ...).'"""
-    return (f'X4 Online is starting a second X4 in the background to prepare and save {what} '
+    """'The mod is starting a second X4 in the background to prepare and save <what> (about 2 minutes, ...).' (Its whole name
+    would take the longest <what> past a line of the page, netplay.LINE_MAX_CHARS.)"""
+    return (f'The mod is starting a second X4 in the background to prepare and save {what} '
             f'({SESSION_TIME_TEXT}, {SECOND_X4_MEMORY_TEXT}).')
 # The log rows that count restarts (count_restarts): the player's X4 closed so that another could start, and a session
 # made while no X4 of the player's was open (its capture X4 came and went in the gap).
@@ -229,7 +230,7 @@ def kit_root_of_checkout(root=None):
 
 
 def kit_version(kit=None):
-    """Best-effort human-readable X4 Online version ('0.28.6') from release.json, VERSION file, Windows registry, or
+    """Best-effort human-readable version of the mod ('0.28.6') from release.json, VERSION file, Windows registry, or
     installed-version.txt; '' when running from an unversioned dev checkout."""
     info = getattr(kit, 'release_info', None)
     if isinstance(info, dict):
@@ -258,13 +259,14 @@ def kit_version(kit=None):
 
 
 def version_label(kit=None, release=''):
-    """Short version label for the Hosting/Multiplayer menu (e.g. 'X4 Online v0.28.6', or 'X4 Online (<hash>)')."""
+    """Short version label for the Multiplayer page ('Version 0.28.6', or 'Version <hash>'): the mod's name stands above it,
+    for both do not fit into one cell there (native_gate_lobby.lua, native.version_rows)."""
     ver = kit_version(kit)
     if ver:
-        return f'X4 Online v{ver.lstrip("v")}'
+        return f'Version {ver.lstrip("v")}'
     rel = str(release or (getattr(kit, 'release', '') if kit is not None else '') or '').strip()
     if rel:
-        return f'X4 Online ({rel[:12]})'
+        return f'Version {rel[:12]}'
     return ''
 
 
@@ -494,7 +496,7 @@ def save_template(kit, base_start, snapshot, template_session, mods_key=None, lo
 
 
 def build_from_template(kit, template_save, template_session, spec, players, mode=HOST_SESSION_MODE,
-                        base_start=HOST_SESSION_START, open_slots=(), seta='', relations='', p2p='', rejoin=False,
+                        base_start=HOST_SESSION_START, open_slots=(), seta='', relations='', p2p='', save_every=None, rejoin=False,
                         progress=None, log=print, run=None):
     """Build a fresh SessionFiles from a reusable base-start template save + X4LAN_LateHulls (slots 2..8) in ~3 s
     with ZERO X4 capture. Keeps the exact same cache key as make_session so later launches hit cached_session()."""
@@ -516,7 +518,7 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
             shutil.copyfile(template_save, save_dest)
         write_session_json(work / SESSION_JSON, described)
         (work / 'spec.json').write_text(json.dumps(spec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-        from . import linuxplat, mods
+        from . import autosavechoice, linuxplat, mods
         opened = sorted(int(s) for s in (open_slots or ()))
         rejoin_list = list(rejoin_slots_of(players, opened)) if rejoin else []
         sets = [f'{P2P_KEY}=true'] if p2p == 'on' else []
@@ -528,7 +530,7 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
             'set': sets, 'open': opened, 'rejoin': rejoin_list, 'join_mode': 'report',
             'gate_dll_sha': sha256_file(kit.gate_dll), 'snapshot_sha': described['snapshot']['sha256'],
             'session': described, 'mixed_platform': False,
-            'save_every': 0 if linuxplat.is_native_linux() else 15,   # drop-in slots too: a late join
+            'save_every': 0 if linuxplat.is_native_linux() else autosavechoice.DEFAULT if save_every is None else save_every,   # drop-in slots too: a late join
             # makes the saves the session makes (build_play_overlay.save_every_ticks)
             'seta': seta if seta in SETA_RULES else 'all',
             'relations': rel_rule if mode == 'factions' else None,
@@ -585,7 +587,7 @@ def capture_base_template(kit, base_start, game=None, lanes=None, steam_fix=Fals
 
 
 def try_template_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_START, open_slots=(),
-                         story=None, install=None, game=None, cache=None, seta='', relations='', p2p='', rejoin=False,
+                         story=None, install=None, game=None, cache=None, seta='', relations='', p2p='', save_every=None, rejoin=False,
                          progress=None, log=print, run=None, capture_template=False, cancelled=None, capture_fn=None):
     """Attempt Option B+ zero-capture session build from a cached base-start template save (or capture the template
     once on first uncached base start when `capture_template=True`).
@@ -643,7 +645,7 @@ def try_template_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_S
         template_save, template_session = cached
         return build_from_template(kit, template_save, template_session, spec, players, mode=mode,
                                    base_start=base_start, open_slots=open_slots, seta=seta, relations=relations,
-                                   p2p=p2p, rejoin=rejoin, progress=progress, log=log, run=run)
+                                   p2p=p2p, save_every=save_every, rejoin=rejoin, progress=progress, log=log, run=run)
     except (KitError, SystemExit, OSError, ValueError) as error:
         if str(error) == 'cancelled':
             raise
@@ -702,7 +704,7 @@ def players_start_of(base_start, environ=None):
 
 
 # A server's game is autosaved (minutes), open places or not: after a crash it goes on from there (serverkeep.py).
-SERVER_SAVE_EVERY = 15
+SERVER_SAVE_EVERY = 20
 
 
 def server_slot(environ=None):
@@ -1208,7 +1210,8 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
             # taken for one that opens their places, stopped at step 44 with a player nobody had, srvH65-2 30 Dec)
             opened = tuple(sorted(int(k) for k in files.recipe.get('open') or ()))
             if (made == form or made is None and opened == open_slots) \
-                    and files.recipe.get('gate_dll_sha') == sha256_file(kit.gate_dll) and files.players == players:
+                    and files.recipe.get('gate_dll_sha') == sha256_file(kit.gate_dll) and files.players == players \
+                    and of_this_release(kit, final):
                 if made is not None:
                     log(f'continue: the session made ahead at the save is taken ({key})')
                     from . import rejoin
@@ -1377,6 +1380,8 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
         refusal.help = getattr(error, 'help', None)
         refusal.save = Path(milestone).name   # the save is what cannot be continued, not the kit: another one may
         raise refusal from None
+    if kit.kind == 'release':
+        mark_built(kit, work)
     _replace_dir(work, final)
     if progress:
         progress(1.0)
@@ -1650,6 +1655,12 @@ def built_by_this_kit(kit, folder):
             and data.get('manifest') == (sha256_file(manifest) if manifest.is_file() else None))
 
 
+def of_this_release(kit, folder):
+    """A continued or joined game kept in folder may be played again: its scripts, and a continued one's copy of the save,
+    are the work of the release that made them, and a hotfix may change those with the same gate DLL."""
+    return kit.kind != 'release' or built_by_this_kit(kit, folder)
+
+
 def current_session(kit, files, log=print, run=None):
     """A kept host session as this kit hosts it: the save and its recipe as they are (the capture, the expensive part,
     is the gate DLL's: cached_session checked it), its overlay built by this kit's own code. An older release of the same
@@ -1917,7 +1928,7 @@ def joined_sessions(kit):
             files = session_of_overlay(overlay, folder / SESSION_SAVE)
         except KitError:
             continue
-        if files.recipe.get('gate_dll_sha') == dll_sha:
+        if files.recipe.get('gate_dll_sha') == dll_sha and of_this_release(kit, folder):
             found[folder.name] = files
     return found
 
@@ -1943,7 +1954,7 @@ def continued_sessions(kit):
             files = session_of_overlay(overlay, folder / SESSION_SAVE)
         except KitError:
             continue
-        if files.recipe.get('gate_dll_sha') == dll_sha:
+        if files.recipe.get('gate_dll_sha') == dll_sha and of_this_release(kit, folder):
             found[folder.name] = files
     return found
 
@@ -2264,6 +2275,18 @@ def session_with_relations(kit, files, rule, log=print, run=None):
     return session_changed(kit, files, {'relations': rule}, log, run)
 
 
+def session_with_autosave(kit, files, minutes, log=print, run=None):
+    """The session to host with an autosave every `minutes` (0: none; autosavechoice.py): unchanged when its recipe has them,
+    where saving is off (a native Linux PC in the game), and on a dedicated server, which has its own (session_server_slot);
+    else its overlay built again from its recipe with them (config only, the same on every PC)."""
+    if (minutes is None or server_slot() or files.recipe.get('mixed_platform') or linuxplat.is_native_linux()
+            or float(files.recipe.get('save_every') or 0) == float(minutes)):
+        return files
+    log('netplay: the session\'s overlay is built again ' + (f'with an autosave every {minutes:g} minutes' if minutes
+                                                             else 'without autosaves'))
+    return session_changed(kit, files, {'save_every': minutes}, log, run)
+
+
 P2P_KEY = 'native_gate_p2p'   # direct connections between players (peer-to-peer input paths; session.p2p_switch)
 P2P_DEFAULT = 'off'           # a HOST without the page's p2p= field (the page's own default: native_gate_lobby.lua P2P_DEFAULT)
 
@@ -2459,7 +2482,7 @@ def joined_session(kit, folder, recipe, progress=None, log=print, run=None):
         built = read_json(overlay / RECIPE)
         # its manifest is written last (build_play_overlay): without it the build was cut short and is built again
         if (built.get('gate_dll_sha') == dll_sha and built.get('snapshot_sha') == recipe['snapshot_sha']
-                and (overlay / 'x4lane-manifest.json').is_file()):
+                and (overlay / 'x4lane-manifest.json').is_file() and of_this_release(kit, folder)):
             # the quiet path said (a re-join of the same game): which overlay ran shows in the log
             log(f'netplay: the overlay of this game is here already (gate DLL {dll_sha[:16]}, snapshot '
                 f'{str(recipe["snapshot_sha"])[:16]}, in {folder.name}): reused, no build')
@@ -2474,4 +2497,6 @@ def joined_session(kit, folder, recipe, progress=None, log=print, run=None):
         shutil.rmtree(overlay, ignore_errors=True)
         shutil.rmtree(folder / 'overlay.base', ignore_errors=True)
         raise
+    if kit.kind == 'release':
+        mark_built(kit, folder)
     return session_of_overlay(overlay, folder / SESSION_SAVE)

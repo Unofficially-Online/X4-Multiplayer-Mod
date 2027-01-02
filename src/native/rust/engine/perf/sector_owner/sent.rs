@@ -29,19 +29,39 @@
 //! (`afoot`), and who is there with them is about to be told of as well (`afoot::has_player`).
 //! Not covered: somebody the owner no longer tells of, for they went out of sight on the way.
 //!
+//! WHO IS ON A WAY ALREADY WHEN THEIR SECTOR GETS AN OWNER, or the ship they are on comes into one that has one, was sent off while
+//! nobody had to tell of them, so nothing was written down, and until the owner's first word each PC heard of its own (row 633).
+//! MEASURED (r60on-crash19-0595wsp2, all three logs): player 3 stood in a ship in everybody's sector and their figure was on a walk
+//! when it became theirs in 6,531. Our script asks 30 steps behind a walk whether the figure has come to its place. In 6,536 it stood
+//! on PCs 1 and 2 where it had been in 6,530, 0.8 m off, so the script put it there anew in every step for 200 steps; on PC 3 it had
+//! walked on. What scripts heard of people was unlike from then on (`sown_ps_asked` 100 and 66 in 60 steps), and in 18,469 the worlds
+//! parted by one of the crew of that ship, who set off a step earlier on PC 3; that the one led to the other is INFERENCE. In 24
+//! of 27 games what scripts hear of people is alike to the end, and in two it goes apart only behind a parting.
+//! So in that step, in which they are in the same place on every PC, everybody near a player who is on a way is written down (`begins`),
+//! and where they are then counts until something is told, or a script puts them somewhere. Who went on by one PC's word (`underway`) is
+//! elsewhere on each, so of them it is what that PC told last, whether they walk or not. Their room need not be told as near first, for
+//! all PCs saw that somebody is; but if nothing comes for `SOON` steps nobody is near them any longer, and it is as for all others.
+//! `X4MP_ON_A_WAY=0`, the same on every PC: nothing is written down then, for the red twin of a test.
+//!
+//! In `PERF_FRESH`, the same on every PC: `sown_ps_begun`, how many were written down so, above 0 says that this stands, and
+//! `sown_ps_begun_sum`, made of who, where and when: unlike on two PCs says that they were not in the same place in that step.
+//! `sown_ps_begun_old`: how often a script asked about one of them behind `SOON`, when nobody had told of them: above 0 says that it
+//! heard of each PC's own place then, while what they are in was still the one written down.
+//!
 //! In `PERF_LATEST`: `sown_ps_sent` and `sown_ps_sent_asked` are the same on every PC, how many were sent off so and how often a
 //! script asked what one of them is in. `sown_ps_put_said` is each PC's own: what X4 said during a put. `sown_ps_sent_full` must be 0.
 //! In `PERF_FRESH`, the same on every PC: `sown_ps_sent_stood`, how often a script heard of the place one of them had stood at;
 //! above 0 says that this was needed. In `PERF_SINCE` `sown_ps_stood_room`: how many of these were in a room of which nobody had
 //! said yet that it is near.
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use x4::{Address, Cell, Row, guard, registry};
+use x4::{Address, Cell, Row, guard, lockstep, registry};
 
 use super::events::count;
 use super::persons::Person;
-use super::struck::Kept;
-use super::{Decides, underway};
+use super::struck::{Kept, Times};
+use super::{Decides, turns, underway};
 
 /// X4's numbers of what it says then: somebody has come into something,
 const ENTERED: u32 = 0x4b1;
@@ -52,6 +72,21 @@ const NOBODYS: u64 = 0;
 /// People on their way of whom nothing was told yet, at most.
 const PEOPLE: usize = 1 << 10;
 
+/// The switch of `begins`.
+const SWITCH: &CStr = c"X4MP_ON_A_WAY";
+/// So many steps behind the one they were written down in the owner has told that somebody is near them, if that is so.
+pub(super) const SOON: u64 = 200;
+
+/// Not `0`: who is on a way when their sector gets an owner is written down.
+static IS_ON: AtomicBool = AtomicBool::new(true);
+/// The step in which each of these was.
+static BEGAN: Times<PEOPLE> = Times::new();
+/// How many were,
+static BEGUN: AtomicU64 = AtomicU64::new(0);
+/// and a number of who, where and when.
+static BEGUN_SUM: AtomicU64 = AtomicU64::new(0);
+/// See `sown_ps_begun_old`.
+static BEGUN_OLD: AtomicU64 = AtomicU64::new(0);
 /// What everybody was in, and where there, who was sent off and of whom nothing was told since.
 static FROM: Kept<Person, PEOPLE> = Kept::new();
 /// The sector of whoever is put somewhere now, as `underway::sector_of` says it.
@@ -72,13 +107,50 @@ static FULL: AtomicU64 = AtomicU64::new(0);
 /// Another session begins.
 pub(super) fn forget() {
     FROM.clear();
+    BEGAN.clear();
     PUTTING.set(None);
-    [&SENT, &ASKED, &STOOD, &ROOM, &SAID, &FULL].iter().for_each(|own| own.store(0, Relaxed));
+    let counts = [&SENT, &ASKED, &STOOD, &ROOM, &SAID, &FULL, &BEGUN, &BEGUN_SUM, &BEGUN_OLD];
+    counts.iter().for_each(|own| own.store(0, Relaxed));
+    IS_ON.store(turns::number(SWITCH) != Some(0), Relaxed);
 }
 
 /// Every PC in the same step: the sector `sector` gets an owner, or is nobody's again.
 pub(super) fn ends(sector: u64) {
     FROM.forget(sector);
+    BEGAN.forget(sector);
+}
+
+/// Every PC in the step `tick`: the person `runtime`, whom all know by `key`, comes under an owner, that of the sector `sector`, on
+/// their way. `now`: how they are for everybody in this step.
+pub(super) fn begins(
+    [runtime, key]: [u64; 2],
+    sector: u64,
+    now: Person,
+    tick: u64,
+    is_gone: impl Fn(u64) -> bool,
+) {
+    if !IS_ON.load(Relaxed) || now.parent == 0 || FROM.told(runtime, sector).is_some() {
+        return;
+    }
+    let is_kept = FROM.tell((runtime, sector, Person { state: 0, ..now }), &is_gone)
+        && BEGAN.tell((runtime, sector, tick as f64), is_gone);
+    if !is_kept {
+        FROM.left(runtime);
+        return count(&FULL);
+    }
+    count(&BEGUN);
+    let place = now.place.iter().fold(key, |all, own| lockstep::mix(all ^ u64::from(own.to_bits())));
+    BEGUN_SUM.fetch_add(lockstep::seed(0, tick, place, 0, 0, 0), Relaxed); // in no order
+}
+
+/// A script every PC runs asked about the person `runtime` in the sector `sector`, and nothing that is told of them was the answer.
+pub(super) fn is_unanswered(runtime: u64, sector: u64) {
+    BEGUN_OLD.fetch_add(BEGAN.told(runtime, sector).is_some().into(), Relaxed);
+}
+
+/// The person `runtime` was written down so in the sector `sector` a short time before the step `tick`.
+pub(super) fn is_new(runtime: u64, sector: u64, tick: u64) -> bool {
+    BEGAN.told(runtime, sector).is_some_and(|began| tick as f64 - began <= SOON as f64)
 }
 
 /// X4 does `run`, a put of somebody in the sector `sector` with an owner by a script every PC runs; None: it is none of these.
@@ -123,6 +195,7 @@ pub(super) fn leaves(
 /// Every PC in the same step: from now on something is told of the person `runtime`, or a script has put them somewhere.
 pub(super) fn stands(runtime: u64) {
     FROM.left(runtime);
+    BEGAN.left(runtime);
 }
 
 /// The runtime ID of what counts as that the person `runtime` in the sector `sector` is in; None: they were not sent off.
@@ -156,6 +229,8 @@ pub(super) fn all() -> impl Iterator<Item = (u64, u64)> {
 /// The part of the `PERF_FRESH` row.
 pub(super) fn young_fields(row: &mut Row<'_>) {
     row.u64("sown_ps_sent_stood", STOOD.load(Relaxed));
+    row.u64("sown_ps_begun", BEGUN.load(Relaxed)).hex_u64("sown_ps_begun_sum", BEGUN_SUM.load(Relaxed));
+    row.u64("sown_ps_begun_old", BEGUN_OLD.load(Relaxed));
 }
 
 /// The part of the `PERF_SINCE` row.

@@ -20,7 +20,7 @@ TEXT = {
     'held': 'Resync held: the game is in sync again.',
     'alone': 'The game goes on: no other player is in it to compare it with.',
     'split_host': ('The Resync did not hold: out of sync again at step {tick}. Press Resync once more. If that does not '
-                   'hold either: every player closes X4 Online and starts it again, then the host continues the last save.'),
+                   'hold either: every player closes the mod and starts it again, then the host continues the last save.'),
     'split_other': 'Out of sync again after the Resync (step {tick}): the host decides what to do.',
 }
 

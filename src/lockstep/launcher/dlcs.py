@@ -112,7 +112,7 @@ def lacks_lines(names, what="the host's game", again='join'):
     """For the player whose X4 lacks them: (what is missing, what to do)."""
     from . import game
     return (f'X4 on this PC runs without {game.dlc_names(names)}, which {what} uses.',
-            f"X4 only takes a DLC that Steam names as yours: look under X4's DLC in Steam, start X4 Online anew and {again} "
+            f"X4 only takes a DLC that Steam names as yours: look under X4's DLC in Steam, start the mod anew and {again} "
             'again. Or the host makes a new game with them off.')
 
 

@@ -79,10 +79,18 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_view_company), vola
 _Static_assert(_Generic(&(fpres_view_company), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_view_company: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_view_shared), volatile int64_t), "c_api.rs state fpres_view_shared: not the C type");
 _Static_assert(_Generic(&(fpres_view_shared), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_view_shared: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_view_unnamed), volatile int64_t), "c_api.rs state fpres_view_unnamed: not the C type");
+_Static_assert(_Generic(&(fpres_view_unnamed), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_view_unnamed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_credited_nobody), volatile int64_t), "c_api.rs state fpres_credited_nobody: not the C type");
+_Static_assert(_Generic(&(fpres_credited_nobody), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_credited_nobody: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pictures), unsigned), "c_api.rs state fpres_pictures: not the C type");
+_Static_assert(_Generic(&(fpres_pictures), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state fpres_pictures: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_source_test), uint8_t (*)(void *)), "c_api.rs state fpres_source_test: not the C type");
 _Static_assert(_Generic(&(fpres_source_test), uint8_t (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state fpres_source_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_live_test), uint8_t (*)(void *)), "c_api.rs state fpres_live_test: not the C type");
 _Static_assert(_Generic(&(fpres_live_test), uint8_t (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state fpres_live_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pictured_test), uint8_t (*)(void *)), "c_api.rs state fpres_pictured_test: not the C type");
+_Static_assert(_Generic(&(fpres_pictured_test), uint8_t (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state fpres_pictured_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_component_test), uint8_t *(*)(uint64_t)), "c_api.rs state fpres_component_test: not the C type");
 _Static_assert(_Generic(&(fpres_component_test), uint8_t *(*volatile (*))(uint64_t): 1, default: 0) == 0, "c_api.rs state fpres_component_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_known_to), uint8_t (void *set, void *faction)), "c_api.rs function fpres_known_to: not the C prototype");
@@ -95,6 +103,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_source), uint8_t (v
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_space), uint8_t (void *object)), "c_api.rs function fpres_space: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_credit), void (void *object, void *faction, uint8_t flag)), "c_api.rs function fpres_credit: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_live), uint8_t (void *object)), "c_api.rs function fpres_live: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pictured), uint8_t (void *station)), "c_api.rs function fpres_pictured: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_stamp), void (uint64_t observer, const uint64_t *ids, size_t count)), "c_api.rs function fpres_vision_stamp: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_all), int (void)), "c_api.rs function fpres_vision_all: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_clear), void (void)), "c_api.rs function fpres_vision_clear: not the C prototype");

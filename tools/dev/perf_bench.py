@@ -2004,7 +2004,7 @@ def safe_profile(first: int, clients: int = 1) -> int:
     from lockstep.launcher.profile import ALL_PROFILES
     if not PLAYERS_PROFILES <= first <= len(ALL_PROFILES) - clients:
         raise SystemExit(f'--first-profile {first}: a benchmark empties its X4 profiles, and the first {PLAYERS_PROFILES} are '
-                         f'the ones X4 Online plays in; {PLAYERS_PROFILES} to {len(ALL_PROFILES) - clients} are free for it')
+                         f"the ones Silver's Multiplayer Mod plays in; {PLAYERS_PROFILES} to {len(ALL_PROFILES) - clients} are free for it")
     return first
 
 
@@ -2556,7 +2556,7 @@ def unpack_msi(msi: Path, folder: Path, run=subprocess.run) -> Path:
         (folder / 'unpacked').write_text(Path(msi).name + '\n', encoding='utf-8')
     found = next((p.parent for p in folder.rglob('release.json') if (p.parent / 'repo' / 'tools' / 'x4ls.py').is_file()), None)
     if found is None:
-        raise SystemExit(f'{Path(msi).name} is no X4 Online installer')
+        raise SystemExit(f"{Path(msi).name} is no installer of Silver's Multiplayer Mod")
     return found
 
 
@@ -2569,7 +2569,7 @@ def version_of(source: Path, work_root: Path) -> dict[str, Any]:
         source = unpack_msi(source, work_root / 'versions' / _slug(source.stem))
     root = next((r for r in (source / 'repo', source) if (r / 'tools' / 'x4ls.py').is_file()), None)
     if root is None:
-        raise SystemExit(f'{source} is no X4 Online installer (.msi), install folder or repository folder')
+        raise SystemExit(f"{source} is no installer of Silver's Multiplayer Mod (.msi), install folder or repository folder")
     dll = kit_file(root, 'native', 'x4lan_gate_64.dll')
     if dll is None:
         raise SystemExit(f'{source} has no native\\x4lan_gate_64.dll beside its repo folder')
@@ -2977,7 +2977,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--session-dir', type=Path, help='folder with session-save.xml.gz and session.json')
     r.add_argument('--overlay', type=Path, help='pre-built play overlay directory (skips overlay build)')
     r.add_argument('--snapshot', type=Path, help='snapshot .xml.gz to pair with --overlay')
-    r.add_argument('--gate-dll', type=Path, help="x4lan_gate_64.dll to benchmark (default: an installed X4 Online's own)")
+    r.add_argument('--gate-dll', type=Path, help="x4lan_gate_64.dll to benchmark (default: the installed mod's own)")
     r.add_argument('--clients', type=int, default=DEFAULT_CLIENTS, help='number of lockstep clients (default 2)')
     r.add_argument('--mode', choices=('coop', 'factions'), default='coop', help='play mode for raw saves')
     r.add_argument('--ships', help='comma-separated saved ship IDs for raw saves (slot 1 first)')
@@ -3014,7 +3014,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--out', type=Path, help='output JSON path (default .local/perf-bench/results/<stamp>-<scenario>-<label>.json)')
 
     v = sub.add_parser('versus', help='two versions on one save, their games in turn, and what differs (docs/BENCHMARK.md)')
-    v.add_argument('--a', type=Path, required=True, metavar='VERSION', help='an X4 Online installer (.msi: unpacked, not installed) or folder')
+    v.add_argument('--a', type=Path, required=True, metavar='VERSION', help="an installer of Silver's Multiplayer Mod (.msi: unpacked, not installed) or folder")
     v.add_argument('--b', type=Path, required=True, metavar='VERSION', help='the other one')
     v.add_argument('--save', type=Path, required=True, help="a multiplayer save (.xml.gz) with its .json beside it, or 'newest'")
     v.add_argument('--session', type=Path, help='session.json for a save without a sidecar')

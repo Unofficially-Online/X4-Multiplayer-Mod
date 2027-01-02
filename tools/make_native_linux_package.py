@@ -203,7 +203,7 @@ def run_header(version):
     """Self-extracting .run shell header unpacking and running install-native.sh."""
     top = package_name(version)
     text = ('#!/bin/sh\n'
-            f'# X4 Online {version} for Native Linux (ELF64): unpacks into a temporary folder and runs install-native.sh\n'
+            f"# Silver's Multiplayer Mod {version} for Native Linux (ELF64): unpacks into a temporary folder and runs install-native.sh\n"
             '# (sh X4-Online-...run --help for options). The archive follows this header.\n'
             'set -eu\n'
             'tmp=$(mktemp -d "${TMPDIR:-/tmp}/x4-online-native.XXXXXX")\n'

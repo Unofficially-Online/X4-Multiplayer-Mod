@@ -51,7 +51,7 @@ class CornerNetIcon(unittest.TestCase):
           X4LAN_SYNCVIEW.now = function() return clock end
           X4LAN_SYNCVIEW.in_game = function() return not in_menu end
           function GetCurTime() return 411.25 end
-          X4LAN_SYNCVIEW.start{cfg = {native_gate_tick_hz = 30}, gate = gate, slot = 2, clients = 2, release = 'X4 Online 0.25'}
+          X4LAN_SYNCVIEW.start{cfg = {native_gate_tick_hz = 30}, gate = gate, slot = 2, clients = 2, release = "Silver's Multiplayer Mod 0.25"}
         ''')
         self.g = lua.globals()
         self.M = self.g.X4LAN_SYNCVIEW
@@ -240,9 +240,10 @@ class CornerNetIcon(unittest.TestCase):
         self.assertTrue(self.M.on)
         self.assertTrue(self.M.shown)
         self.assertEqual(self.M.shown_mode, 'box')
-        self.assertEqual(self.M.frame.properties.width, self.M.WIDTH)
+        self.assertEqual(self.M.frame.properties.width, self.M.BOX_WIDTH)
 
-        # Closing the full sync box restores the corner icon while still unhealthy
+        # Closing the full sync box (its first line alone, then off) restores the corner icon while still unhealthy
+        self.M.toggle('key')
         self.M.toggle('key')
         self.step(4.0, net_ms=320)
         self.assertFalse(self.M.on)

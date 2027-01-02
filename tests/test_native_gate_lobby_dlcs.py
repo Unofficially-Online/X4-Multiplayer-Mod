@@ -32,6 +32,8 @@ def state(rows, stamp=1):
 
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
 class NativeForm(views.Views):
+    SHOWS = 'host'
+
     def labels(self, drawn):
         return [t for t in drawn.texts() if t.startswith('DLC pack')]
 
@@ -87,7 +89,7 @@ class NativeForm(views.Views):
                   'save_starts': {'save': save['id'], 'same': True}}
         lua.execute("X4LAN_LOBBY.open_view = nil")
         for stamp in range(1, 6):
-            self.show(lua, g, views.state_of(fields, stamp=stamp))
+            self.show(lua, g, views.state_of(fields, stamp=stamp), 'saved')
         self.clean(g)
         self.assertEqual([r for r in self.requests(g) if r.startswith('CONTINUE')],
                          ['CONTINUE|0|' + save['id'] + '|Eve|players=4|start=eod_x|starts=4:x4ep1_gamestart_discover'])
@@ -97,6 +99,11 @@ class NativeForm(views.Views):
         drawn = self.show(lua, g, state(None))
         self.clean(g)
         self.assertEqual(self.labels(drawn), [])
+
+
+# The Views harness's own tests run in their module; this class runs only the tests above.
+for _name in [n for n in dir(views.Views) if n.startswith('test_')]:
+    setattr(NativeForm, _name, None)
 
 
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')

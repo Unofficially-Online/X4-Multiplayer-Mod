@@ -46,7 +46,8 @@ class JoinAsksAgain(rig.FlowCase):
         self.assertEqual(theirs.slot, 2)
         self.assertGreaterEqual(len(master.called(question)), 3)
         asked = [lines for phase, lines in joiner.shown if phase == 'joining' and 'asking again' in lines[0]]
-        self.assertEqual([lines[1] for lines in asked], ['Try 2 of 3. Cancel stops it.', 'Try 3 of 3. Cancel stops it.'])
+        self.assertEqual([lines[0] for lines in asked], [f'The lobby server does not answer yet: asking again, {n} of 3.'
+                                                       for n in (2, 3)])
         game = next(iter(master.games.values()))
         self.assertEqual([row['slot'] for row in game['players']], [1, 2])   # one place, however often it was asked
         return master

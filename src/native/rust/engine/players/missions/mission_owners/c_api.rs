@@ -478,7 +478,7 @@ x4::c_api! {
         fn load_signal() = "(void)InterlockedIncrement64(&script_rng_load.signals)";
         fn word_delivery() -> c_int =
             "event_order_armed && !event_order_failures && event_order_word.begin == mpp_mod_word_begin";
-        fn set_armed(on: c_int) = "(void)(mpp_armed = on)";
+        fn set_armed(on: c_int) = "(void)((mpp_armed = on) && hudev_news_install())";
         fn issued() -> u64 = "stats.issued";
         fn stats_slot() -> c_uint = "(unsigned)stats.slot";
         fn sample_read_u64(at: Address, out: &mut u64) -> c_int = "sample_read(at, out, 8)";
@@ -540,9 +540,9 @@ x4::c_api! {
         fn guidance_hud_refresh() = "mpp_guidance_hud_refresh()";
         fn course_raise(cue: Address) = "mpp_course_raise(cue)";
         fn mix(x: u64) -> u64 = "lockstep_mix(x)";
-        fn waypoint_restore() = "amw_restore()";
+        fn waypoint_restore() = "(amw_restore(), hudev_news_restore())";
         fn discovery_restore() = "ofd_restore()";
-        fn waypoint_status(out: *mut c_char, capacity: usize) -> c_int = "amw_status(out, capacity)";
+        fn waypoint_status(out: *mut c_char, capacity: usize) -> c_int = "hudev_news_status(out, capacity)";
         fn discovery_status(out: *mut c_char, capacity: usize) -> c_int = "ofd_status(out, capacity)";
         fn faction_notices_status(out: *mut c_char, capacity: usize) -> c_int = "fnot_status(out, capacity)";
         fn ask_text(out: *mut c_char, capacity: usize) -> c_int = "vsc_ask_text(out, capacity)";

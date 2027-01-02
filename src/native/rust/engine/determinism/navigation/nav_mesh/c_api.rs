@@ -659,7 +659,7 @@ x4::c_api! {
         fn join_key(i: c_uint) -> u64 = "nmesh_join_keys[i]";
         fn join_class(i: c_uint) -> u8 = "nmesh_join_classes[i]";
         fn join_here(i: c_uint) -> u8 = "nmesh_join_here[i]";
-        fn join_owned(i: c_uint) -> c_int = "nmesh_is_owned && nmesh_is_owned(nmesh_join_ids[i])";
+        fn join_owned(i: c_uint) -> c_int = "nmesh_comes_out_owned(nmesh_join_ids[i])";
         fn exists_now(id: u64) -> c_int = "!nmesh_exists || nmesh_exists(id)";
         fn set_busy(callback: Option<extern "C" fn(Opaque, u64) -> u8>) = "nmesh_held_busy = callback";
         fn set_low(m: c_uint, axis: c_uint, value: f32) = "nmesh_b.lo[m][axis] = value";

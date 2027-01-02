@@ -12,19 +12,23 @@ A LAN game (a long invite code, an address, a LAN game without a code): the host
 session files its file service offers (netfiles.py), and sends the start on the same connection. A joiner with the
 host's own playtest kit needs no download, and neither does a joiner that keeps the host's session save already (the same
 SHA-256: JoinJob.have_already)."""
+import hashlib
 import json
 import time
 import os
+import queue
 import re
 from pathlib import Path
 import secrets
 import select
 import shutil
 import socket
+import threading
 
 from . import game as x4game   # "game" is the joined game in this module
-from . import (customstarts, dlcs, hostswitches, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan,
-               netplay, netprep, perflog, resyncline, session, updatecheck, waitroom)
+from . import (customstarts, dlcs, homecode, hostswitches, joinwords, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit,
+               netlan, netplay, netprep, perflog, resyncline, session, updatecheck, waitroom)
+from .modname import MOD_NAME
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
 ONE_ADDRESS_TIMEOUT_S = 8     # a typed address or an invite code may be across the internet or a VPN
@@ -36,6 +40,14 @@ HOST_OPEN_WAIT_S = 300
 # A join box text that names a PC this PC cannot look up (report V, 18 Dec: a host PC's name typed in to rejoin)
 NAME_NOT_FOUND = ('No PC of that name answers on this network. To join or rejoin a game, copy the join code from the '
                   'host\'s page (the host presses Copy), then press Join.')
+# An invite code with an address of somebody's home (homecode.home_address) that this PC does not reach
+# The first line is the page's title, which does not wrap. The host's game may have a code for everywhere by now (homecode.py).
+HOME_CODE = ("This code only works inside the host's home network.",
+             "Ask the host for the code that is on the host's page now. If it still begins with X4MP, the host has to host again.",
+             "Are you in the same home as the host? Then a firewall on the host's PC may keep you out.")
+HOME_CODE_WAITS = "This code only works inside the host's home network. Nobody answers there yet: asking again..."
+HOME_WAIT_S = 30              # ... and that long: what refuses there may be any device of the friend's own home
+MOVES_EVERY_S = 3             # a home game that is just getting its join code (netlan.MOVES): asked again so often
 HOST_CODE_WAIT_S = 10         # behind a resync, a code the host's address gave and the server does not know: then asked there again
 HOST_OPEN_EVERY_S = 5
 # A friend who types the code while the host reloads the game for everybody (a Resync): the code is nobody's until the next
@@ -73,6 +85,7 @@ PLACE_EVERY_S = 10
 # Before its ready a joiner beats every JOIN_BEAT_S (its join says so: beat_s): a master frees the slot of a joiner gone
 # silent after 3 missed beats (lobbyfix-3, 12 Dec), not after the lobby's 90 s. It beats so until the game starts, ready or
 # not: each upload of the host's takes the ready back at the server, and the 18 s then count from this player's last word
+MODS_LOOK_S, MODS_TELL_S = 0.5, 10   # mods_accepted: how often it looks for the press; how often the host hears that the fetch goes on
 JOIN_BEAT_S = 6
 DOWNLOAD_AGAIN_S = 90   # a download whose line broke goes on where it stopped until no byte came for this long
 DOWNLOAD_PAUSE_S = 2
@@ -119,6 +132,22 @@ class ByHimself(Exception):
 
 class InLanRoom(Exception):
     """The host's own lobby let this friend into the waiting room of its running game: it is asked again (join_lan)."""
+
+
+class ModsHere(Exception):
+    """The player accepted the game's mods and they came (or the host changed the list before the press): the join goes on from
+    the look-up (after_mods)."""
+
+
+def mods_key(wanted):
+    """What a press on "Accept and join" counts for: the host's list, every mod's item, version and files."""
+    return tuple(sorted((str(m.get('folder')), str(m.get('workshop') or ''), str(m.get('version') or ''), str(m.get('sha256') or ''))
+                        for m in wanted))
+
+
+def ask_key(wanted):
+    """The short name of a list, which its press carries (GETMODS|<key>): a press for any other list is none."""
+    return hashlib.sha256(repr(mods_key(wanted)).encode('utf-8')).hexdigest()[:12]
 
 
 class HostAgain(Exception):
@@ -321,6 +350,10 @@ class JoinJob(netplay.Job):
             self.joining = None
             try:
                 return self.join_master_game(code, game_id, listed, hint)
+            except ModsHere:
+                code = code or str(((self.joining or {}).get('manifest') or {}).get('code') or '') or None
+                listed = None   # the list's row is from before
+                self.after_mods()
             except RoomOver:
                 code = self.follow(self.joining, code)
                 game_id = listed = None
@@ -702,8 +735,8 @@ class JoinJob(netplay.Job):
         stale = self.rejoin_game_id()
         if code and stale and isinstance(info, dict) and str(info.get('game_id') or '') == stale:
             # the wait is over and the code still names the game of the round before: never joined again
-            raise netplay.JobFailed('The host\'s continued game did not open in time (the code still names the game '
-                                    'before the resync).', 'Press Try again once the host says its game is ready.')
+            raise netplay.JobFailed(joinwords.of('The host\'s continued game did not open in time (the code still names the game '
+                                                 'before the resync).'), 'Press Try again once the host says its game is ready.')
         if not isinstance(info, dict) or not netplay.GAME_ID.fullmatch(str(info.get('game_id') or '')):
             raise netplay.JobFailed('The master server sent no game for this code.')
         kept_gid = self.kept_game_id()
@@ -789,7 +822,7 @@ class JoinJob(netplay.Job):
         elif not followed['saves']:
             self.show('joining', "The game's waiting room is gone: the host left, or the line broke. Looking for the game again...", left)
         elif followed['ready']:
-            self.show('joining', 'The game is being saved and reloaded for everybody, with you in it...', left)
+            self.show('joining', YOU_COME_IN, left)
         else:
             self.show('joining', 'The game is loading. You are next: your place is asked for once it runs.', left)
         return True
@@ -1156,7 +1189,7 @@ class JoinJob(netplay.Job):
                                                 'Several players behind one internet address asked it at once. Try again.') from None
                     raise netplay.JobFailed(f'The download of {name} from {source} failed' + (' on this PC' if on_pc else '')
                                             + f': {why}',
-                                            'Another program may hold the file (a second X4 Online, an antivirus): close it, '
+                                            f'Another program may hold the file (a second copy of {MOD_NAME}, an antivirus): close it, '
                                             'then Try again.' if on_pc else 'Check the connection, then Try again.') from None
                 self.show('preparing', f'The download of {name} failed ({why}): starting it again...',
                           progress={'what': 'download', 'done': 0.0})
@@ -1486,7 +1519,7 @@ class JoinJob(netplay.Job):
             base_sha = header.get('base_sha256', '')
             base_path = netkit.local_save_for_delta(self.config.kit, base_sha)
             if base_path is not None:
-                self.show('preparing', 'Applying resync save delta...', progress={'what': 'unpack', 'done': 0.0})
+                self.show('preparing', joinwords.of('Applying resync save delta...'), progress={'what': 'unpack', 'done': 0.0})
                 began = time.monotonic()
                 try:
                     savepack.unpack_delta(pack, base_path, dest, expect_sha=own['sha256'],
@@ -1642,7 +1675,7 @@ class JoinJob(netplay.Job):
         self._check_and_activate_mods(wanted)
 
     def _check_and_activate_mods(self, wanted):
-        from . import dlcs, mods
+        from . import dlcs, mods, modyes
         mods.game_begins()
         dlcs.activate(())   # what this PC turned off for its own next new game has no part in the host's game
         if not wanted:
@@ -1656,17 +1689,28 @@ class JoinJob(netplay.Job):
                                     'This PC\'s X4 folder was not found, so its mods cannot be checked.')
         self.show('preparing', 'Checking this PC\'s copies of the game\'s mods...', progress={'what': 'mods', 'done': 0.0})
         cache = mods.default_cache()
-        try:   # X4's stubs of Workshop items (an unsubscribed dependency, a failed install): the line says which
-            stubs = mods.workshop_stubs(getattr(self.flow.backend, 'x4_install', lambda: None)())
-        except (OSError, ValueError, SystemExit):
-            stubs = {}
-        problems, entries = mods.compare(wanted, local, cache, stubs=stubs)
-        cache.save()
+
+        def compared():
+            try:   # X4's stubs of Workshop items (an unsubscribed dependency, a failed install): the line says which
+                stubs = mods.workshop_stubs(getattr(self.flow.backend, 'x4_install', lambda: None)())
+            except (OSError, ValueError, SystemExit):
+                stubs = {}
+            found = mods.compare(wanted, local, cache, stubs=stubs)
+            cache.save()
+            return found
+        problems, entries = compared()
+        seen, key = getattr(self, 'mods_seen', None), mods_key(wanted)   # the list the player accepted in this join
+        unsaid = modyes.changed(wanted, problems, local, modyes.book(self.flow.log))
+        if problems and seen != key or seen not in (None, key) or unsaid:
+            if self.mods_accepted(wanted, problems, local, seen not in (None, key), unsaid):
+                raise ModsHere()
+            if unsaid and not problems:
+                raise netplay.JobFailed(f"The mod {mods.label(unsaid[0])} has changed since you said yes to it, and it has program code.")
         if problems:
             for problem in problems:
                 self.flow.log(f"netplay: mod {problem['mod']['folder']}: {problem['kind']}")
             if callable(getattr(self.flow, 'mods_missing', None)):
-                self.flow.mods_missing(problems)   # the page's "Get this game's mods" for the Workshop items among them
+                self.flow.mods_missing(problems)   # what the page says of them
             raise netplay.JobFailed(problems[0]['line'], *[p['line'] for p in problems[1:]][:3])
         mods.activate(entries, borrowed=True)
         if mods.unread_line():
@@ -1681,6 +1725,125 @@ class JoinJob(netplay.Job):
         self.flow.log('netplay: this PC runs the game\'s mods: ' + ', '.join(f"{e['folder']} ({e['path']})" for e in entries))
         if hasattr(self.flow, 'refresh_host_starts'):
             self.flow.refresh_host_starts()
+
+    def mods_accepted(self, wanted, problems, local, changed=False, unsaid=()):
+        """The game's mods are not all here (or the host changed the list behind a press: changed): the page shows the host's
+        list and the join waits, its place kept (the heartbeat and the LAN's line stay), for one press, "Accept and join"
+        (GETMODS). Then Steam subscribes, X4 fetches, and this is True: the join goes on from the look-up (ModsHere), for the
+        host may have changed the list or started meanwhile. False: a press could not do it (the list is shown, and the join ends
+        with its lines as before). The press counts for the list that was shown: another one by then is shown first. Cancel
+        ends it at every moment. Nobody waits longer for this player than for any other who is not ready: one who is put out
+        while X4 fetches comes in behind the look-up, as a late friend does. The host reads what goes on beside the name: the
+        step 'lookup' with the reason MODS_READS or MODS_COMES, which every lobby server takes. unsaid (modyes.changed): mods
+        that are here and changed since the player's yes: the list is asked about once more."""
+        from . import modyes, workshop
+        game = getattr(self, 'joining', None) or {}
+        marked = modyes.marks(wanted, problems, local)
+        question = getattr(self.flow, 'mods_question', lambda *_args, **_more: None)(wanted, problems, local, changed=changed, unsaid=unsaid, marked=marked)
+        if not isinstance(question, dict):
+            return False
+        page, items = dict(question['ask'], key=ask_key(wanted)), question['items']
+        self.flow.state.stick(mods_ask=page)
+        if not page['accept']:
+            return False
+        self.flow.log('netplay: the join waits for the player\'s word on the game\'s mods: ' + ', '.join(
+            f"{row['name']} {row['state']}" for row in page['rows']))
+        line, watch = getattr(self, 'lan_line', None), None
+        if game.get('ticket') and game.get('master') is not None:
+            watch = netplay.LobbyWatch(game['master'], game['game_id'], game['ticket'],
+                                       netplay.master_error_types(self.net), self.flow.log)
+
+        def still_in():
+            self.check()
+            if watch is not None and watch.removed():
+                raise netplay.JobFailed('The host removed you from this game.')
+            if watch is not None and watch.gone():
+                raise netplay.JobFailed('The game is gone: the host left or cancelled it.')
+            if line is not None:
+                line.ready = line.poll() + line.ready   # what the host says meanwhile is for the lobby behind this
+                if line.closed:
+                    raise netplay.JobFailed('The host closed the game, or removed you from it.')
+
+        over = threading.Event()
+
+        def beside():   # the host's page while Steam and X4 work
+            began = time.monotonic()
+            while True:
+                self.moved()
+                self.tell_step('lookup', min(0.99, (time.monotonic() - began) / workshop.INSTALL_WAIT_S), why=netplay.MODS_COMES)
+                if over.wait(MODS_TELL_S):
+                    return
+
+        def say(text):
+            self.show('preparing', 'The game\'s mods come...', text[:netplay.LINE_MAX_CHARS], progress={'what': 'mods', 'done': 0.5})
+        try:
+            self.no_old_press()
+            self.mods_asked = True
+            self.show('preparing', 'The host changed the game\'s mods.' if changed else 'This game uses mods that are not ready on this PC.'
+                      if problems else 'A mod of this game has changed since you said yes to it.',
+                      'Accept them and you join by yourself; Cancel leaves the game.', progress={'what': 'mods', 'done': 0.0})
+            while True:
+                still_in()
+                self.tell_step('lookup', why=netplay.MODS_READS)
+                command = self.command(MODS_LOOK_S)
+                self.moved()
+                if command is not None and command.kind == 'LEAVE':
+                    raise netplay.Cancelled()
+                if command is not None and command.kind == 'GETMODS':
+                    if command.text == page['key']:
+                        break
+                    self.flow.log('netplay: a press for another list of mods than the one shown: thrown away')
+            self.mods_asked = False
+            now = ((watch.latest() if watch is not None else None) or {}).get('manifest')
+            if isinstance(now, dict) and isinstance(now.get('mods'), list) and mods_key(now['mods']) != mods_key(wanted):
+                self.flow.log('netplay: the host changed the game\'s mods before the press: nothing is fetched, the new list is shown')
+                raise ModsHere()
+            book = modyes.book(self.flow.log)
+            book.give(wanted, marked)
+            self.flow.log('netplay: the player accepted the game\'s mods: ' + (', '.join(workshop.names(items)) or 'all are here'))
+            self.mods_seen = mods_key(wanted)
+            if items:
+                book.coming([problem['mod'] for problem in problems])
+                self.flow.state.stick(mods_ask=dict(page, busy=True))
+                say('Steam subscribes you to them.')
+                threading.Thread(target=beside, name='netjoin-mods', daemon=True).start()
+                try:
+                    self.flow.fetch_mods(question['install'], items, say, self.cancelled)
+                except workshop.WorkshopError as error:
+                    self.check()   # cancelled: that is the word, not what the fetch said of it
+                    self.flow.mods_left(items, error.items)
+                    raise netplay.JobFailed(str(error)) from None
+                self.check()
+            self.show('preparing', 'The game\'s mods are here: joining...', progress={'what': 'mods', 'done': 1.0})
+            return True
+        finally:
+            self.mods_asked = False
+            over.set()
+            if watch is not None:
+                watch.stop()
+            self.flow.state.stick(mods_ask=None)
+
+    def no_old_press(self):
+        """A question begins: a press that still lies there (the second of a double click) was for the one before."""
+        kept = []
+        while True:
+            try:
+                kept.append(self.commands.get_nowait())
+            except queue.Empty:
+                break
+        for command in kept:
+            if command.kind != 'GETMODS':
+                self.commands.put(command)
+
+    def after_mods(self):
+        """ModsHere: nothing of this PC speaks any more to the game it joined before the fetch; its look-up comes again. The server
+        gives this launcher its place back (launcher_id), the LAN's host the first free one, which it was."""
+        self.flow.log('netplay: the game is looked up again, with its mods as the host has them now')
+        line, self.lan_line = getattr(self, 'lan_line', None), None
+        if line is not None:
+            line.sock.close()
+        if getattr(self, 'joining', None) is not None:
+            self.let_go()
 
     def install(self, files):
         """X4 with the session, then its Multiplayer page: this player is ready only once the page is up (or the wait
@@ -2135,6 +2298,9 @@ class JoinJob(netplay.Job):
         while True:
             try:
                 return self.join_lan_game(target)
+            except ModsHere:
+                self.ready_sent = False
+                self.after_mods()
             except HostAgain:
                 from . import rejoin
                 self.flow.log('netplay: the host makes the round once more, without a player who gave up: its lobby is asked again')
@@ -2204,6 +2370,11 @@ class JoinJob(netplay.Job):
                             and time.monotonic() - began < PLACE_WAIT_S):
                         self.wait_for_the_players()
                         continue
+                    if (isinstance(error, HostRefused) and error.lines[-1] == netlan.MOVES
+                            and time.monotonic() - began < PLACE_WAIT_S):
+                        self.show('joining', "The host's game is just getting its join code: asking again...", 'Cancel stops it.')
+                        self.sleep(MOVES_EVERY_S)
+                        continue
                     raise
                 if getattr(self, 'joining', None) is not None:   # the game this failed at: its beat and its steps, with a
                     self.let_go()                                # ticket the next join replaces, would go on all game long
@@ -2266,11 +2437,17 @@ class JoinJob(netplay.Job):
 
     def reach_host(self, addresses, timeout, wait_s=None, every_s=None):
         """The host's lobby: (socket, address, port). While the host's PC refuses the connection (its lobby is not open yet:
-        it is still preparing the game) the join waits, asking every HOST_OPEN_EVERY_S, at most HOST_OPEN_WAIT_S; the page
-        says so and Cancel ends it. Any other failure (nobody answers) ends the join at once."""
-        wait_s = HOST_OPEN_WAIT_S if wait_s is None else wait_s
+        it is still preparing the game) the join waits, asking every HOST_OPEN_EVERY_S, at most HOST_OPEN_WAIT_S (a code with an
+        address of somebody's home: HOME_WAIT_S); the page says so and Cancel ends it. Any other failure (nobody answers) ends
+        the join at once."""
         every_s = HOST_OPEN_EVERY_S if every_s is None else every_s
         first, began = addresses[0], time.monotonic()
+        # (behind a Resync this PC was in the game already: its host is only on the way back)
+        at_home = (bool(getattr(self, 'invite_token', '')) and not getattr(self.config, 'rejoin', None)
+                   and homecode.home_address(first[0], self.net))
+        if wait_s is None:
+            wait_s = HOME_WAIT_S if at_home else HOST_OPEN_WAIT_S
+        longest = f'{wait_s} s' if wait_s < 60 else f'{wait_s // 60} minutes'
         while True:
             try:
                 return netlan.connect_first(addresses, timeout, self.flow.log)
@@ -2281,13 +2458,17 @@ class JoinJob(netplay.Job):
                 refused = 'refused' in str(error) or '10061' in str(error) or '[Errno 111]' in str(error)
                 waited = time.monotonic() - began
                 if not refused or waited >= wait_s:
-                    self.flow.log(f'netplay: could not reach {first[0]}:{first[1]}: {error}')
+                    self.flow.log(f'netplay: could not reach {first[0]}:{first[1]}: {error}'
+                                  + (' (the code names an address of one home only)' if at_home else ''))
+                    if at_home:
+                        raise netplay.JobFailed(*HOME_CODE) from None
                     why = (f'The host\'s game did not open within {wait_s // 60} minutes.' if refused else 'Could not reach the host.')
                     raise netplay.JobFailed(why, str(error)[:netplay.LINE_MAX_CHARS]) from None
                 if waited == 0 or int(waited) % 30 < every_s:
                     self.flow.log(f'netplay: the host\'s lobby is not open yet ({int(waited)} s): waiting for it')
-                self.show('joining', 'Waiting for the host: its game is not open yet (it may still be preparing it).',
-                          f'Asking again every {every_s} s, for at most {wait_s // 60} minutes. Cancel stops waiting.')
+                self.show('joining', HOME_CODE_WAITS if at_home else
+                          'Waiting for the host: its game is not open yet (it may still be preparing it).',
+                          f'Asking again every {every_s} s, for at most {longest}. Cancel stops waiting.')
                 self.sleep(every_s)
 
     def lan_files(self, target):
@@ -2339,6 +2520,7 @@ class JoinJob(netplay.Job):
         game = self.admitted(answer, address)
         self.step_sender = netplay.StepSender(lambda step: lobby.send(sock, {'step': step}), (OSError,), self.flow.log,
                                               inline=True)
+        self.lan_line = lines   # the place is this line's (mods_accepted)
         game['prepared'] = answer.get('prepared') if isinstance(answer.get('prepared'), dict) else None
         if answer.get('session_pending') is True:
             manifest = answer.get('manifest') if isinstance(answer.get('manifest'), dict) else {}
@@ -2746,21 +2928,24 @@ def again_line(says, slot):
                         "your PC, or your game did not match the others'. Press Try again then.")
 
 
+YOU_COME_IN = 'Hotjoin: you come in when the others have loaded.'   # what who joins reads (joinwords.py has the others' sentence)
+
+
 def room_lines(game, players, says):
     """The page of a friend in the waiting room (waitroom.host_says)."""
     what, seconds = says or ('', 0)
     others = [row.get('name') or 'another player' for row in players if not row['host'] and row['slot'] != game['slot']]
     when = {'ask': 'The host lets you in with a click.', 'now': 'The game is being saved now.',
-            'wait': "It is saved and reloaded for everybody in a moment, as soon as the host's X4 can save." if not seconds else
-                    f'It is saved and reloaded for everybody in about {seconds} s.' if seconds < 100 else
-                    f'It is saved and reloaded for everybody in about {(seconds + 30) // 60} minutes.'}
+            'wait': "Hotjoin: the game reloads for everybody in a moment, as soon as the host's X4 can save." if not seconds else
+                    f'Hotjoin: the game reloads for everybody in about {seconds} s.' if seconds < 100 else
+                    f'Hotjoin: the game reloads for everybody in about {(seconds + 30) // 60} minutes.'}
     if what == 'no':
         return (f'{game["name"]} is running. You are in its waiting room.',
                 'This game makes no saves while it runs, so nobody can come in now.',
                 'You come in when its host restarts it from its last save; this page then goes on by itself.')
     return (f'{game["name"]} is running. You are in its waiting room.',
-            when.get(what, 'It is saved and reloaded for everybody, then you are in it.'),
-            'The reload takes about two minutes; this page goes on by itself.',
+            when.get(what, 'The game reloads for everybody, then you are in it.'),
+            YOU_COME_IN + ' That takes about two minutes; this page goes on by itself.',
             *([f'Waiting with you: {", ".join(others)}.'] if others else []))
 
 

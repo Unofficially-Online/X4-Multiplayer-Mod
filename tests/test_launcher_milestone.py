@@ -2415,6 +2415,29 @@ class HostTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'drop-in'):
                 netkit.milestone_session(kit, save, 2, open_slots=(3,), prepare=prepare)
 
+    def test_another_release_with_the_same_gate_dll_makes_the_copy_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'gate.dll').write_bytes(b'gate')
+            kit = mock.Mock(gate_dll=root / 'gate.dll', sessions=root / 'sessions', kind='release', release='1.0')
+            save = root / f'{NAME}.xml.gz'
+            save.write_bytes(b'save')
+            (root / f'{NAME}.json').write_text(json.dumps({'format': 'X4LAN_MILESTONE_SAVE_1', 'name': NAME, 'session': {'players': 2}}))
+            made = []
+
+            def prepare(o, log=print):
+                made.append(kit.release)
+                (o.out / 'overlay').mkdir(parents=True)
+                (o.out / 'session-save.xml.gz').write_bytes(kit.release.encode())
+                (o.out / 'overlay/x4lane-manifest.json').write_text('{}')
+                (o.out / 'overlay/play-recipe.json').write_text(json.dumps({'players': 2, 'gate_dll_sha': netkit.sha256_file(kit.gate_dll)}))
+            for release, times in (('1.0', ['1.0']), ('1.0', ['1.0']), ('1.1', ['1.0', '1.1']), ('1.1', ['1.0', '1.1'])):
+                kit.release = release
+                self.assertEqual(len(netkit.continued_sessions(kit)), int(release in made))   # an X4 waits with no old one
+                files = netkit.milestone_session(kit, save, 2, prepare=prepare, log=lambda *_: None)
+                self.assertEqual((made, files.snapshot.read_bytes()), (times, release.encode()))
+            self.assertEqual(len(list(kit.sessions.iterdir())), 1)   # in the old one's place
+
     def test_milestone_session_retries_transient_windows_rename_permission_error(self):
         """Transient PermissionError [WinError 5] renaming continue-*.new-* -> continue-* retries and succeeds."""
         with tempfile.TemporaryDirectory() as tmp:

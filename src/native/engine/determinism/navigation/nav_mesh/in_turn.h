@@ -19,9 +19,16 @@
  * aside_full= must stay 0, too: one there was no room for would be taken at once on this PC alone.
  * A RUN CAN BEGIN ON ONE PC ALONE, and the floors wait there as long as another PC goes on with its own. MEASURED (kit 0595w15,
  * builtmad569): turns=0 on PC 1 and 2:355:309 on PC 2, as player 1's ship came in; so in four more games of some sixteen, each time
- * on PC 2 as that ship came to its player. Which plan it is for is not known. turn_by= says it: the step the last run was begun in, the key and the
- * class of the interior of the first plan of everybody's that waited, its sector (0: none), X4's set (4: a rebuild), and how many of
+ * on PC 2 as that ship came to its player. turn_by= says for which plan: the step the last run was begun in, the key and the class of
+ * the interior of the first plan of everybody's that waited, its sector (0: none), X4's set (4: a rebuild), and how many of
  * everybody's waited. The same on every PC, or that is the fault.
+ * WHAT HAS ENDED MAKES NOBODY WAIT. MEASURED (ways580-0595w20, both logs): all seven runs PC 2 began alone, and one both PCs began, were
+ * for the offices X4 makes in a station while somebody is near (virtual_navcontext_macro). In the step a run began they hung in no
+ * sector any more, and two steps later they had left X4's map, on both PCs in the same step. PC 1, whose player had been there, had
+ * had their plans for 240 steps and more; on PC 2 they waited, were taken for everybody's, and nobody else ever asked. The run stood
+ * there for 43 to 248 steps, for nothing: none of these plans was made. The one of both stood for 215 steps on both. So the plan of
+ * such a thing is each PC's own (nmesh_is_owned_native). plans_ended= says how often one was found, each PC's own number;
+ * X4MP_PLANS_ENDED=0: as before.
  * Those of a sector that was handed over and is not open yet (owned.h) go in X4's own order, but not during such a run: not every PC
  * has the same ones.
  * WHERE THE PCs HAVE TOLD THAT THEY HAVE OTHER ONES (plans.rs) none of them goes on in the same step on every PC. MEASURED (kit
@@ -55,6 +62,18 @@
  * back (plan.rs, is_outside). So each plan that stood aside as its sector opened was thrown away, and X4, which asks once when
  * somebody comes near, waited for it (READING). MEASURED (seated-0595t): 36 and 21 were on the two PCs, 4 and 4 of them as the
  * sector opened that both players were in; and the four plans that were left off (owned.h) in 16 games were never made again.
+ * AND IT IS EVERYBODY'S. To this part such a thing was one X4 does not have any longer, for it asked nmesh_exists: its plan stayed
+ * in X4's sets, no run began for it, and each PC's thread took it right behind what it had in hand of its own. READING: that is
+ * every sector that was ever dealt out; a run began only for what lies in one that never was, or in none. MEASURED (walkin633-0595wsp2-red, both
+ * logs): turns=0 on both PCs. In sector bdb48, player 2's in 1,270 and everybody's in 5,900, both PCs had a rebuild of their own in
+ * hand since 5,956, done in 5,962 on PC 2 and in 5,968 on PC 1. A ship's floor behind it was taken in those steps and let out in
+ * 5,976 and 5,984. In 5,983 a script asked whether its pilot can walk there: yes on PC 2, no on PC 1, and the shared numbers
+ * parted for 1,000 steps.
+ * Now the plan of a thing that is there, and that nobody owns, is everybody's wherever it lies (nmesh_kind_of). So X4's people have
+ * a floor there some steps later than before where nothing else was in hand: the word of all PCs has to come first. While no
+ * sector has an owner, as before a join or a resync, each PC takes such a floor behind its own as before, and no join waits: a big
+ * station's floor is 22 to 45 s of work, and the world is loaded anew behind that.
+ * turns_reopened= says how many runs began for such a plan; X4MP_PLANS_REOPENED=0: as before, with turns_reopened=0.
  * Now it goes back into the set it was in, in the step of the opening. Those that every PC had to wait with go back on all of them
  * in that step, in X4's order. Where one PC alone has one the scripts hear of that room when all have it, or not at all
  * (perf/sector_owner/rooms_ready.rs), and the receipt has none of them. aside_opened= says how many went back so, aside_lost=
@@ -257,6 +276,7 @@ static void nmesh_note_shut(uint64_t tick, const uint64_t *ids, const unsigned c
         nmesh_shut_by.set = waits ? where[i] : nmesh_aside[i - n].set;
         nmesh_shut_by.key = world_identity_key(id, &nmesh_shut_by.klass);
         nmesh_shut_by.sector = nmesh_sector_of ? nmesh_sector_of(id) : 0;
+        nmesh_shut_reopened += nmesh_exists && !nmesh_exists(id);
     }
 }
 /* The main thread, before the join of step `tick` opens. */

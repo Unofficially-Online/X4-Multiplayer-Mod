@@ -2,7 +2,7 @@
 
 A step that waits for its player to come near a thing, to reach a sector or to leave one keeps the player's figure it began with.
 A load makes players 2..N new figures, and the continue points whatever held the old one at the new one
-(tools/dev/native_gate_player_refs.py). In the saves of a dedicated server it did not (milestone.taken_out), so the load made
+(tools/dev/native_gate_player_refs.py). For a save made while somebody walked it did not (milestone.taken_out), so the load made
 the reference one to nobody, and X4 writes that into every later save as [0x0]: no scan can say any more whose figure it was.
 Such a step waits for good. MEASURED on the public server: the Hyperion story's three gates, looked at every 2 s, by nobody.
 
@@ -17,7 +17,7 @@ A story copy is left alone: it has a watch of its own (native_gate_plot_copies.s
 player-refs.txt (why=lost fix=none). An error in here ends no Continue and no Resync.
 
 THE LIST HAS ROOM FOR 64 DIFFERENT NAMES of variables, in every player's launcher, also in older ones. Above that the whole repair was
-given up, with what it had always put right. On a dedicated server it has hundreds of references now instead of none, so the 64
+given up, with what it had always put right. Behind such a save it has hundreds of references now instead of none, so the 64
 names that matter most stay (within), and the log says how many were left out."""
 from collections import Counter
 import re

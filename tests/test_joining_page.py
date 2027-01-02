@@ -27,7 +27,8 @@ class Form(unittest.TestCase):
         g.scripts.onUpdate()
         row = views.preview('idle-host-starts')
         lua.execute('X4LAN_LOBBY.state = ' + views.state_of(dict(row, join_way=way) if way else row))
-        g.menu.submenuHandler('x4lan_lobby')
+        lua.execute('X4LAN_LOBBY.form.more_open = true')
+        g.menu.submenuHandler('x4lan_lobby_host')
         drawn = fake.Drawn(lua, g)
         self.assertEqual(fake.lua_list(g.widget_errors), [])
         return g, drawn, [box for box in drawn.of_type('dropdown') if [o.id for o in fake.lua_list(box.options)] == ['safe', 'fast']]
@@ -59,7 +60,7 @@ class Form(unittest.TestCase):
         texts = ' '.join([*drawn.texts(), *self.tips(g, drawn), *(str(o.text) for box in drawn.of_type('dropdown') for o in fake.lua_list(box.options))])
         self.assertEqual(boxes, [])
         self.assertIn('saved and loaded again for everybody', texts)
-        for word in ('hot-joining', 'stay open', 'drop in)', 'plays on the X4 Online server', 'Only the friend', 'experimental)'):
+        for word in ('hot-joining', 'stay open', 'drop in)', 'plays on the lobby server', 'Only the friend', 'experimental)'):
             self.assertNotIn(word, texts)
         _, drawn, _ = self.view({'way': 'fast', 'fixed': 'X4MP_JOIN_WAY=second'}, True)
         self.assertIn('stay open', ' '.join(drawn.texts()))
@@ -90,21 +91,21 @@ class SessionPage(unittest.TestCase):
 
     def test_with_a_code_the_time_left_and_one_button(self):
         g, drawn = self.page({'friends': [{'slot': 3, 'name': 'Tom', 'ready': True, 'ask': False}], 'left': 240, 'under_way': False})
-        for text in ('Waiting to join', 'Tom', 'Ready', 'The game is saved and loaded again in 4 minutes.'):
+        for text in ('Tom waits at the door', 'Ready', 'Hotjoin: the game reloads for everybody in 4 minutes.'):
             self.assertIn(text, drawn.texts())
-        self.assertNotIn('Let in', drawn.buttons())
+        self.assertNotIn('LET IN', drawn.buttons())
         drawn.press('Let them in now')
         self.assertEqual(sent(g, 'requests'), ['LETIN'])
 
     def test_a_public_game_asks_for_each(self):
         g, drawn = self.page({'friends': [{'slot': 3, 'name': 'Tom', 'ready': True, 'ask': True}], 'under_way': False})
         self.assertNotIn('Let them in now', drawn.buttons())
-        drawn.press('Let in')
+        drawn.press('LET IN')
         self.assertEqual(sent(g, 'requests'), ['LETIN|3'])
 
     def test_nobody_waits(self):
         for room in (None, {'friends': [], 'under_way': False}):
-            self.assertNotIn('Waiting to join', self.page(room)[1].texts())
+            self.assertFalse([text for text in self.page(room)[1].texts() if 'waits at the door' in text])
 
 
 if __name__ == '__main__':

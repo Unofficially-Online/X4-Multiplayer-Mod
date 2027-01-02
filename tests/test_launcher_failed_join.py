@@ -224,7 +224,7 @@ class AtAServer(safe.FastGame):
         back = self.back()
         self.waits(back)   # the host is alone in the game, and still nobody goes straight into it
         self.pressed(host)
-        self.assertIn('lets Ben in', host.session_info['wait_room'].text)
+        self.assertIn('Hotjoin: Ben is joining', host.session_info['wait_room'].text)
         again, _request, asked = self.next_round(host, 1, {'1': 'Ana'})
         starts = [flow.take_start(timeout=safe.WAIT_S) for flow in (again, back)]
         self.assertNotIn(None, starts, self.why(again, back))

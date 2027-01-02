@@ -71,7 +71,7 @@ class Words(unittest.TestCase):
         gogs = shop.words(lines, shop.GOG)                      # a player with GOG's X4 has no Steam to look into
         self.assertEqual(gogs[0], lines[0])
         self.assertNotIn('Steam', gogs[1])
-        self.assertIn("GOG Galaxy has installed: look there at X4's DLC, start X4 Online anew and join again.", gogs[1])
+        self.assertIn("GOG Galaxy has installed: look there at X4's DLC, start the mod anew and join again.", gogs[1])
         self.assertLessEqual(len(gogs[1]), netplay.LINE_MAX_CHARS)
 
     def test_a_pack_x4_was_not_given_stays_as_it_was_known(self):

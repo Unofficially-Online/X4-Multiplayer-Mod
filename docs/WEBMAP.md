@@ -6,7 +6,7 @@ Another company's pilot can appear live only if the two companies started allied
 
 **Use with trusted players.** This filter covers pilot positions and saved player ships. The map can still reveal unexplored sectors, stations and NPCs. It does not check radar coverage, disguises or individual sharing preferences. Each client still simulates the full world.
 
-In the installed app, turn on **Map in the browser** on the Multiplayer page, under your name. It is off until you do, counts from the next start or load of a game on, and is for that computer alone. X4's log then has the positions of the players shown; X4 Online leaves those rows out of every problem report.
+In the installed app, turn on **Map in the browser** on the Multiplayer page, under your name. It is off until you do, counts from the next start or load of a game on, and is for that computer alone. X4's log then has the positions of the players shown; Silver's Multiplayer Mod leaves those rows out of every problem report.
 
 Add `--webmap` to an existing `x4ls lobby`, `host`, `join` or `play` command on each computer that wants a map. For a launcher started by a shortcut, set `X4LS_WEBMAP=1` in its environment before starting the game. Leave it unset to skip the local map. Use the launcher and the game overlay from the same build. Rebuild older overlays to include the Lua exporter.
 

@@ -64,3 +64,25 @@ step the driver's radar was turned by another ship in every picture to the end (
 highway. The row RENDER_RADAR names the map's parents now (ids: map, cockpit, ship, ...), and every client looks whether
 the third is the ship its own player occupies; at the second look in a row where it is not, the map is made anew as above
 (why=left). Player 1's client too, without the scope; there the events for the weapons and the ship stay X4's own.
+
+## 1 Jan 2027: one player's new objective was announced on everybody's screen
+
+Reported from a game on 0.29.9.4: when a player got a new mission objective, the others' screens announced their own,
+unchanged objective once more. By reading, no game: X4 posts U::MissionInfoUpdateEvent (0x113b5a0) when the objective of
+the manager's active mission is set (0x113c340, 0x113d020 with 0x113cbd0 compare the mission with +0x78). Each player's
+own mission stands there while that player's scripts run, on every client (mission_owners.h), so the comparison says yes
+everywhere. The event names no mission, and X4's ui/core/lua/monitors.lua blinks whatever mission it is given at every
+such event, changed or not. In a game of one that is never seen. The progress bar's event is of the same kind.
+
+The fix (`hud_events/c_kept_news.h`): the events go out as before. Only the HUD's scripts listen to them
+(NotifyOnMissionInfoUpdate, NotifyOnMissionObjectiveBarUpdate); X4 hands an event to a listener through the event's own
+Dispatch (0x974e30 and 0x974e70, 19 bytes each: a jump to the listener's table slot 0x758 and 0x750). Both begin with a
+jump to a page of ours, which asks whose scripts run: this client's own player, its HUD or its plotted course, then X4's
+bytes go on, with the caller's stack arguments untouched (the listener reads one). Another player's: held back, as long as
+the bytes of this client's own mission before its targets are those of the last announcement. If they are not, something
+of the own mission changed without a word (a script outside every player's scope), and the event passes, as it did before.
+The first one of a session is held back too, and the own mission as it stands then is the known one: the HUD is told to
+look again 24 steps into every session anyway.
+
+Status, in the MPP row: ` news=on/passed/held/changed/why`. The sound that goes with an objective is no part of this: it
+starts on the player whose scripts run, and another player's has no place on this client (pilot_present.h).

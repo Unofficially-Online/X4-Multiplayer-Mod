@@ -5,7 +5,7 @@ use core::array::from_fn;
 
 use x4::Cell;
 
-use super::last_word::{Word, begins, notes, patient_from, word};
+use super::last_word::{EARLY, Word, begins, is_early, notes, patient_from, word};
 use super::region_things::{TO_GO_NOW, Thing, is_told_already, to_go, unwatched};
 
 /// What he has is told once more first, and goes by the second word. What he lacks goes at once, and what is out of no field is left
@@ -65,4 +65,16 @@ fn a_rock_that_is_asked_for_is_told_again() {
     assert!(!is_told_already(true, false, [true, true]));
     assert!(is_told_already(true, false, [true, false]) && is_told_already(true, false, [false, true]));
     assert!(!is_told_already(true, true, [false, false]) && !is_told_already(false, false, [false, false]));
+}
+
+/// From the fourth round on, in a sector that flies, when one PC alone has something and no turn more will bring it.
+#[test]
+fn the_word_comes_before_the_rounds_are_over() {
+    assert!(is_early(true, EARLY, 1, true) && is_early(true, EARLY + 4, 6, true));
+    assert!(!is_early(true, EARLY - 1, 6, true), "a flight of three rounds is as before");
+    assert!(
+        !is_early(true, EARLY, 0, true)
+            && !is_early(true, EARLY, 6, false)
+            && !is_early(false, EARLY, 6, true)
+    );
 }

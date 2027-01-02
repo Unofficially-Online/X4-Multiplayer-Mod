@@ -79,7 +79,7 @@ class GameFolderTests(unittest.TestCase):
         x4 = self.x4_folder('Library/steamapps/common/X4 Foundations')
         folder, why = game.check_folder(x4)   # an X4.exe of no build X4 Online plays (2 bytes)
         self.assertIsNone(folder)
-        self.assertIn('a version X4 Online does not know', why)
+        self.assertIn("a version Silver's Multiplayer Mod does not know", why)
         self.assertIn(f"build {game.PLAYED['number']}", why)
         with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[0]):
             folder, why = game.check_folder(x4)
@@ -114,7 +114,7 @@ class GameFolderTests(unittest.TestCase):
         def linked(at):   # a PE header with that link time
             exe.write_bytes(b'MZ'.ljust(0x3c, b'\0') + (0x40).to_bytes(4, 'little') + b'PE\0\0\x64\x86\1\0' + at.to_bytes(4, 'little'))
             return exe
-        old, new, unknown = 'please update X4 in Steam', 'please install the newest X4 Online', 'does not know'
+        old, new, unknown = 'please update X4 in Steam', 'please install the newest version of the mod', 'does not know'
         self.assertIsNone(game.refusal(exe, game.PLAYED))
         self.assertIn(old, game.refusal(exe, game.BUILDS[0]))
         self.assertIn(old, game.refusal(linked(game.BUILDS[0]['timestamp'] - 1), None))

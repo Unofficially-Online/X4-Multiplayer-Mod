@@ -191,3 +191,19 @@ fn a_piece_has_the_number_of_what_it_told() {
         "as they move now, not as they were told"
     );
 }
+
+/// Each PC makes the rocks of a field for its own player's view: one that is here or not changes nothing in the number of a put.
+/// A wreck that is not here does.
+#[test]
+fn a_fields_rock_is_in_no_number_of_a_put() {
+    const ROCK: u64 = 0xffff_ff6f_2007_3bc7;
+    const WRECK: u64 = 0x8003_b2ae_2038_817e;
+    let number = |here: &[u64]| {
+        let read = |key: u64| here.contains(&key).then(|| thing(key, 4.0));
+        let list: Vec<_> = [1, WRECK, ROCK].map(|key| Cell::new(thing(key, 0.0))).into();
+        let count = behind(&list, read);
+        number_of(&list[..count].iter().map(Cell::get).collect::<Vec<_>>())
+    };
+    assert_eq!(number(&[1, WRECK, ROCK]), number(&[1, WRECK]));
+    assert_ne!(number(&[1, WRECK, ROCK]), number(&[1, ROCK]));
+}

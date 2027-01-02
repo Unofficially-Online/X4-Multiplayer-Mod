@@ -90,10 +90,10 @@ class OwnPlace(unittest.TestCase):
     def test_the_slot_list_with_the_own_record(self):
         info = [{'slot': 1, 'last': 'PlayerOne', 'new': False}, {'slot': 3, 'last': '', 'new': True}]
         record = {'slot': 2, 'how': 'saved', 'slots': [
-            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 21:40'}, {'slot': 2, 'name': 'PlayerTwo', 'when': 'Today 21:40'}]}
+            {'slot': 1, 'name': 'PlayerOne', 'when': 'Today 9:40 PM'}, {'slot': 2, 'name': 'PlayerTwo', 'when': 'Today 9:40 PM'}]}
         self.assertEqual(netjoin.with_own_record(info, record), [
-            {'slot': 1, 'last': 'PlayerOne', 'new': False, 'when': 'Today 21:40'},
-            {'slot': 2, 'last': 'PlayerTwo', 'new': False, 'when': 'Today 21:40', 'yours': True},
+            {'slot': 1, 'last': 'PlayerOne', 'new': False, 'when': 'Today 9:40 PM'},
+            {'slot': 2, 'last': 'PlayerTwo', 'new': False, 'when': 'Today 9:40 PM', 'yours': True},
             {'slot': 3, 'last': '', 'new': True}])
         self.assertIs(netjoin.with_own_record(info, None), info)
 

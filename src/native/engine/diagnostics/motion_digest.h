@@ -221,6 +221,30 @@ typedef struct {
     unsigned flags, children, ships, dock_children, dock_capped;
     int no_docks; /* near, but its sector had an owner once: what lies in docks there was not compared since */
 } mdg_space_walk;
+#ifdef X4_RUST_BRIDGE
+/* A SHIP WITH A TUNNEL'S CONTROLLER IN FRONT. That one says nothing of where the ship is, so its row is the same wherever
+ * along the highway this PC has it, and two PCs that had it at two places there went on in step until it changed its zone
+ * (row 614). What steers it stands behind: the digest that has goes into a sum beside the step's own, which stops nobody
+ * (perf/sector_owner/fronts.rs). `is_bare`: it hangs in no tunnel. 0: it has no such controller. */
+#define MDG_FRONT_OWN 0x80u
+static int mdg_behind(const unsigned char *ship, const mdg_row *r, uint64_t *hash, int *is_bare) {
+    unsigned char *front = NULL, *own = NULL, *up = NULL;
+    uintptr_t is = 0;
+    if (r->ctl != X4_RVA_HIGHWAY_SHIP_CONTROLLER_VTABLE_2C3F090 || !mdg_read(ship + 0x200, &front, 8) ||
+        !mdg_read(front + MDG_FRONT_OWN, &own, 8) || !own || !mdg_read(own, &is, 8) ||
+        is != (uintptr_t)X4P(MDG_NAV_VTABLE)) {
+        return 0;
+    }
+    mdg_row behind = *r;
+    behind.ctl = MDG_NAV_VTABLE;
+    mdg_nav_motion(own, &behind);
+    *hash = mdg_row_hash(&behind);
+    *is_bare = !(mdg_read(ship + 0x70, &up, 8) && up && mdg_read(up, &is, 8) &&
+                 is == (uintptr_t)X4P(X4_RVA_HIGHWAY_SCENE_VTABLE));
+    return 1;
+}
+extern void x4sown_front_seen(uint64_t hash, int32_t is_bare);
+#endif
 /* One ship's row: space is the near space's key, or a docked ship's bay key (with its platform hash). */
 static int mdg_ship_row(mdg_space_walk *w, unsigned char *ship, uint64_t runtime, uint32_t type,
                         uint64_t space, unsigned flags, uint64_t aux) {
@@ -254,6 +278,13 @@ static int mdg_ship_row(mdg_space_walk *w, unsigned char *ship, uint64_t runtime
         ++o->docked_rows;
     }
     r->hash = mdg_row_hash(r);
+#ifdef X4_RUST_BRIDGE
+    uint64_t behind = 0;
+    int is_bare = 0;
+    if (!(flags & MDG_FLAG_WATCH) && mdg_behind(ship, r, &behind, &is_bare)) {
+        x4sown_front_seen(behind, is_bare);
+    }
+#endif
     if (flags & MDG_FLAG_WATCH) {
         ++o->watch_rows;
         if (r->ctl == MDG_NAV_VTABLE) {

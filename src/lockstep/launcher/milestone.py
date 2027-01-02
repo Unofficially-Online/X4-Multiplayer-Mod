@@ -65,6 +65,7 @@ import xml.etree.ElementTree as ET
 from . import areaevent
 from . import lostfigures
 from . import saves
+from .modname import MOD_NAME
 
 _ORIG_SUBPROCESS_RUN = subprocess.run
 
@@ -2644,8 +2645,8 @@ def apply_continue_starts(session, slot_cards, slot_starts, catalog, card_rules=
     return session
 
 
-NO_X4_TEXT = "the new players' start is read from X4's own files, and X4 Online cannot find X4 on this PC"
-NO_X4_HELP = ('Start X4 Online from its icon: it finds X4, or asks for its folder ("Choose the X4 folder"). '
+NO_X4_TEXT = f"the new players' start is read from X4's own files, and {MOD_NAME} cannot find X4 on this PC"
+NO_X4_HELP = (f'Start {MOD_NAME} from its icon: it finds X4, or asks for its folder ("Choose the X4 folder"). '
               'Then continue the game again.')
 UNREADABLE_TEXT = "the new players' start is read from X4's own files, and they could not be read"
 UNREADABLE_HELP = ("Let Steam check X4's files (X4 in the Steam library: Properties, Installed Files, Verify), then "
@@ -2761,8 +2762,9 @@ def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
 def taken_out(s, objects, keep):
     """The saved numbers of the player objects that are gone behind the load: those the save holds but X4's own (keep), and those of
     players 2..N (objects, the sidecar's rows) that it does not hold. X4 writes no object that hangs in nothing, and a player's
-    body without a seat does (on foot: parked); a dedicated server parks all of them. Until 1 Jan 2027 only what stood in the save
-    counted as taken out: behind every load of such a server whatever a script kept of players 2..8 was nobody, and the check
+    body without a seat does (on foot: parked): while ANYBODY walks, in any game, those of all players 2..8 hang so
+    (docs/native/history/pilot_foot_body.md). Until 1 Jan 2027 only what stood in the save counted as taken out: behind every load
+    of a save made then whatever a script kept of players 2..8 was nobody, and the check
     called it healthy. MEASURED (the public server, 0.29.9.3 and 0.29.8): 7 of 7 objects not in the save, 46 findings, none of
     them 'removed'; the Hyperion story's step, for one, no longer saw its player come to the gate (Property lookup failed:
     $ApproachObject.sector, every 2 s)."""

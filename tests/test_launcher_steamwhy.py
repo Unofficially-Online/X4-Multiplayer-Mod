@@ -35,15 +35,15 @@ def seen(**other):
 
 class Words(unittest.TestCase):
     CASES = (   # (what is known, X4's text, words the window must have, the button)
-        (seen(ours='administrator'), PIPE, "X4 Online runs as administrator and Steam does not", False),
-        (seen(ours='administrator', user=False), PIPE, "X4 Online runs as administrator and Steam does not", False),
-        (seen(steam='closed', user=None), PIPE, 'Steam has more rights than X4 Online on this PC', True),
+        (seen(ours='administrator'), PIPE, "Silver's Multiplayer Mod runs as administrator and Steam does not", False),
+        (seen(ours='administrator', user=False), PIPE, "Silver's Multiplayer Mod runs as administrator and Steam does not", False),
+        (seen(steam='closed', user=None), PIPE, "Steam has more rights than Silver's Multiplayer Mod on this PC", True),
         (seen(steam='closed', user=None), PIPE, 'without your doing, when an installer or another program', True),
         (seen(steam='closed', user=None, always='user'), EMPTY, "Compatibility, and take out the tick at 'Run this", True),
         (seen(steam='closed', user=None, always='all'), EMPTY, 'Compatibility, Change settings for all users, and', True),
         (seen(steam='user', answers='refused'), EMPTY, 'another program, a virus scanner for example', True),
         (seen(registered=False, answers='gone'), EMPTY, 'Close Steam completely', True),
-        (seen(steam='administrator'), PIPE, 'Steam has more rights than X4 Online on this PC', True),
+        (seen(steam='administrator'), PIPE, "Steam has more rights than Silver's Multiplayer Mod on this PC", True),
         (seen(steam='closed', user=None, desktop=False), PIPE, 'another Windows user', True),
         (seen(user=False), PIPE, 'another Windows user', True),
         (seen(desktop=False), PIPE, 'Close Steam completely', True),
@@ -92,9 +92,9 @@ class Facts(unittest.TestCase):
         self.assertEqual((alike['ours'], alike['steam'], alike['user'], alike['registered']), ('user', 'user', True, True))
         higher = self.look({'ours': ('user', b'me'), 'steam': (steamwhy.CLOSED, b'')})
         self.assertEqual((higher['ours'], higher['steam'], higher['user']), ('user', 'closed', None))
-        self.assertIn('Steam has more rights than X4 Online on this PC', steamwhy.words(PIPE, higher)[1])
+        self.assertIn("Steam has more rights than Silver's Multiplayer Mod on this PC", steamwhy.words(PIPE, higher)[1])
         ours = self.look({'ours': ('administrator', b'me'), 'steam': ('user', b'me')})
-        self.assertIn('X4 Online runs as administrator', steamwhy.words(PIPE, ours)[1])
+        self.assertIn("Silver's Multiplayer Mod runs as administrator", steamwhy.words(PIPE, ours)[1])
 
     def test_a_steam_x4_cannot_reach_stops_before_x4_starts(self):
         """steam.status() makes the try X4's own steam_api64.dll makes; before, it said yes and X4 stood at its box."""
@@ -103,7 +103,7 @@ class Facts(unittest.TestCase):
                 for found, goes in ((steam.REFUSED, False), (steam.YES, True), (steam.GONE, True), (None, True)):
                     with self.subTest(found=found), mock.patch.object(steam, 'reach', return_value=found):
                         self.assertEqual(steam.status()[0], goes)
-                for level, has in ((steamwhy.CLOSED, 'Steam has more rights than X4 Online on this PC'),
+                for level, has in ((steamwhy.CLOSED, "Steam has more rights than Silver's Multiplayer Mod on this PC"),
                                    (steamwhy.USER, 'may guard it')):
                     with mock.patch.object(steam, 'reach', return_value=steam.REFUSED), \
                             mock.patch.object(steam, 'always_admin', return_value=None), \
@@ -111,7 +111,7 @@ class Facts(unittest.TestCase):
                         said = steam.status()
                     self.assertFalse(said[0])
                     self.assertIn(has, said[1])
-                    self.assertIn('then start X4 Online again', said[1])
+                    self.assertIn("then start Silver's Multiplayer Mod again", said[1])
                     self.assertEqual(progress.plain_reason(said[1]), said[1])
             with mock.patch.object(steam, 'registered_pid', side_effect=FileNotFoundError()):
                 self.assertEqual(steam.status(), (False, steam.NOT_HERE))
@@ -127,7 +127,7 @@ class Facts(unittest.TestCase):
                     mock.patch.object(steam, 'always_admin', return_value=''), \
                     mock.patch.object(steamwhy, 'token', return_value=(steamwhy.CLOSED, b'')):
                 return steam.closed_to_us()
-        self.assertIn('Steam has more rights than X4 Online on this PC', ask([40], steam.REFUSED))
+        self.assertIn("Steam has more rights than Silver's Multiplayer Mod on this PC", ask([40], steam.REFUSED))
         self.assertEqual(ask(FileNotFoundError()), steam.NOT_HERE)
         for registered, reach in (([40], steam.YES), ([40], steam.GONE), ([40], None), (OSError(), steam.REFUSED)):
             self.assertIsNone(ask(registered, reach))
@@ -203,7 +203,7 @@ class Box(unittest.TestCase):
         self.assertIs(answer, True)
         self.assertEqual(len(game.started), 2)
         self.assertEqual((shown[0]['left'], shown[0]['ask'], shown[-1]), (steamwhy.LEFT, menuwait.BUTTON, None))
-        self.assertIn('Steam has more rights than X4 Online on this PC', shown[0]['note'])
+        self.assertIn("Steam has more rights than Silver's Multiplayer Mod on this PC", shown[0]['note'])
         rows = [line for line in game.lines if 'its own box' in line]
         self.assertEqual(len(rows), 1)
         self.assertIn('Cannot create IPC pipe to Steam client process. Steam is probably not running. | Steam level=closed',
@@ -224,7 +224,7 @@ class Box(unittest.TestCase):
         ended.poll.side_effect = [None, 1, 1]
         wait = menuwait.MenuWait(lambda line: None, lambda words: None, box=lambda pid: PIPE,
                                  facts=lambda: seen(ours='administrator'))
-        with self.assertRaisesRegex(SystemExit, "X4 Online runs as administrator .* start X4 Online with its icon"):
+        with self.assertRaisesRegex(SystemExit, "Silver's Multiplayer Mod runs as administrator .* start the mod with its icon"):
             menuwait_wait(wait, ended)
 
     def test_an_x4_that_goes_on_behind_its_box_takes_the_words_back(self):
@@ -292,7 +292,7 @@ class Box(unittest.TestCase):
 class FromSteamsX4(unittest.TestCase):
     """Host in an X4 that Steam started with its own rights: it was closed, and the X4 of X4 Online stood at its box for
     107 s (28 Dec, the same player's second report)."""
-    WHY = steamwhy.refused(steamwhy.CLOSED, '', 'start X4 Online again')
+    WHY = steamwhy.refused(steamwhy.CLOSED, '', "start Silver's Multiplayer Mod again")
 
     def helper(self):
         folder = fakes.Folder()
@@ -341,7 +341,7 @@ class Player(unittest.TestCase):
     """What stands in the X4 Online icon's window in the end (a player pressed OK in X4's box within seconds, 28 Dec)."""
 
     def test_the_launchers_own_check_says_why_no_x4_was_started(self):
-        told = [steamwhy.refused(level, always, 'start X4 Online again') for level, always in
+        told = [steamwhy.refused(level, always, "start Silver's Multiplayer Mod again") for level, always in
                 (('user', ''), ('closed', ''), ('closed', 'user'), ('closed', 'all'), (None, None))]
         for why in (*told, steam.NOT_HERE):
             said = io.StringIO()

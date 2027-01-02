@@ -757,7 +757,7 @@ fn is_on_rock(thing: Address, key: u64) -> bool {
 }
 
 /// The live `thing` hangs on a rock, as a crystal and a place to mine do.
-fn hangs_on_a_rock(thing: Address) -> bool {
+pub(super) fn hangs_on_a_rock(thing: Address) -> bool {
     let over = thing.offset(component::PARENT.offset).load_plain::<Address>();
     !over.is_null() && is_rock(over)
 }

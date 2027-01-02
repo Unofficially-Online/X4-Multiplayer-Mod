@@ -44,7 +44,7 @@ use x4::{Address, Cell, Row, gate, lockstep, net, registry};
 
 use super::ahead::now;
 use super::events::count;
-use super::{attention, equal, forts, leave, local, missiles, plan};
+use super::{attention, equal, forts, leave, list_missiles, local, missiles, plan};
 
 /// The switch.
 const SWITCH: &CStr = c"X4MP_SECTOR_SHOTS";
@@ -323,6 +323,7 @@ pub(super) fn looked(key: u64, tick: u64, objects: &[Cell<u64>], is_anew: bool, 
     if is_anew && ENDS.load(Relaxed) {
         missiles::ended(objects);
     }
+    list_missiles::go(objects);
 }
 
 /// Every PC, in the step `tick` in which the sector `key` opens though its looks left a station out whose guns are set there

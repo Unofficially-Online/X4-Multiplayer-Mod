@@ -1,4 +1,4 @@
-# X4 Online — Native Linux ELF64 (`X4` + `libx4lan_gate_64.so`)
+# Silver's Multiplayer Mod — Native Linux ELF64 (`X4` + `libx4lan_gate_64.so`)
 
 > [!NOTE]
 > **Milestone 3 (experimental native Linux ELF64 build)** — `libx4lan_gate_64.so` (Rust `x4` + `engine` + `perf_engine` +
@@ -45,7 +45,7 @@ SteamGameId=392160
 
 ## Supported Native Linux X4 Builds
 
-- **X4 Foundations 9.00 (`611726`, Steam build `23660954`), no longer supported (since X4 Online 0.29.3)**:
+- **X4 Foundations 9.00 (`611726`, Steam build `23660954`), no longer supported (since 0.29.3)**:
   - ELF64 x86-64 `ET_EXEC`, `60,459,280` bytes
   - GNU Build ID: `77cf7ac0ff32d88ffd3db7eb6ea2e025aecb711d`
 - **X4 Foundations 9.00 hotfix (`634655`, Steam build `27093066`)**:

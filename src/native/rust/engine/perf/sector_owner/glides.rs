@@ -2,7 +2,7 @@
 //! the PCs that let it go because its owner said so, the dock's controller still held it. The work is done in
 //! session/own_snap/glides_of.h, which has the measurements; here is how often it was needed.
 //! AND ITS WRECK COMES TO REST THE SAME EVERYWHERE: X4 lets only the wreck of a ship slow down that moved when it died, and on
-//! the other PCs it often hung.
+//! the other PCs it often hung. Also that of one that died in the dock of a ship that died (row 635): `sown_gl_in_dock`.
 //! AND WHAT SOMEBODY PICKS UP WHILE ITS SECTOR IS HANDED OVER HOLDS STILL EVERYWHERE. The scripts of the sector end on every PC
 //! and begin anew when it is everybody's, so nobody came any more for a rock that was gliding to its miner on the owner's PC
 //! alone. The owner calls that off as soon as the scripts have ended (`call_off`; session/own_snap/rests_of.h has the
@@ -50,11 +50,14 @@ static LAST_NOT: Lasts<4, 3> = Lasts::new();
 /// Things a turn told inside of a ship and that hang in a zone here by now: they go on as they do. Each PC's own number, 0 at the
 /// owner's; above 0 this stands.
 static INSIDE: AtomicU64 = AtomicU64::new(0);
+/// Wrecks that lie in a dock and got there what moves them at their owner: each PC's own number, 0 at the owner's; above 0 it was
+/// needed.
+static IN_DOCK: AtomicU64 = AtomicU64::new(0);
 /// The longest `call_off` took, in microseconds.
 static US_MOST: AtomicU64 = AtomicU64::new(0);
 
 /// All of them.
-static ALL: [&AtomicU64; 14] = [
+static ALL: [&AtomicU64; 15] = [
     &MADE,
     &TAKEN,
     &NONE,
@@ -68,6 +71,7 @@ static ALL: [&AtomicU64; 14] = [
     &OUTS,
     &NOT_OUTS,
     &INSIDE,
+    &IN_DOCK,
     &US_MOST,
 ];
 
@@ -102,6 +106,7 @@ pub(super) const fn counter(what: i32) -> Option<&'static AtomicU64> {
         10 => Some(&OUTS),
         11 => Some(&NOT_OUTS),
         12 => Some(&INSIDE),
+        13 => Some(&IN_DOCK),
         _ => None,
     }
 }
@@ -129,6 +134,7 @@ pub(super) fn young_fields(row: &mut Row<'_>) {
 pub(super) fn since_fields(row: &mut Row<'_>) {
     row.u64("sown_gl_outs", OUTS.load(Relaxed));
     row.u64("sown_gl_outs_not", NOT_OUTS.load(Relaxed));
+    row.u64("sown_gl_in_dock", IN_DOCK.load(Relaxed));
     LAST_NOT.field(row, "sown_gl_outs_last");
 }
 

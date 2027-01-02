@@ -24,6 +24,7 @@ static void nmesh_calls_native(void) {
     nmesh_exists = nmesh_exists_native;
     nmesh_is_there = nmesh_is_there_native;
     nmesh_is_owned = nmesh_is_owned_native;
+    nmesh_lies_owned = nmesh_lies_owned_native;
     nmesh_is_shared = nmesh_is_shared_native;
     nmesh_common_waits = nmesh_common_waits_native;
 #ifdef X4_RUST_BRIDGE
@@ -268,11 +269,17 @@ static void nmesh_reset_counters(void) {
     nmesh_shuts = nmesh_shut_steps = nmesh_shut_most = nmesh_shut_capped = 0;
     memset(&nmesh_shut_by, 0, sizeof(nmesh_shut_by));
     nmesh_hurried_out = nmesh_cuts = nmesh_cut_id = 0;
+    nmesh_took = nmesh_took_reopened = nmesh_took_sum = 0;
     nmesh_set_asides = nmesh_aside_skipped = nmesh_asides_back = nmesh_asides_dropped = 0;
     nmesh_asides_lost = nmesh_asides_opened = 0;
     char text[4];
     nmesh_opened_off =
             GetEnvironmentVariableA("X4MP_PLANS_OPENED", text, sizeof(text)) == 1 && text[0] == '0';
+    nmesh_ended_off = GetEnvironmentVariableA("X4MP_PLANS_ENDED", text, sizeof(text)) == 1 && text[0] == '0';
+    InterlockedExchange64(&nmesh_plans_over, 0);
+    nmesh_reopened_off =
+            GetEnvironmentVariableA("X4MP_PLANS_REOPENED", text, sizeof(text)) == 1 && text[0] == '0';
+    nmesh_shut_reopened = 0;
     free(nmesh_b.tiles_held);
     memset(&nmesh_b, 0, sizeof(nmesh_b));
     nmesh_gathers = nmesh_gathers_native = nmesh_pose_links = nmesh_pose_parts = nmesh_pose_failed = 0;

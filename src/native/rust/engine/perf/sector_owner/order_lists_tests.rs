@@ -1,6 +1,7 @@
 //! Which queues are told, and when.
 extern crate std;
-use super::order_lists::{EVERY, ROUNDS, Told, all_until, next, rounds};
+use super::hand_models::Flies;
+use super::order_lists::{EVERY, ROUNDS, Told, all_until, is_told, next, rounds};
 use super::records::{DOORS, LISTS};
 use super::values::Reader;
 use super::{lots, pieces};
@@ -73,4 +74,14 @@ fn the_record_has_its_door() {
     let own = |door: &&super::records::Door| (door.first..=door.last).contains(&LISTS);
     assert_eq!(DOORS.iter().filter(own).count(), 1);
     assert!(pieces::has_one(LISTS) && lots::weight(LISTS).is_some());
+}
+
+/// Player 2 walks about in their own ship and its crew flies it: its orders are told. In the chair they are the player's own business, and
+/// without the switch it is as before: whosever ship it is, it is left out.
+#[test]
+fn a_ship_its_crew_flies_is_told_whosever_it_is() {
+    assert!(is_told(Flies::Crew, 2, true) && is_told(Flies::Crew, 0, true) && is_told(Flies::Crew, 0, false));
+    assert!(!is_told(Flies::Player(2), 2, true) && !is_told(Flies::Player(2), 2, false));
+    assert!(!is_told(Flies::Crew, 2, false), "the red game");
+    assert!(is_told(Flies::Nobody, 0, true));
 }

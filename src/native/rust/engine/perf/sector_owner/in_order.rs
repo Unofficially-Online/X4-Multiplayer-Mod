@@ -32,7 +32,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::{Address, Cell, Row, gate, lockstep, os, registry};
 
 use super::events::count;
-use super::{Decides, attention, decides, leave, local};
+use super::{Decides, attention, decides, leave, local, seen_lists};
 use crate::determinism::creation::runtime_ids::routes_resolve;
 use crate::perf::step_breakdown::{qpc_freq, qpc_to_us};
 
@@ -178,6 +178,7 @@ fn note(runtime: u64, was: (u64, u64), all: &[Contact]) {
     add(&WAS, was.0);
     add(&FIRST, was.1);
     NAMELESS.fetch_add(all.iter().filter(|own| own.key == 0).count() as u64, Relaxed);
+    seen_lists::tell(seen_lists::SCRIPT, whose, seen_lists::sums(all.iter().map(|own| own.key)));
 }
 
 /// Another session begins.
