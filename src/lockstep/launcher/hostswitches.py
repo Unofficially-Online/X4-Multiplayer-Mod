@@ -119,6 +119,8 @@ SIMULATION = {
     'X4MP_HUD_ON_FOOT': FLAG,   # X4's menus beside the picture for a player on foot, too
     'X4MP_PLACES_KEPT': '[012](?:/[012]){0,7}',   # the same places either way (path_transforms/places_kept)
     'X4MP_SECTOR_LEAN': r'[1-8]:\d{1,2}',   # a test's: this player gets fewer of the sectors nobody is near
+    'X4MP_POSTS_BEGIN': FLAG,   # 0, the red game: whoever holds a post and has lost their script lies idle for good
+    'X4MP_TEST_IDLE': FLAG,   # 1, a test's: every other person at a post loses the script before the repair looks
     'X4MP_SLOW_LINES': FLAG,   # 0, the red game: who has a slow line gets as many of the sectors nobody is near as anybody
     'X4MP_SECTOR_LESS': r'\d{1,3}c?',
     'X4MP_SECTOR_LEVELS': FLAG,

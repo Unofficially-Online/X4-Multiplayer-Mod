@@ -9,7 +9,8 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use x4::call::{IsClassByte, vtable_entry};
 use x4::data::component::slot::IS_REAL_CLASS;
 use x4::data::{
-    ai_director, ai_order, ai_script_context, class_id, component, controllable, pilot_role, ship, std_string,
+    ai_director, ai_order, ai_script_context, build_storage, class_id, component, controllable, entity,
+    pilot_role, ship, std_string,
 };
 use x4::{Address, image, lockstep, require};
 
@@ -199,6 +200,94 @@ const SCRIPTS: [&[u8]; 7] = [
     b"fight.attack.object.medium",
     b"fight.attack.object.capital",
 ];
+
+/// What has posts, as X4 tells them apart when it starts somebody there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The build storage of a station,
+    Storage,
+    /// a station,
+    Station,
+    /// a ship,
+    Small,
+    /// and a ship of the two largest classes.
+    Large,
+}
+
+/// From a person to the post they hold; 0 when they hold none.
+const PERSON_POST: usize = entity::CONTROL_POST + size_of::<usize>();
+/// From a post back to its name in X4's table of posts, as `post_name` makes it (READING, 0xe3a240: a node of the table is the
+/// name and right behind it the post).
+const POST_NAME: usize = size_of::<u64>();
+/// Two marks of a post, and one of a ship or a station: with the latter X4 starts somebody only where the post has one of the former
+/// (READING, 0x44d640).
+const POST_MARKS: usize = 0x110;
+/// See `POST_MARKS`.
+const ONLY_MARKED: usize = 0x430;
+/// The two largest classes of ships (READING, 0x7cefb0).
+const LARGE: [i32; 2] = [0x5d, 0x5e];
+
+/// The name of a post as X4's table has it.
+pub(super) const fn post_name(text: &[u8]) -> u64 {
+    let (mut name, mut at) = (0x811c_9dc5u64, 0);
+    while at < text.len() {
+        name = name.wrapping_mul(0x0100_0193) ^ text[at] as u64;
+        at += 1;
+    }
+    name
+}
+
+/// The number of the script in `SCRIPTS` that X4 starts for whoever gets the post with this `name`. None: none, or none of these.
+/// READING: 0x385820 a build storage, 0x7fc4e0 a station, 0x7cefb0 a ship.
+pub(super) fn script_of(kind: Kind, name: u64) -> Option<u32> {
+    const MANAGER: u64 = post_name(b"manager");
+    const DEFENCE: u64 = post_name(b"defence");
+    const ENGINEER: u64 = post_name(b"engineer");
+    const TRADER: u64 = post_name(b"shiptrader");
+    let script: &[u8] = match (kind, name) {
+        (Kind::Storage, MANAGER) => b"build.buildstorage",
+        (Kind::Storage, _) => return None,
+        (Kind::Station, MANAGER) => b"trade.station",
+        (Kind::Station, DEFENCE) => b"fight.attack.object.station",
+        (Kind::Small, DEFENCE) => b"fight.attack.object.medium",
+        (Kind::Large, DEFENCE) => b"fight.attack.object.capital",
+        (_, ENGINEER) => b"engineer.ai",
+        (_, TRADER) => b"build.shiptrader",
+        _ => return None,
+    };
+    SCRIPTS.iter().position(|own| *own == script).map(|at| at as u32)
+}
+
+/// The script X4 would start for `person`, who holds a post of `object` and is no pilot, by its number. None: none. Aboard a ship only
+/// while a player flies it or its pilot has one: in a world where nobody had lost any (MEASURED, 1 January 2027, 10:09 PM) 625 of 4,313 ships had a pilot
+/// without, and a crew without; all other ships, stations and build storages had none such.
+pub(super) fn due(object: Address, person: Address, works: &Works) -> Option<u32> {
+    let is_steered =
+        || borders::is_flown(object) || of(object).is_some_and(|pilot| works.of(pilot) != Work::None);
+    let post = person.offset(PERSON_POST).read::<Address>().filter(|post| !post.is_null())?;
+    let is = |class: i32| object.component().and_then(|own| own.is_class(class)) == Some(true);
+    let kind = if object.read::<usize>() == Some(image::address(build_storage::global::VTABLE.rva).value()) {
+        Kind::Storage
+    } else if is(class_id::proposed::STATION as i32) {
+        Kind::Station
+    } else if !is_ship(object) || !is_steered() {
+        return None;
+    } else if LARGE.into_iter().any(is) {
+        Kind::Large
+    } else {
+        Kind::Small
+    };
+    let is_marked = post.offset(POST_MARKS).read::<[u8; 2]>()? != [0; 2];
+    if object.offset(ONLY_MARKED).read::<u8>()? != 0 && !is_marked {
+        return None;
+    }
+    script_of(kind, Address::new(post.value().wrapping_sub(POST_NAME)).read::<u64>()?)
+}
+
+/// `object` is one of the smallest ships, which a station or another ship sends out.
+pub(super) fn is_smallest(object: Address) -> bool {
+    object.component().and_then(|own| own.is_class(class_id::proposed::SHIP_XS as i32)) == Some(true)
+}
 
 /// What a person at a post does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

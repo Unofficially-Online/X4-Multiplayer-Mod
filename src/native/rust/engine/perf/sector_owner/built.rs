@@ -116,6 +116,8 @@ const NEXT: usize = 0x520;
 pub(super) const ABOUT: usize = 0x20;
 /// A task: what is done.
 const WORK: usize = 0x10;
+/// `WORK`: a station is built, or changed.
+const GROWS: u32 = 2;
 /// `FindFn`: a task, as X4 asks there.
 const FIND_TASK: u32 = 0;
 /// `KIND`: it is built, not repaired or taken apart.
@@ -792,9 +794,19 @@ fn all_have(slot: Address, task: u64) -> bool {
             .is_some_and(|about| about == 0 || shares(about))
 }
 
-/// `slot` has no build and was given none.
-fn is_free(slot: Address) -> bool {
-    number(slot, STATE) <= BEGINS && task_in(slot) == 0
+/// A slot in the state `state`, which was given a build that does `has`, takes one that does `new`. None: it has none, or one that is
+/// gone; X4 puts the new one in its place then, without a look (READING, 0x394b20). A slot that builds at a station keeps its last
+/// task when that is done, and X4 puts the next one in its place, too.
+/// MEASURED (the public server's world, 2 January 2027, 12:33 AM): 54 of the 74 build storages with plans that waited had such a
+/// slot, 21 of them with a manager at work. In a sector with an owner each of their plans was refused here, one 130 times, and the
+/// script does not ask again: the station stayed as it was.
+pub(super) fn takes(state: u32, has: Option<u32>, new: u32) -> bool {
+    state <= BEGINS && has.is_none_or(|has| has == GROWS && new == GROWS)
+}
+
+/// `slot` has no build that goes on, and can be given `task`. See `takes`.
+fn is_free(slot: Address, task: u64) -> bool {
+    takes(number(slot, STATE), task_of(task_in(slot)).map(work_of), task_of(task).map_or(0, work_of))
 }
 
 /// X4 gives `slot` the build `task`.
@@ -829,7 +841,7 @@ pub(super) extern "C" fn on_begin(slot: Address, task: u64, soon: u8) -> u8 {
         return 1; // on its way
     }
     let runtime = runtime_of(slot);
-    if !is_free(slot) || key.is_some_and(records::are_about) || WISHES.is_for(runtime) {
+    if !is_free(slot, task) || key.is_some_and(records::are_about) || WISHES.is_for(runtime) {
         return 0;
     }
     let wish = Wish { slot: runtime, task, soon, since: gate::tick(), owed };
@@ -889,7 +901,7 @@ pub(super) fn try_again(tick: u64) {
     WISHES.keep(|wish| {
         let slot = registry::find(wish.slot).map(Address::of).filter(|&slot| is_slot(slot));
         let ours = slot.filter(|&slot| decides(local::sector_key(slot.value())) == Decides::Here);
-        let Some(slot) = ours.filter(|&slot| is_free(slot) && all_have(slot, wish.task)) else {
+        let Some(slot) = ours.filter(|&slot| is_free(slot, wish.task) && all_have(slot, wish.task)) else {
             LET_GO.fetch_add(1, Relaxed);
             return false;
         };
@@ -975,7 +987,7 @@ fn dock_for(slot: Address, task: u64, what: u64) -> Option<u64> {
 /// The owner gives `slot` the build `task`, which only it has: it goes on with it alone until it is over. A build that is
 /// there and that all know stays theirs.
 fn by_itself(slot: Address, key: Option<u64>, task: u64, soon: u8) -> u8 {
-    let new = key.filter(|&key| is_free(slot) && !OWN.has(key));
+    let new = key.filter(|&key| is_free(slot, task) && !OWN.has(key));
     if new.is_some_and(|key| !OWN.add(key)) {
         FULL.fetch_add(1, Relaxed);
     }

@@ -65,6 +65,9 @@ mod asks_tests;
 mod at_once;
 #[cfg(test)]
 mod at_once_tests;
+mod at_posts;
+#[cfg(test)]
+mod at_posts_tests;
 pub(crate) mod attention;
 #[cfg(test)]
 mod attention_tests;
@@ -1499,6 +1502,7 @@ fn read() -> u32 {
     absent::forget();
     lean::forget();
     slow_lines::forget();
+    at_posts::forget();
     less::forget();
     spent::forget();
     by_sector::forget();
@@ -3167,5 +3171,6 @@ pub(crate) fn now_fields(row: &mut Row<'_>) {
     triggers::next_fields(row);
     arrivals::next_fields(row);
     slow_lines::fields(row);
+    at_posts::fields(row);
     pieces::now_fields(row);
 }

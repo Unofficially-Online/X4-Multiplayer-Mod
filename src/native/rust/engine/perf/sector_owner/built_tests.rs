@@ -7,6 +7,7 @@ use x4::data::component;
 
 use super::built::{
     NEVER, Slots, asks_anew, children, ends, first, is_answer, is_idle, is_over, looks, lost, more, progress,
+    takes,
 };
 use super::lacks::{CHANGES, Did, refused};
 use super::pilot::below;
@@ -21,6 +22,25 @@ fn a_stage_is_over_when_its_owner_says_so() {
     assert_eq!(ends(builds, 6047.8, 6047.8), None, "the same everywhere");
     assert_eq!(ends(builds, 6040.0, 6047.8), None, "over here already");
     assert_eq!(ends(waits, 6057.8, 6047.8), None, "a slot that waits for wares asks no end");
+}
+
+/// THE FAULT (the public server's world, 2 January 2027): a station that was built once took no second plan in a sector with an owner.
+#[test]
+fn a_slot_at_rest_takes_the_next_plan_for_its_station() {
+    let (makes_ship, grows) = (1, 2);
+    for idle in [1, 2] {
+        assert!(
+            takes(idle, None, makes_ship) && takes(idle, None, grows),
+            "it has none, or that one is gone"
+        );
+        assert!(takes(idle, Some(grows), grows), "its last plan is done");
+        assert!(!takes(idle, Some(makes_ship), makes_ship), "a ship is about to be made");
+        assert!(!takes(idle, Some(makes_ship), grows) && !takes(idle, Some(grows), makes_ship));
+        assert!(!takes(idle, Some(grows), 0), "nobody has the new one");
+    }
+    for busy in [4, 6, 9] {
+        assert!(!takes(busy, None, grows) && !takes(busy, Some(grows), grows), "it builds");
+    }
 }
 
 /// Words an object of the tests has: up to its second list of children.

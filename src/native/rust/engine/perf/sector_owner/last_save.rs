@@ -12,11 +12,15 @@
 //! scripts ended (`travel::people`); nothing is told, and no sector gets another owner. Before a save that is made in a step
 //! every PC does it, in that step (`comes`); at a session's end the PC whose session ends, while X4's world still stands and
 //! all of ours is in it (`ends`): the save itself comes some frames later, and until then no script runs (`stopped`).
+//! IT HAS NEVER BEGUN ANYBODY BEFORE A SAVE THAT IS MADE IN A STEP (READING; it fits the public server's save of 1 January 2027, 10:39 PM,
+//! where 3,062 waited, and 46 test games): such a save is made on X4's main thread, and who begins a script has to be on the one
+//! its steps run on. Since then whoever has no script in a save begins when it is loaded (`at_posts`), by the same way and with the
+//! same outcome, so nobody lies idle by it. The row says how many waited, and why nobody began.
 //! What it takes: 256 people 10 to 14 milliseconds (MEASURED in s76-new), once, in a save's own stop.
 //! Not covered: the orders of ships in another PC's sectors are as old as the last time they were told, the last autosave's
 //! at most, and nobody can tell them any more: such a ship may do once more what it had done. Nor the save X4 makes when its
 //! window is closed while the game stands.
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::{Row, gate, os};
 
@@ -26,14 +30,20 @@ use super::{pieces, requested, travel, world_stands};
 static IS_LAST: AtomicBool = AtomicBool::new(false);
 /// So many began right before a last save,
 static BEGAN: AtomicU64 = AtomicU64::new(0);
-/// and the microseconds that took.
+/// the microseconds that took,
 static TOOK_US: AtomicU64 = AtomicU64::new(0);
+/// so many waited when nobody could begin,
+static WAITED: AtomicU64 = AtomicU64::new(0);
+/// and why that was, a number of `WHY`.
+static WHY_NOT: AtomicUsize = AtomicUsize::new(0);
+/// Why nobody began: they did, no sector was shared, it was another thread, no game ran, or its world was gone.
+const WHY: [&str; 5] = ["-", "not_shared", "thread", "no_game", "no_world"];
 
 /// Another session begins.
 pub(super) fn forget() {
     IS_LAST.store(false, Relaxed);
-    BEGAN.store(0, Relaxed);
-    TOOK_US.store(0, Relaxed);
+    [&BEGAN, &TOOK_US, &WAITED].into_iter().for_each(|own| own.store(0, Relaxed));
+    WHY_NOT.store(0, Relaxed);
 }
 
 /// Every PC, while it prepares a save behind which nobody plays on.
@@ -50,7 +60,16 @@ fn comes() {
 
 /// Nobody plays on in this PC's world: whoever waits begins now.
 pub(super) fn ends() {
-    if !requested() || !gate::on_frame_thread() || gate::boot_phase() != 3 || !world_stands() {
+    let why = match () {
+        () if !requested() => 1,
+        () if !gate::on_frame_thread() => 2,
+        () if gate::boot_phase() != 3 => 3,
+        () if !world_stands() => 4,
+        () => 0,
+    };
+    WHY_NOT.store(why, Relaxed);
+    if why != 0 {
+        WAITED.store(travel::waiting(), Relaxed);
         return;
     }
     let from = os::performance_counter();
@@ -61,11 +80,13 @@ pub(super) fn ends() {
     }
 }
 
-/// `people=N us=T` for the row of the save.
+/// `people=N us=T waiting=N why=W` for the row of the save.
 fn write(out: &mut [u8]) -> usize {
     let mut row = Row::begin(out);
     row.append_text("people=").append_u64(BEGAN.load(Relaxed));
     row.append_text(" us=").append_u64(TOOK_US.load(Relaxed));
+    row.append_text(" waiting=").append_u64(WAITED.load(Relaxed));
+    row.append_text(" why=").append_text(WHY.get(WHY_NOT.load(Relaxed)).unwrap_or(&"-"));
     row.len()
 }
 

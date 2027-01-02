@@ -52,6 +52,7 @@ use x4::c::{Opaque, slice_mut};
 use x4::data::{gate as gates, thread_state, universe};
 use x4::{Address, Cell, Row, gate, image, lockstep, net, os, registry, require, tls};
 
+use super::at_posts::Whom;
 use super::lean;
 use super::looks::{self, Same};
 use super::loose;
@@ -63,7 +64,7 @@ use super::records::{self, Numbers};
 use super::timed::{self, Point, Waits};
 use super::values::{self, Maker, Reader, Writer};
 use super::{
-    PLAN, adrift, afoot, arrivals, attention, awaited, back, banks, bends, boarded, boarding_pods,
+    PLAN, adrift, afoot, arrivals, at_posts, attention, awaited, back, banks, bends, boarded, boarding_pods,
     boarding_waits, boards, bodied, books, borders, broken_ore, built, chairs, clicks_wait, craft, crossed,
     dock_notes, dock_pairs, dock_watch, equal, events, every_step, exhaust, flies, fought, fronts,
     given_back, glides, granted, greetings, hand_models, handed_near, happened, highways, hit_here, holders,
@@ -684,7 +685,7 @@ fn people_each() -> usize {
 }
 
 /// Those who begin in one step at most, the first `used` of `STARTS`: more where a player is among them, and while a save or
-/// somebody who joins waits for all sectors. The same on every PC.
+/// somebody who joins waits for all sectors, and while the repair has found many (`at_posts`). The same on every PC.
 fn starts_each(used: usize) -> usize {
     let is_home = |place: usize| homes(gate::tick()).any(|(_, home)| home == place);
     // They stand together by their places.
@@ -700,7 +701,7 @@ fn starts_each(used: usize) -> usize {
     };
     match hurries() {
         true => HURRIED_EACH[1],
-        false if is_closed() || is_with_player() => awaited::PEOPLE,
+        false if is_closed() || at_posts::mends() || is_with_player() => awaited::PEOPLE,
         false => STARTS_EACH,
     }
 }
@@ -964,6 +965,16 @@ fn ships_left() -> u32 {
         MET[..count].iter().filter_map(|own| object(own.get())).filter(|&own| pilot::is_ship(own)).count()
     });
     ships.sum::<usize>() as u32
+}
+
+/// So many have yet to begin their script, also those of this PC's own. On any thread.
+pub(super) fn waiting() -> u64 {
+    (STARTS_USED.load(Relaxed) + BESIDE_USED.load(Relaxed)) as u64
+}
+
+/// Somebody has yet to begin their script. The same on every PC.
+pub(super) fn somebody_waits() -> bool {
+    STARTS_USED.load(Relaxed) > 0
 }
 
 /// So many sectors have an owner. The same on every PC.
@@ -1291,7 +1302,8 @@ pub(super) fn go(tick: u64, there: u32) {
     if !is_closed() {
         slow_lines::step(tick);
     }
-    let waits = there.count_ones() > 1 && !is_closed() && give(tick, own, there);
+    let is_looked_through = is_closed() || at_posts::step(tick);
+    let waits = there.count_ones() > 1 && !is_closed() && is_looked_through && give(tick, own, there);
     GIVES.store(waits, Relaxed);
     calls.next();
     let goes_on = |leave: &&Leave| !others_rest() || leave.is_quick.load(Relaxed);
@@ -1424,6 +1436,7 @@ fn look_anew(tick: u64) {
     to_and_fro::look_anew();
     signs::again();
     slow_lines::again();
+    at_posts::again();
 }
 
 /// Every PC in the same step: the owner of the sector at `place` has left. It goes on as all others have it, and everybody
@@ -2015,7 +2028,8 @@ pub(super) fn write_posts(room: &mut [u8], runtimes: &[u64]) -> Option<usize> {
             continue;
         };
         for (post, person) in others(own) {
-            at += write_person(room.get_mut(at..)?, [key, post.into()], works.of(person), person)?;
+            let work = at_posts::told(own, person, &works);
+            at += write_person(room.get_mut(at..)?, [key, post.into()], work, person)?;
         }
     }
     Some(at)
@@ -2640,7 +2654,8 @@ fn came(place: usize, key: u64, step: granted::Step) -> Option<usize> {
         };
         for (at, person) in pilot::posts(own) {
             let is_pilot = pilot::is_ship(own) && Some(at) == post;
-            let work = if is_pilot { Some(PILOT) } else { word_of(works.of(person)) };
+            let work = || word_of(at_posts::came(own, person, &works));
+            let work = if is_pilot { Some(PILOT) } else { work() };
             if let Some(script) = work.filter(|&script| script != NO_WORK) {
                 STARTS.get(used)?.set(Start { place, object, post: at, script });
                 used += 1;
@@ -2810,6 +2825,82 @@ pub(super) fn between_steps(what: impl FnOnce()) {
         word.store_plain::<u64>(before);
         leave::as_is(false);
     });
+}
+
+/// Every PC in the same step, for the sectors at `places` that nobody owns (`at_posts`): whoever holds a post there and has no script
+/// waits with all others who are to begin one, if this `mends`: those of `whom`. `is_test`: some lose theirs first, no pilots.
+pub(super) fn begins_idle(places: core::ops::Range<usize>, whom: Whom, is_test: bool, mends: bool) {
+    let (works, pilots_post) = (Works::find(), pilot::post());
+    let is_pilots = |own: Address, post: u32| pilot::is_ship(own) && Some(post) == pilots_post;
+    let are_pilots = whom == Whom::Pilots;
+    for place in places {
+        let Some((key, 0)) = PLAN.named(place) else { continue };
+        let Some(count) = leave::here(key).and_then(|sector| pieces::under(sector, &MET)) else {
+            LOST.fetch_add(1, Relaxed);
+            continue;
+        };
+        let known = STARTS_USED.load(Relaxed);
+        if is_test && !are_pilots {
+            let loses = list_at_posts(place, count, known, |own, object, post, _| {
+                (!is_pilots(own, post) && at_posts::is_tests(object, post)).then_some(NO_WORK)
+            });
+            between_steps(|| {
+                for start in STARTS[known..loses].iter().map(Cell::get) {
+                    let person = leave::here(start.object).and_then(|own| pilot::at_post(own, start.post));
+                    if let Some(person) = person {
+                        draw(6, start.object);
+                        hushed::ending(|| trade::ending(person, false, || pilot::stop(person)));
+                    }
+                }
+            });
+        }
+        if mends {
+            let used = list_at_posts(place, count, known, |own, object, post, person| {
+                if is_pilots(own, post) != are_pilots || works.of(person) != Work::None {
+                    return None;
+                }
+                if are_pilots {
+                    let begins = !borders::is_flown(own) && !pilot::is_smallest(own);
+                    return begins.then(|| {
+                        at_posts::found_pilot();
+                        PILOT
+                    });
+                }
+                let script = pilot::due(own, person, &works);
+                at_posts::found(object, post, script.is_some());
+                script
+            });
+            STARTS_USED.store(used, Relaxed);
+        }
+    }
+}
+
+/// Of the first `count` objects of `MET`, which lie in the sector at `place`: whoever at a post is to begin a script by `which`, asked
+/// with the object, its key, the post and the person, into `STARTS` from `known` on, in one order on every PC. Where they end there.
+fn list_at_posts(
+    place: usize,
+    count: usize,
+    known: usize,
+    which: impl Fn(Address, u64, u32, Address) -> Option<u32>,
+) -> usize {
+    let mut used = known;
+    for runtime in MET[..count].iter().map(Cell::get) {
+        let here = object(runtime).filter(|&own| pilot::has_posts(own));
+        let Some((own, object)) = here.zip(leave::key_with_drones(runtime)) else { continue };
+        for (post, person) in pilot::posts(own) {
+            let Some(script) = which(own, object, post, person) else { continue };
+            let Some(to) = STARTS.get(used) else {
+                LOST.fetch_add(1, Relaxed);
+                continue;
+            };
+            to.set(Start { place, object, post, script });
+            used += 1;
+        }
+    }
+    // X4 lists the objects in the order they came in here.
+    let new = slice_mut(STARTS[known..used].as_ptr().cast::<Start>().cast_mut(), used - known);
+    new.sort_unstable_by_key(|start| (start.object, start.post));
+    used
 }
 
 /// Every PC after every step: the next people of the sectors that are nobody's now begin their scripts.
