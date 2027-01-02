@@ -8,13 +8,13 @@
 use super::values::Reader;
 
 /// Bytes repeated at least: fewer cost more than they save.
-const SHORTEST: usize = 4;
+pub(super) const SHORTEST: usize = 4;
 /// A repeat saves so many bytes at least, beside those that say how far back it is.
 const SAVES: usize = 2;
 /// One so long is good enough: nobody looks for a longer one.
 const ENOUGH: usize = 32;
 /// A count in half a byte that goes on in the next bytes.
-const MORE: usize = 15;
+pub(super) const MORE: usize = 15;
 /// Bits of a place in `Heads`.
 const HEAD_BITS: u32 = 13;
 /// The same for `BaseHeads`.

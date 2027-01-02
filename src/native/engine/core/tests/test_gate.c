@@ -1412,6 +1412,7 @@ static void test_actor_registry_roles(void) {
 #include "presentation/ui/tests/test_scan_mode.h"
 #include "session/tests/test_seta.h"
 #include "presentation/render/tests/test_picture_wait.h"
+#include "presentation/render/tests/test_picture_fit.h"
 #include "presentation/render/tests/test_framegen_left.h"
 #include "presentation/ui/tests/test_held_sound.h"
 #include "presentation/ui/tests/test_call_open.h"
@@ -2111,6 +2112,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_display_clock_main();
     test_scan_mode();
     test_picture_wait();
+    test_picture_fit();
     test_framegen_left();
     test_held_sound();
     test_scan_mode_hud();

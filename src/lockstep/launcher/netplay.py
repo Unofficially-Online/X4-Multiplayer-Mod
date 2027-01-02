@@ -4212,6 +4212,8 @@ class Flow:
         self.publish_report_name()
         self.publish_report_save()
         if folder is not None:
+            self.report_home = str(folder)
+            Flow.LAST[self.report_home] = self
             threading.Thread(target=self.auto_sender, name='netplay-auto-report', daemon=True).start()
 
     def settle_report_settings(self):
@@ -4351,10 +4353,16 @@ class Flow:
         report.save_settings(self.report_folder(), self.report_settings)
         self.publish_report_auto()
 
+    LAST = {}   # by the reports' folder: this program's newest flow. Each round in one X4 has a flow of its own, and the
+    #             senders of the rounds before it live on
+
     def playing(self):
-        """A game runs on this PC now (this flow's session, or the backend's: the Steam helper's mirrored lobby)."""
-        if self.session_started.is_set() and not self.session_over.is_set():
-            return True
+        """A game runs on this PC now: this flow's session, that of this program's newest flow (until 1 Jan 2027 the sender
+        of a round that was over sent its report and its save, 84 MB, through the whole next round), or the backend's (the
+        helper's: a launcher beside it)."""
+        for flow in (self, Flow.LAST.get(getattr(self, 'report_home', None))):
+            if flow is not None and flow.session_started.is_set() and not flow.session_over.is_set():
+                return True
         busy = getattr(self.backend, 'playing', None)
         try:
             return bool(busy()) if callable(busy) else False
@@ -4554,7 +4562,9 @@ class Flow:
     DESYNC_AFTER_WAIT_S = 420      # part 2 waits this long at most for the census captures after the desync
     DESYNC_POLL_S = 5.0            # ... looking this often
     DESYNC_RETRY_S = 45.0          # a part the master did not take is tried once more after this, then left to the queue
-    DESYNC_RATE = 128 * 1024       # bytes a second: the upload beside the running game
+    DESYNC_RATE = 24 * 1024        # bytes a second: the upload beside the running game (a far player has 1 Mbit/s, and plays on it)
+    DESYNC_PART2_IN_GAME = False   # part 2 with the whole X4 log, sent beside the running game; else it is made without that log and
+    #                                waits in the queue for the game's end, whose report has the log
     DESYNC_FINAL_WAIT_S = 90.0     # the game's end waits this long at most for a part being made or sent
 
     def start_desync_report(self, tick, source, row=None):
@@ -4591,11 +4601,11 @@ class Flow:
         run_dir = self.session_info.get('run_dir')
         return self.save_reports.get(Path(run_dir).name) if run_dir else None
 
-    def desync_part(self, job, part, window_at=None, follows=(), logs=False):
+    def desync_part(self, job, part, window_at=None, follows=(), logs=False, send=True):
         """One part made into the queue and sent now (throttled); a part the master does not take now is tried once
         more, then waits in the queue (sent after the game). logs: the whole X4 log written so far goes after the zip
         (packed now, sent in parts while the game runs; the game-end report goes on from where it stops). ('sent',
-        code) or ('later', why) or None (nothing new)."""
+        code) or ('later', why) or None (nothing new). send=False: into the queue only."""
         from . import rejoin, report
         if rejoin.resync_running():   # no part made while a resync runs: the ended round's report has it (made once
             return ('later', RESYNC_LATER_LINE)   # the next round's game loads: netlobby.hold_report)
@@ -4626,6 +4636,9 @@ class Flow:
             for ticks in info['census'].values():
                 job.census_sent.update(ticks)
             job.window_sent = job.window_sent or bool(info['window'])
+            if not send:
+                self.auto_wake.set()
+                return ('later', 'a game runs')
             for attempt in range(2):
                 if self.auto_refused():
                     return ('later', TEST_REFUSED_LINE)
@@ -4674,6 +4687,11 @@ class Flow:
             if census is None:
                 return
             follows = list(job.codes)
+            if not self.DESYNC_PART2_IN_GAME:
+                self.desync_part(job, 2, window_at=min(census) if census else None, follows=follows, send=False)
+                self.log(f'netplay: desync report part 2 (census of steps {sorted(census)}) waits for the end of the game, whose '
+                         'report has the whole X4 log')
+                return
             outcome = self.desync_part(job, 2, window_at=min(census) if census else None, follows=follows, logs=True)
             if outcome is not None and outcome[0] == 'sent':
                 job.codes.append(outcome[1])
@@ -4739,12 +4757,18 @@ class Flow:
                                         'at': time.time()}
         report.save_settings(self.report_folder(), self.report_settings)
 
+    def replaced(self):
+        """This flow's round is over and a newer round's flow has the queue: one sender in a launcher, not one more with every round."""
+        return self.session_over.is_set() and Flow.LAST.get(getattr(self, 'report_home', None)) not in (None, self)
+
     def auto_sender(self):
         report_module = __import__(f'{__package__}.report', fromlist=['report'])
         report_module.low_priority()
         while True:
             self.auto_wake.wait(self.SETTINGS_POLL_S if 'unread' in self.report_settings else self.AUTO_SEND_POLL_S)
             self.auto_wake.clear()
+            if self.replaced():
+                return
             try:
                 self.settle_report_settings()
                 self.send_auto_queue()
@@ -4772,7 +4796,7 @@ class Flow:
                                  and self.auto_refused())
             master, _note = self.master()
             sent = report.send_queue(folder, master, log=self.log, errors=master_error_types(self.net),
-                                     may_send=lambda: not self.playing() and not rejoin.resync_heard()
+                                     may_send=lambda: not self.playing() and not self.replaced() and not rejoin.resync_heard()
                                      and (self.report_settings['auto'] or not auto),
                                      logs=logs, only=lambda entry: auto or bool(entry.get('manual')),
                                      saves_allowed=self.save_reports_on,

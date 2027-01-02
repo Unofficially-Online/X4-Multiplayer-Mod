@@ -33,6 +33,8 @@ TIMING_BEFORE = 1800                       # ticks before the first desync whose
 GAME_EXTENSIONS = re.compile(r"lobby: X4's extensions for this game: ([^\n]{0,2000})")
 LOADED_EXTENSIONS = re.compile(r'NATIVE_GATE LOADED_EXTENSIONS count=(\d+) exts=([^\r\n]{0,2000})')
 EXT_MISMATCH_ROW = re.compile(r'NATIVE_GATE (?:EXTENSIONS_MISMATCH|DESYNC_CAUSE)\b.*?\breason=([^\r\n]{1,500})')
+# The gate's rows on whether X4's picture fits its window (presentation/render/picture_fit.h)
+PICTURE_ROW = re.compile(r'NATIVE_GATE PICTURE_FIT (at=\w+ step=\d+ [^\r\n]{0,600})')
 ROWS_KEPT = 12
 PHASES_KEPT = 30                           # the last PHASES rows a summary keeps (half an hour at 1800 steps a row)
 PHASES_CHUNK = 4 << 20                     # bytes read at a time when the X4 log is searched for them
@@ -150,6 +152,29 @@ def phases_rows(log, tick=None, chunk=PHASES_CHUNK):
                 return list(kept)
 
 
+def picture_words(text):
+    """What the PICTURE_FIT rows of an X4 log say, a sentence for each stretch in which the picture did not fit the window
+    (the last ROWS_KEPT; a log holds several rounds of one X4, each begins with at=start)."""
+    stretches, running = [], False
+    for m in PICTURE_ROW.finditer(text):
+        row = dict(part.split('=', 1) for part in m.group(1).split() if '=' in part)
+        answer, since = row.get('answer'), row.get('since')
+        if row.get('at') == 'start' or (running and since != stretches[-1]['since']):
+            running = False
+        if answer in ('no_longer_fits', 'refused'):
+            if not running:
+                stretches.append({})
+                running = True
+            stretches[-1].update(row, end=None)
+        elif answer == 'fits' and running:
+            stretches[-1].update(pictures=row.get('pictures'), end=row.get('step'))
+            running = False
+    return [f"the picture did not fit the window from step {r.get('since')} {'to step ' + r['end'] if r['end'] else 'on'},"
+            f" {r.get('pictures')} pictures ({r.get('driver')} {r.get('number')}, {r.get('card')}; X4 wanted {r.get('wanted')},"
+            f" images {r.get('images')}, surface {r.get('surface')}, {'full screen' if r.get('full') == '1' else 'not full screen'})"
+            for r in stretches[-ROWS_KEPT:]]
+
+
 def x4_of(machine):
     x4 = machine.get('x4') or {}
     build = x4.get('exe_build') or {}
@@ -185,6 +210,9 @@ def make(machine, meta, run=None, log=None, tick=None, config_sha='', base=None,
     found['session'].update(safe(joins_and_resyncs, run, default={}) or {})
     if log is not None and Path(log).is_file():
         log_text = safe(read_ends, log, default='') or ''
+        picture = safe(picture_words, log_text, default=[])
+        if picture:
+            found['picture'] = picture
         loaded_rows = [m.group(2).strip() for m in LOADED_EXTENSIONS.finditer(log_text)]
         if loaded_rows:
             found['session']['loaded_extensions'] = [item.strip() for item in loaded_rows[-1].split(',') if item.strip()]
@@ -257,6 +285,7 @@ def game_lines(summaries):
                      f"  DLCs {','.join(sorted(x4.get('dlcs') or {})) or '-'}  ext {len(x4.get('extensions') or {})}"
                      f"  lang {x4.get('language') or '?'}  first desync {desync.get('first_step')}"
                      f"  base {str(base.get('sha256') or '?')[:12]}  {s.get('role') or ''} {s.get('path') or ''}")
+        lines.extend(f'slot {slot}: {words}' for words in s.get('picture') or ())
     found = differences(summaries)
     if not found:
         lines.append('same builds, DLCs, extensions, release, gate and switches' if len(summaries) > 1

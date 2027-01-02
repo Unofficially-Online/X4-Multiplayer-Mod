@@ -245,6 +245,9 @@ pub(super) const CELLS: u8 = 151;
 /// How many hold some rocks and wrecks of a sector that stands (`holders`).
 pub(super) const HOLDERS: u8 = 152;
 
+/// How much this PC's line carries up (`slow_lines`).
+pub(super) const LINE: u8 = 153;
+
 /// What became of the crystals on some rocks, or how long a sector's rare ones are not to follow each other (`crystals`).
 pub(super) const CRYSTAL: u8 = 141;
 
@@ -285,7 +288,7 @@ pub(super) struct Door {
 }
 
 /// Every door. Kinds 1 to 31: trades; 32 to 63: news to scripts outside; 64 and up: the sectors themselves.
-pub(super) static DOORS: [Door; 81] = [
+pub(super) static DOORS: [Door; 82] = [
     Door {
         first: trade::KINDS[0],
         last: trade::KINDS[1],
@@ -438,6 +441,13 @@ pub(super) static DOORS: [Door; 81] = [
         own_numbers: false,
         of_whom: OfWhom::Gives,
         go: super::holders::go,
+    },
+    Door {
+        first: LINE,
+        last: LINE,
+        own_numbers: false,
+        of_whom: OfWhom::Gives,
+        go: super::slow_lines::hears,
     },
 ];
 
@@ -630,6 +640,11 @@ impl Queue {
     pub(super) fn parts(&self) -> u64 {
         (self.sent.load(Relaxed)..self.count()).filter(|&index| self.at(index).get().0.is_part()).count()
             as u64
+    }
+
+    /// How many that wait for a message name a piece: every PC keeps it till then.
+    pub(super) fn pieces(&self) -> u64 {
+        self.unsent().filter(|own| !pieces::names_none(own.kind, &own.numbers)).count() as u64
     }
 
     /// Those told up to step `tick` are done. One that waits may be older than one that went by it.
@@ -1297,6 +1312,7 @@ fn message(tick: u64, out: &mut [u8]) -> usize {
         Some(Record { kind: LOT, numbers: pieces::send_lot(tick, write)? })
     }));
     passing::count_time(pieces::us_since(from));
+    pieces::count_behind(WAITING.pieces());
     pieces::count_shut(WAITING.is_stuck());
     while let Some((own, went, ship)) = at_once() {
         let at = length.max(1);

@@ -1667,8 +1667,14 @@ class HelperBackend(netplay.Backend):
         return report.Sources(local=self.helper.local, runs=self.helper.local / 'runs')
 
     def playing(self):
-        """A game runs in the multiplayer profile (the helper answers with its lobby's state): no auto report now."""
-        return getattr(self.helper, 'mirrored', None) is not None
+        """A game may run in the multiplayer profile: no auto report from here now. The helper answers with the state of a
+        lobby it started itself. Who starts with the icon plays under a launcher of which it hears nothing (until 1 Jan
+        2027 it sent each round's save, 84 MB, in the middle of the next one): while such a launcher lives, the queue is
+        that one's to send, on its page and between two games; the helper goes on when it has ended."""
+        if getattr(self.helper, 'mirrored', None) is not None:
+            return True
+        kit = getattr(self.helper, 'kit_dir', None)
+        return kit is not None and lobby_starting(kit_lobbies(kit))
 
 
 READY_LINES = ('X4 closes now and starts again once, in its multiplayer profile, straight into the game.',)

@@ -10,7 +10,8 @@ So the launcher asks the relay on X4's own way, from a socket of its own, every 
     NGSAID|5|<token>|<slot>|<nonce>|1      1: the relay has X4's reports of that slot, 0: not one yet
 
 and stops asking once the relay has heard X4. Answers and a 0 to the end: this PC's packets go there and back, X4's own do
-not leave it (a firewall or a security program that names X4.exe). No answer at all: nothing of this PC gets there, nothing
+not leave it (a firewall or a security program that names X4.exe). The same questions, longer and quicker, show once how much this
+PC's line carries up (linetest.py). No answer at all: nothing of this PC gets there, nothing
 comes back, or the relay throws it away: one of an older release does, and a host's own to an address nobody named. row() is written once, only when X4 stopped without a single packet:
 numbers and kinds, never a name, a path or an address (docs/PRIVACY.md, section 4). Windows is only read."""
 import collections
@@ -23,7 +24,7 @@ import socket
 import threading
 import time
 
-from . import netifs
+from . import linetest, netifs
 
 ASK_EVERY_S = 5.0
 ASK_BYTES = 96
@@ -38,19 +39,51 @@ TUNNEL = re.compile(r'tunnel|vpn|(?:^|[\W_])t(?:ap|un)(?:$|[\W_\d])')
 VIRTUAL = re.compile(r'virtual|hyper-v|vethernet|vmware|docker')
 
 
-def question(token, slot, nonce):
-    return f'NGASK|5|{token}|{slot}|{nonce}|'.encode('ascii').ljust(ASK_BYTES, b'.')
+def question(token, slot, nonce, size=ASK_BYTES):
+    return f'NGASK|5|{token}|{slot}|{nonce}|'.encode('ascii').ljust(size, b'.')
+
+
+class Wire:
+    """What linetest.measure asks with: an Asker's socket, for one slot."""
+
+    def __init__(self, asker, slot):
+        self.asker, self.slot, self.clock = asker, slot, asker.clock
+        self.number = secrets.randbelow(1 << 30)
+
+    def ask(self, size):
+        self.number += 1
+        try:
+            self.asker.sock.sendto(question(self.asker.token, self.slot, self.number, size), self.asker.address)
+        except OSError:   # as one that is lost on the way
+            pass
+        return self.number
+
+    def come(self, until):
+        out = []
+        if select.select([self.asker.sock], [], [], max(0.0, until - self.clock()))[0]:
+            for _ in range(64):
+                try:
+                    found = SAID.fullmatch(self.asker.sock.recv(2048))
+                except ConnectionResetError:
+                    continue
+                except BlockingIOError:
+                    break
+                if found and found.group(1).decode('ascii') == self.asker.token and int(found.group(2)) == self.slot:
+                    out.append((int(found.group(3)), self.clock(), found.group(4) == b'1'))
+        return out
 
 
 class Asker:
-    """slots: {k: slot} of this PC's clients; live(k): its X4 runs and its gate has not stopped."""
+    """slots: {k: slot} of this PC's clients; live(k): its X4 runs and its gate has not stopped; line(linetest.Result): hears once
+    how much this PC's line carries up (None: nobody wants to know)."""
 
-    def __init__(self, host, port, token, slots, live, every=ASK_EVERY_S, clock=time.monotonic):
+    def __init__(self, host, port, token, slots, live, every=ASK_EVERY_S, clock=time.monotonic, line=None):
         self.address, self.token, self.slots, self.live, self.every, self.clock = (host, int(port)), token, dict(slots), live, every, clock
         self.asked, self.answers, self.best_ms, self.heard = ({k: 0 for k in slots} for _ in range(4))
         self.refused = 0           # Windows says so when the relay's PC answers that nobody listens on the port
         self.unsent = 0            # questions this PC itself did not let out: a line that changes, a program that forbids it
         self.sent = {}             # nonce -> (k, clock)
+        self.line, self.began = line, clock()
         self.sock, self.done = None, threading.Event()
         self.thread = threading.Thread(target=self.run, name='x4ls-relay-ask', daemon=True)
 
@@ -95,6 +128,17 @@ class Asker:
         self.best_ms[k] = min(self.best_ms[k] or ms, ms)
         self.heard[k] = int(found.group(4))
 
+    def test_line(self):
+        """Once, while X4 loads: the relay answers, and has no report of X4's yet."""
+        k, slot = next(iter(self.slots.items()))
+        if self.line is None or self.heard[k] or not self.answers[k] or self.clock() < self.began + (slot - 1) * linetest.APART_S:
+            return
+        hears, self.line = self.line, None
+        try:
+            hears(linetest.measure(Wire(self, slot), self.done.is_set))
+        except Exception:   # noqa: BLE001 - no number, then: the place counts as any other
+            pass
+
     def run(self):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as self.sock:
@@ -103,6 +147,7 @@ class Asker:
                 while not self.done.is_set() and self.ask():
                     until = self.clock() + self.every
                     while not self.done.is_set() and self.clock() < until:
+                        self.test_line()
                         if not select.select([self.sock], [], [], LOOK_S)[0]:
                             continue
                         try:
@@ -126,13 +171,28 @@ class Asker:
                 f'{self.asked.get(k, 0)} times: {said}. ' + surroundings(self.address))
 
 
-def asker_for(o, live):
-    """The Asker of o.alive_to's clients (session.Alive's), started; None on the relay's own PC."""
-    to = getattr(o, 'alive_to', None)
-    if not to or str(to[0]).startswith('127.'):
+def line_hears(o, log):
+    """What the test of this PC's line comes to: a row of the log, and the number to o.line_hook. None: nobody wants it."""
+    hook = getattr(o, 'line_hook', None)
+    if hook is None:
+        return None
+
+    def hears(result):
+        log(linetest.row(result))
+        if result.kbit is not None:
+            hook(result.kbit)
+    return hears
+
+
+def asker_for(o, live, log=lambda text: None):
+    """The Asker of o.alive_to's clients (session.Alive's), started; None on the relay's own PC, and where the way to the relay begins
+    with a program of ours on this PC (launcher/turn.py), which is there for X4 alone. X4LS_LINE_TEST=1, a test's: this PC's line is
+    measured there as well, for games whose players and the narrow line between them are all on one PC."""
+    to, line = getattr(o, 'alive_to', None), line_hears(o, log)
+    if not to or str(to[0]).startswith('127.') and not (line and os.environ.get('X4LS_LINE_TEST') == '1'):
         return None
     host, port, token, slots = to
-    return Asker(host, port, token, slots, live).start()
+    return Asker(host, port, token, slots, live, line=line).start()
 
 
 def adapter(entry):

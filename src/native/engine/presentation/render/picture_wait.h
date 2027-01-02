@@ -14,6 +14,7 @@
  * History: docs/native/history/picture_wait.md */
 #ifndef X4MP_PICTURE_WAIT_H
 #define X4MP_PICTURE_WAIT_H
+/* Beside it, the log's word on whether the picture fits the window: picture_fit.h, picture_make.h. */
 /* Entry points:
  *   picture_configure(limit), picture_desk_configure(...)  gate.picture_limit, gate.picture_desk: before the start
  *   picture_arm(), picture_restore()                       with the left window's (presentation/render/minimize.h)
@@ -222,6 +223,8 @@ static uint64_t picture_us(void) {
     return (uint64_t)(now.QuadPart / rate.QuadPart) * 1000000u +
            (uint64_t)(now.QuadPart % rate.QuadPart) * 1000000u / (uint64_t)rate.QuadPart;
 }
+#include "presentation/render/picture_fit.h"
+#include "presentation/render/picture_make.h"
 /* The test's desktop before X4's driver: 1 when it has an image within `ms` (below 0: without end). */
 static int picture_desk_gives(int64_t ms) {
     picture_desk *d = &picture_test_desk;
@@ -248,6 +251,7 @@ static int32_t WINAPI picture_ask(picture_handle device, uint64_t chain, uint64_
                                   uint64_t fence, uint32_t *at) {
     const uint64_t began = picture_us(), step = stats.completed;
     int64_t ms = -1;
+    picture_fit_look((int64_t)(began / 1000));
     if (picture.limit) {
         ms = picture_may_wait(&picture, (int64_t)(began / 1000));
         if (ms < 0) {
@@ -258,11 +262,13 @@ static int32_t WINAPI picture_ask(picture_handle device, uint64_t chain, uint64_
             ns = (uint64_t)ms * 1000000u;
         }
     }
-    const int32_t answer = picture_desk_gives(ms)
+    const int32_t answer = picture_old.on && !chain ? PICTURE_OUT_OF_DATE /* the making failed: once more */
+                           : picture_desk_gives(ms)
                                    ? picture_own.acquire(device, chain, ns, semaphore, fence, at)
                                    : PICTURE_NOT_READY;
     const uint64_t ended = picture_us();
     picture_answered(&picture, (int64_t)(ended / 1000), ended - began, answer, step);
+    picture_fit_asked(answer, (int64_t)(ended / 1000));
     return picture_heard(&picture, (int64_t)(ended / 1000), answer);
 }
 static int32_t WINAPI picture_show(picture_handle queue, picture_info info) {
@@ -275,10 +281,15 @@ static int32_t WINAPI picture_show(picture_handle queue, picture_info info) {
     const int32_t answer = picture_own.present(queue, info);
     const uint64_t ended = picture_us();
     picture_was_shown(&picture, (int64_t)(ended / 1000), ended - began);
+    picture_fit_shown(answer, (int64_t)(ended / 1000));
     return picture_heard(&picture, (int64_t)(ended / 1000), answer);
 }
 static void WINAPI picture_let_go(picture_handle device, uint64_t chain, picture_info allocator) {
     const uint64_t began = picture_us();
+    if (picture_old_gone(chain)) {
+        picture_rebuilt(&picture, (int64_t)(began / 1000), picture_old.us);
+        return;
+    }
     picture_own.give_up(device, chain, allocator);
     const uint64_t ended = picture_us();
     picture_rebuilt(&picture, (int64_t)(ended / 1000), ended - began);
@@ -293,7 +304,10 @@ static int picture_take(picture_place *at) {
     if (!at) {
         return 0;
     }
-    const picture_calls found = picture_calls_at(at);
+    picture_calls found = picture_calls_at(at);
+    if (picture_old.on && found.give_up == picture_ours.give_up) {
+        found.give_up = picture_own.give_up; /* ours already, with the making */
+    }
     if (!found.present || !found.acquire || !found.give_up || picture_calls_alike(&found, &picture_ours)) {
         return 0;
     }
@@ -308,24 +322,63 @@ static void picture_give_back(picture_place *at) {
         return;
     }
     if (at == picture_taken) {
-        picture_calls_swap(at, &picture_ours, &picture_own);
+        picture_calls own = picture_own;
+        if (picture_old.on) {
+            own.give_up = picture_ours.give_up; /* stays, with the making */
+        }
+        picture_calls_swap(at, &picture_ours, &own);
     }
     picture_why = "ended";
     picture_taken = 0;
 }
 static void picture_restore(void) {
+    if (picture_taken) {
+        picture_make_rest(picture_table());
+    }
     picture_give_back(picture_taken ? picture_table() : 0);
+}
+/* The old images first (picture_make.h): the making and the giving up, both or none. */
+static int picture_old_take(picture_place *at) {
+    if (!at[PICTURE_GIVE_UP] || at[PICTURE_GIVE_UP] == (picture_place)picture_let_go || !picture_make_take(at)) {
+        return 0;
+    }
+    picture_own.give_up = (picture_give_up_fn)at[PICTURE_GIVE_UP];
+    at[PICTURE_GIVE_UP] = (picture_place)picture_let_go;
+    picture_old.on = 1;
+    return 1;
+}
+/* As soon as the library is there (minimize_early): from then on X4 draws on behind a left window. On a card that is not
+ * Apple's it reads X4's memory and writes nothing. */
+static void picture_old_arm(void) {
+    picture_place *at = picture_table();
+    char said[4] = {0};
+    if (!at || picture_old.on || picture_taken || !picture_make_pins() || !picture_pins()) {
+        return;
+    }
+    picture_card_read(&picture_card); /* X4's memory; the driver is not asked */
+    if (GetEnvironmentVariableA("X4MP_PICTURE_OLD_FIRST", said, sizeof(said)) >= sizeof(said)) {
+        said[0] = 0;
+    }
+    picture_make_here = picture_make_wanted(said, picture_card.maker);
+    if (picture_old_wanted(said, picture_card.maker)) {
+        picture_old_take(at);
+    }
 }
 /* Never refuses the start: without it the game plays as before, and the row says why. */
 static void picture_arm(void) {
+    picture_old_arm();
     if (picture_taken || (!picture.limit && !picture_test_desk.kind)) {
         return;
     }
     picture_why = !picture_pins() ? "pins" : picture_take(picture_table()) ? "on" : "table";
+    if (picture_taken) {
+        picture_make_arm(picture_taken);
+    }
 }
 /* X4 filled its table anew (its graphics device was lost and made again): ours into it again. */
 static void picture_look(picture_place *at) {
     picture_take(at); /* not while one of the three is still ours */
+    picture_make_look(at);
 }
 /* Before the start. X4's own UI is loaded anew when the world comes, while the gate runs on: the same numbers again are
  * taken as they are and change nothing, others are refused. */
@@ -383,6 +436,7 @@ static int picture_status(char *out, size_t capacity) {
     status_u64(&row, "slow_rebuilds", picture.slow_rebuilds);
     status_u64(&row, "longest_rebuild_us", picture.longest_rebuild_us);
     status_u64(&row, "takes", picture_takes);
+    status_text(&row, "make", picture_make_why);
     status_u64(&row, "desk", picture_test_desk.kind);
     status_u64(&row, "desk_waits", picture_test_desk.waits);
     status_u64(&row, "desk_waited_ms", picture_test_desk.waited_ms);

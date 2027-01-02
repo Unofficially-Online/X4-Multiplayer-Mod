@@ -131,7 +131,7 @@ pub(crate) fn drawn_in(depth: u32) -> Option<u32> {
 
 /// The list for a split has a row of `owner`'s script, which ran at `detail` in it.
 pub(crate) fn note_row(owner: u64, detail: u64) {
-    if owner == script_rng::UNMAPPED_OWNER {
+    if script_rng::has_no_name(owner) {
         return; // somebody without a name on every PC: one PC alone can have them (MEASURED, tugs564-0595w14, 2,227 on)
     }
     count(&ROWS);

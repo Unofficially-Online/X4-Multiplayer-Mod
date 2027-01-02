@@ -705,6 +705,14 @@ pub(super) fn context_sector(context: usize) -> u64 {
     Address::new(context).offset(ai_script_context::ENTITY).read::<usize>().map_or(0, sector_key)
 }
 
+/// The ship or station of the script `context` has a runtime ID of this PC's own: no other PC makes it in that step. It says so also
+/// as long as the thing lies in no sector yet.
+pub(super) fn context_is_own(context: usize) -> bool {
+    let thing = Address::new(context).offset(ai_script_context::ENTITY).read::<usize>();
+    let runtime = thing.and_then(|own| Address::new(own).offset(component::RUNTIME_ID.offset).read::<u64>());
+    runtime.is_some_and(is_own)
+}
+
 /// The object whose script runs now, or called the one that runs, when this PC decides for the sector it is in.
 pub(super) fn own_script() -> Option<usize> {
     script_of(Decides::Here)

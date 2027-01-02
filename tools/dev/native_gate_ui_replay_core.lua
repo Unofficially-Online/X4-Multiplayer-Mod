@@ -3801,7 +3801,7 @@ function K.session(p)
   local text=gate.bulk_lane('status')
   if type(text)~='string' then return end
   local key=text:gsub(' rounds=%d+',''):gsub(' acks=%d+',''):gsub(' sent=%d+',''):gsub(' chunks_in=%d+',''):gsub(' refs_held=%d+','')
-  key=key:gsub(' burst=%d+',''):gsub(' queue=%d+',''):gsub(' goes=%d+',''):gsub(' answer=%d+',''):gsub(' gaps=%d+',''):gsub(' beside=%d+','')
+  key=key:gsub(' burst=%d+',''):gsub(' queue=%d+',''):gsub(' goes=%d+',''):gsub(' answer=%d+',''):gsub(' gaps=%d+',''):gsub(' beside=%d+',''):gsub(' oldest_ms=%d+','')
   if key~=lane_seen then lane_seen=key;log('BULK_LANE tick='..tick..' '..text) end
  end
  S.bulk_lane=bulk_lane

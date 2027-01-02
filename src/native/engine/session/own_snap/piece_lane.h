@@ -132,7 +132,8 @@ static int64_t own_snap_lane_find(uint32_t slot, uint64_t number, unsigned char 
     AcquireSRWLockExclusive(&blane.lock);
     for (unsigned i = 0; i < BLANE_RECORDS; i++) {
         own_snap_part head;
-        if (own_snap_part_of(&blane.records[i], &head) && head.slot == slot && head.number == number) {
+        if (blane.records[i].piece == number && own_snap_part_of(&blane.records[i], &head) && head.slot == slot &&
+            head.number == number) {
             part[head.part] = &blane.records[i];
             parts = head.parts;
         }
@@ -146,6 +147,9 @@ static int64_t own_snap_lane_find(uint32_t slot, uint64_t number, unsigned char 
         memcpy(out, part[i]->bytes + sizeof(own_snap_part), n);
         out += n;
         part[i]->order = 0;
+    }
+    if (ok) {
+        blane_read_piece(slot, number);
     }
     ReleaseSRWLockExclusive(&blane.lock);
     if (ok) {
@@ -162,6 +166,7 @@ static void own_snap_lane_begin(void) {
             blane_free(&blane.records[i]);
         }
     }
+    memset(blane.read_to, 0, sizeof(blane.read_to));
     ReleaseSRWLockExclusive(&blane.lock);
     memset(own_snap_way, 0, sizeof(own_snap_way));
     own_snap_way_last = 0;

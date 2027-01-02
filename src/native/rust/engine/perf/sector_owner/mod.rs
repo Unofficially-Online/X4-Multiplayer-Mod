@@ -765,6 +765,9 @@ mod newer_tests;
 pub(crate) mod news;
 #[cfg(test)]
 mod news_tests;
+pub(crate) mod no_name_yet;
+#[cfg(test)]
+mod no_name_yet_tests;
 mod no_way;
 #[cfg(test)]
 mod no_way_tests;
@@ -1101,6 +1104,9 @@ mod skills_tests;
 mod slot_places;
 #[cfg(test)]
 mod slot_places_tests;
+mod slow_lines;
+#[cfg(test)]
+mod slow_lines_tests;
 mod solid;
 #[cfg(test)]
 mod solid_tests;
@@ -1122,6 +1128,9 @@ mod spots_tests;
 pub(crate) mod spun;
 #[cfg(test)]
 mod spun_tests;
+mod squeeze;
+#[cfg(test)]
+mod squeeze_tests;
 mod stages;
 #[cfg(test)]
 mod stages_tests;
@@ -1489,11 +1498,13 @@ fn read() -> u32 {
     news::forget();
     absent::forget();
     lean::forget();
+    slow_lines::forget();
     less::forget();
     spent::forget();
     by_sector::forget();
     late::forget();
     later_places::forget();
+    pieces::begins();
     stock::forget();
     records::forget();
     reached::forget();
@@ -1564,6 +1575,7 @@ fn read() -> u32 {
     banks::forget();
     missiles::forget();
     lone::forget();
+    no_name_yet::forget();
     last_word::forget();
     shots::forget();
     signs::forget();
@@ -3080,6 +3092,7 @@ pub(crate) fn next_fields(row: &mut Row<'_>) {
     struck::next_fields(row);
     ways::next_fields(row);
     lone::next_fields(row);
+    no_name_yet::next_fields(row);
     takers::next_fields(row);
 }
 
@@ -3153,4 +3166,6 @@ pub(crate) fn now_fields(row: &mut Row<'_>) {
     turns::next_fields(row);
     triggers::next_fields(row);
     arrivals::next_fields(row);
+    slow_lines::fields(row);
+    pieces::now_fields(row);
 }

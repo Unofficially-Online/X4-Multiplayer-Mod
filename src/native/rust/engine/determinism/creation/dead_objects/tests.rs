@@ -7,7 +7,7 @@ use x4::{Address, registry};
 
 use super::told::clean;
 use super::words::HANDED;
-use super::{DEAD, DEAD_MARK, NOW, ON, SWITCHED, is_gone, is_gone_but, read};
+use super::{DEAD, DEAD_MARK, NOW, ON, SWITCHED, is_gone, is_gone_but, is_nobody, read};
 use core::sync::atomic::Ordering::Relaxed;
 
 /// An event's word whose second value is an object X4 was handed.
@@ -110,6 +110,7 @@ fn an_actor_whom_no_cue_holds_is_gone() {
     let gone = [(true, 0, 0), (false, 0, 1), (false, 7, 1), (true, 7, 1)].map(|(is_dead, parent, holds)| {
         let object = Object::new(0x7a_5678, is_dead, parent);
         object.at().offset(component::HOLD_COUNT).store_plain::<i32>(holds);
+        assert_eq!(is_nobody(object.at()), is_gone(object.at()));
         is_gone(object.at())
     });
     assert_eq!(gone, [true, false, false, false]);

@@ -129,9 +129,7 @@ fn is_gone(object: Address) -> bool {
 
 /// See `is_gone` and, for `actors`, `is_held_actor`: a unit test has no X4 to ask for them.
 fn is_gone_but(object: Address, actors: impl FnOnce() -> [Address; 2]) -> bool {
-    let is_off = object.offset(component::LIFECYCLE).load_plain::<u8>() == DEAD_MARK
-        && object.offset(component::PARENT.offset).load_plain::<usize>() == 0;
-    if !is_off {
+    if !is_off(object) {
         return false;
     }
     if is_held_actor(object, actors) {
@@ -140,7 +138,24 @@ fn is_gone_but(object: Address, actors: impl FnOnce() -> [Address; 2]) -> bool {
     }
     let (id, now) = (shells::id_of(object), NOW.load(Relaxed));
     trial::asked(id, now);
+    is_over(id, now)
+}
+
+/// `object` is dead and off the world.
+fn is_off(object: Address) -> bool {
+    object.offset(component::LIFECYCLE).load_plain::<u8>() == DEAD_MARK
+        && object.offset(component::PARENT.offset).load_plain::<usize>() == 0
+}
+
+/// The time for which everybody still finds the dead one with this runtime ID is over in step `now`.
+fn is_over(id: u64, now: u64) -> bool {
     !DEAD.is_fresh(id, now, found_for()) && !registry::is_kept(id)
+}
+
+/// What `is_gone` says, for whoever lays the worlds of two PCs side by side (`sector_owner::orders`): no script asks, so nothing is
+/// counted.
+pub(crate) fn is_nobody(object: Address) -> bool {
+    is_off(object) && !is_held_actor(object, actors) && is_over(shells::id_of(object), NOW.load(Relaxed))
 }
 
 /// For how many steps this PC holds a dead object: as long as everybody does, or longer in a test.

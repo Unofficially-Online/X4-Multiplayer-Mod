@@ -69,7 +69,10 @@
 #define BLANE_DATAGRAM_MAX 1200u
 #define BLANE_RECORD_MAX (520u * 1024u) /* a build batch (512 KB) with its check */
 #define BLANE_CHUNKS_MAX ((BLANE_RECORD_MAX + BLANE_CHUNK - 1u) / BLANE_CHUNK)
-#define BLANE_RECORDS 512u /* records held, own and received: every player's sector pieces, too */
+#define BLANE_RECORDS 1024u /* records held, own and received: every player's sector pieces, too */
+#define BLANE_PLACES 33u /* the players' numbers, 0 is none */
+#define BLANE_PASSES 128u /* so many later pieces of a PC may be read before one of its own that waits for its name */
+#define BLANE_NAMED (1ull << 63) /* a piece no record names: one PC alone reads it (piece_lane.h OWN_SNAP_NAMED) */
 #define BLANE_STORE_MAX (32u << 20) /* their bytes in all */
 #define BLANE_BURST 8u /* datagrams a step at the begin and at most after a late answer (4 KB as hex, 8 KB as bytes) */
 #define BLANE_BURST_LEAST 2u /* on a line that takes no more: 60 KB a second */
@@ -110,6 +113,9 @@ typedef struct {
     unsigned tries; /* its rounds without an answer: each time the next one waits twice as long, four times at most */
     uint64_t order; /* age: the oldest whole record not waiting for an OK goes first when room is short; 0: read, and
                        * nobody needs it again */
+    ULONGLONG put_ms; /* an own record's: when it was put here (BULK_LANE oldest_ms=) */
+    uint64_t piece; /* a part of a sector owners' piece: its number (blane_piece), else 0, */
+    unsigned from; /* and whose it is */
 } blane_record;
 
 /* The module's state: one record (blane_s), read and written under its lock. */
@@ -125,6 +131,9 @@ typedef struct {
     uint64_t puts, offers, sent, rounds, chunks_in, wholes, bad, oks, needs, acks, gets, missing, evicted,
             refused, gaps;
     uint64_t based, rebased; /* own records sent as a change of base; others' records built from a base */
+    uint64_t read_to[BLANE_PLACES]; /* the highest number of a piece of each player's that was read here */
+    uint64_t kept; /* pieces nobody had read yet that were the oldest when room was short: something else went */
+    uint64_t firsts; /* rounds of the own record everything waits for (blane_first) */
     /* bytes (NGBLRW heard) and the burst */
     int raw, ask, met; /* ask: this step's first datagram gets a stamp; met: the line's end */
     int used, full; /* this step has sent all it might; full: the step before had */
@@ -181,6 +190,7 @@ static void blane_session(void) {
     blane.step_ms8 = 0;
     blane.portion_us = blane.asked_us = 0;
     blane.answer = 0;
+    memset(blane.read_to, 0, sizeof(blane.read_to));
     snprintf(blane.token, sizeof(blane.token), "%s", secret);
     blane.slot = stats.slot;
     LARGE_INTEGER now;
@@ -206,26 +216,75 @@ static blane_record *blane_find(const unsigned char id[BLANE_ID]) {
     }
     return NULL;
 }
-/* A free entry for a record of length bytes, evicting the oldest records nobody waits for; NULL: no room. */
+/* X4MP_LANE_UNREAD=0, the red game: a piece that came may be thrown out before its name did. */
+static int blane_keeps_unread(void) {
+    static int is_on = -1;
+    if (is_on < 0) {
+        char value[4];
+        is_on = GetEnvironmentVariableA("X4MP_LANE_UNREAD", value, sizeof(value)) != 1 || value[0] != '0';
+    }
+    return is_on;
+}
+/* When room is short a record of class 0 goes first, one of class 3 not at all. A piece that came is not read before the record
+ * that names it came, too, and that one waits for every older piece of its PC. MEASURED (the shipped lane over a line that is
+ * gone for 0.7 s every 6 s): one piece stood 2,300 steps, and 36 behind it, which every PC had confirmed, were no longer there
+ * when their names came: that is out of step for good. */
+static unsigned blane_class(const blane_record *r) {
+    if (!r->whole || (r->own && !r->ok)) {
+        return 3; /* on its way */
+    }
+    if (!r->order || !blane_keeps_unread()) {
+        return 0; /* read; or, as before, whatever is the oldest */
+    }
+    if (!r->piece || (r->piece & BLANE_NAMED)) {
+        return r->piece && r->own ? 1 : 2; /* an own one that one other PC alone reads; a player's plan, or such a one of theirs */
+    }
+    /* an own one is read here as well, in the step its name comes; what so many later ones passed has no name to come */
+    return r->piece + BLANE_PASSES > blane.read_to[r->from] ? 3 : 2;
+}
+/* A free entry for a record of length bytes, evicting records nobody waits for, of each class the oldest first; NULL: no room. */
 static blane_record *blane_room(unsigned length) {
     for (;;) {
-        blane_record *free_one = NULL, *oldest = NULL;
+        blane_record *free_one = NULL, *out = NULL, *oldest = NULL;
         for (unsigned i = 0; i < BLANE_RECORDS; i++) {
             blane_record *r = &blane.records[i];
             if (!r->used) {
                 free_one = free_one ? free_one : r;
-            } else if ((!r->own || r->ok) && r->whole && (!oldest || r->order < oldest->order)) {
+                continue;
+            }
+            const unsigned class = blane_class(r);
+            if ((!r->own || r->ok) && r->whole && (!oldest || r->order < oldest->order)) {
                 oldest = r;
+            }
+            if (class < 3u && (!out || class < blane_class(out) || (class == blane_class(out) && r->order < out->order))) {
+                out = r;
             }
         }
         if (free_one && blane.bytes + length <= BLANE_STORE_MAX) {
             return free_one;
         }
-        if (!oldest) {
+        blane.kept += oldest && blane_class(oldest) == 3u;
+        if (!out) {
             return NULL;
         }
-        blane_free(oldest);
+        blane_free(out);
         ++blane.evicted;
+    }
+}
+/* A whole record: whether it is a part of a sector owners' piece (session/own_snap/piece_lane.h own_snap_part), whose, and its
+ * number. */
+static void blane_is_piece(blane_record *r) {
+    uint32_t from = 0;
+    if (r->length > 24u && !memcmp(r->bytes, "X4PC", 4)) {
+        memcpy(&from, r->bytes + 4, sizeof(from));
+        memcpy(&r->piece, r->bytes + 8, sizeof(r->piece));
+    }
+    r->from = from < BLANE_PLACES ? from : 0u;
+}
+/* The piece `number` of this player's was read. Caller holds the lock. */
+__attribute__((unused)) static void blane_read_piece(unsigned from, uint64_t number) {
+    if (from < BLANE_PLACES && !(number & BLANE_NAMED) && number > blane.read_to[from]) {
+        blane.read_to[from] = number;
     }
 }
 static blane_record *blane_new(const unsigned char id[BLANE_ID], unsigned length) {
@@ -450,6 +509,8 @@ static int blane_put(const unsigned char *bytes, unsigned n, unsigned char id[BL
                 memset(r->seen, 1, r->chunks);
                 r->have = r->chunks;
                 r->whole = r->own = 1;
+                r->put_ms = blane.now_ms;
+                blane_is_piece(r);
                 blane_base(r);
                 result = 1;
             }
@@ -684,14 +745,35 @@ static void blane_fewer(unsigned burst) {
     blane.good = blane.looks = 0;
     blane.low = UINT32_MAX;
 }
+/* X4MP_LANE_FIRST=0, the red game: the record everything waits for stands behind what came later and goes again later each
+ * time, as all others. */
+static int blane_has_first(void) {
+    static int is_on = -1;
+    if (is_on < 0) {
+        char value[4];
+        is_on = GetEnvironmentVariableA("X4MP_LANE_FIRST", value, sizeof(value)) != 1 || value[0] != '0';
+    }
+    return is_on;
+}
+/* The own record everything waits for, NULL: none is late. What this PC tells of its sectors goes in the order of its pieces, so
+ * the oldest without its OK holds up all that came behind it, and it goes first once its OK is late. */
+static const blane_record *blane_first(ULONGLONG now) {
+    const blane_record *first = NULL;
+    for (unsigned i = 0; blane_has_first() && i < BLANE_RECORDS; i++) {
+        const blane_record *r = &blane.records[i];
+        first = r->used && r->own && !r->ok && (!first || r->order < first->order) ? r : first;
+    }
+    return first && now - first->put_ms >= blane_ok_ms() ? first : NULL;
+}
 /* One own record's round: its chunks (a change of base: its offer first, then the chunks that differ), at
  * most *budget datagrams this portion, again every BLANE_RESEND_MS until NGBLOK. */
-static void blane_round(blane_record *r, ULONGLONG now, unsigned *budget) {
+static void blane_round(blane_record *r, ULONGLONG now, unsigned *budget, int is_first) {
     if (r->next >= r->chunks) { /* a round is out: the next one after the resend time */
-        if (now - r->sent_ms < blane_ok_ms() << (r->tries < 2u ? r->tries : 2u)) {
+        if (now - r->sent_ms < blane_ok_ms() << (is_first ? 0u : r->tries < 2u ? r->tries : 2u)) {
             return;
         }
         ++r->tries;
+        blane.firsts += is_first != 0;
         blane_fewer(blane_by_step(BLANE_BURST)); /* its answer is late: no more than that in this step, too */
         *budget = *budget < blane.burst ? *budget : blane.burst;
         blane.left = 0;
@@ -730,16 +812,20 @@ static void blane_round(blane_record *r, ULONGLONG now, unsigned *budget) {
         r->sent_ms = now;
     }
 }
-/* The own record that goes after `last` (NULL: the first) of those not yet OK: a player's before the sector owners', each
- * in the order they came. */
-static int blane_before(const blane_record *a, const blane_record *b) {
+/* The own record that goes after `last` (NULL: the first) of those not yet OK: the one everything waits for, then a player's
+ * before the sector owners', each in the order they came. */
+static int blane_before(const blane_record *a, const blane_record *b, const blane_record *first) {
+    if (a == first || b == first) {
+        return a == first && b != first;
+    }
     return a->behind != b->behind ? !a->behind : a->order < b->order;
 }
-static blane_record *blane_next(const blane_record *last) {
+static blane_record *blane_next(const blane_record *last, const blane_record *first) {
     blane_record *next = NULL;
     for (unsigned i = 0; i < BLANE_RECORDS; i++) {
         blane_record *r = &blane.records[i];
-        if (r->used && r->own && !r->ok && (!last || blane_before(last, r)) && (!next || blane_before(r, next))) {
+        if (r->used && r->own && !r->ok && (!last || blane_before(last, r, first)) &&
+            (!next || blane_before(r, next, first))) {
             next = r;
         }
     }
@@ -752,8 +838,9 @@ static void blane_portion(ULONGLONG now) {
     const unsigned portion = blane.left < most ? blane.left : most;
     unsigned budget = portion;
     const int is_beside = blane_out_open();
+    const blane_record *first = blane_first(now);
     blane.left -= portion;
-    for (blane_record *r = blane_next(NULL); r && budget; r = blane_next(r)) {
+    for (blane_record *r = blane_next(NULL, first); r && budget; r = blane_next(r, first)) {
         if (r->offer) {
             if (!r->sent_ms || now - r->sent_ms >= BLANE_RESEND_MS) {
                 blane_send_word("NGBLO", r->id, r->length);
@@ -762,7 +849,7 @@ static void blane_portion(ULONGLONG now) {
             }
             continue;
         }
-        blane_round(r, now, &budget);
+        blane_round(r, now, &budget, r == first);
     }
     if (is_beside) {
         blane_out_close();
@@ -933,6 +1020,7 @@ static void blane_complete(blane_record *r) {
     }
     r->whole = 1;
     r->order = ++blane.order;
+    blane_is_piece(r);
     ++blane.wholes;
     blane_send_word("NGBLACK", r->id, 0);
     ++blane.acks;
@@ -1084,6 +1172,7 @@ static int blane_receive(const char *reply, size_t length) {
             if (!r->ok) {
                 ++blane.oks;
                 blane_took(r);
+                r->order = ++blane.order; /* one that waited long must not go at once: that it is there is asked for once a step */
             }
             r->ok = 1;
         } else if (r && r->own && !r->ok) { /* the relay lacks it: the chunks, now */
@@ -1103,15 +1192,17 @@ static int blane_receive(const char *reply, size_t length) {
 
 /* ---- Status ---- */
 
-/* The BULK_LANE row's fields. */
+/* The BULK_LANE row's fields; oldest: the own record that waits longest for its NGBLOK, 0: none waits. */
 static int blane_status(char *out, size_t capacity) {
     AcquireSRWLockShared(&blane.lock);
     unsigned held = 0, own = 0, waiting = 0;
+    const blane_record *oldest = NULL;
     for (unsigned i = 0; i < BLANE_RECORDS; i++) {
         const blane_record *r = &blane.records[i];
         held += r->used && r->whole;
         own += r->used && r->own;
         waiting += r->used && r->own && !r->ok;
+        oldest = r->used && r->own && !r->ok && (!oldest || r->order < oldest->order) ? r : oldest;
     }
     int n = snprintf(
             out, capacity,
@@ -1119,7 +1210,7 @@ static int blane_status(char *out, size_t capacity) {
             "rounds=%llu acks=%llu sent=%llu chunks_in=%llu wholes=%llu gets=%llu missing=%llu "
             "bad=%llu evicted=%llu refused=%llu based=%llu rebased=%llu "
             "refs_out=%llu refs_in=%llu refs_held=%llu raw=%d burst=%u queue=%u late=%u goes=%llu answer=%u gaps=%llu "
-            "step_ms=%u most=%u hurries=%llu rushed=%llu end=%u beside=%llu",
+            "step_ms=%u most=%u hurries=%llu rushed=%llu end=%u beside=%llu oldest=%llu oldest_bytes=%u oldest_ms=%llu oldest_again=%u firsts=%llu kept=%llu",
             blane.on, held, own, waiting, (unsigned long long)blane.bytes, (unsigned long long)blane.puts,
             (unsigned long long)blane.offers, (unsigned long long)blane.oks, (unsigned long long)blane.needs,
             (unsigned long long)blane.rounds, (unsigned long long)blane.acks, (unsigned long long)blane.sent,
@@ -1131,7 +1222,9 @@ static int blane_status(char *out, size_t capacity) {
             (unsigned long long)blane.refs_held, blane.raw, blane.burst, blane.queue, blane.late,
             (unsigned long long)blane.goes, blane.answer, (unsigned long long)blane.gaps, blane.step_ms8 / 8u, blane.most,
             (unsigned long long)blane.hurries, (unsigned long long)blane.rushed, blane.end,
-            (unsigned long long)blane_out.beside);
+            (unsigned long long)blane_out.beside, (unsigned long long)(oldest ? oldest->piece : 0u),
+            oldest ? oldest->length : 0u, (unsigned long long)(oldest ? blane.now_ms - oldest->put_ms : 0u),
+            oldest ? oldest->tries : 0u, (unsigned long long)blane.firsts, (unsigned long long)blane.kept);
     ReleaseSRWLockShared(&blane.lock);
     return n > 0 && (size_t)n < capacity ? n : 0;
 }

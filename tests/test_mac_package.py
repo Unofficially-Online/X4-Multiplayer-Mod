@@ -30,7 +30,7 @@ VERSION = '0.26.5.3'
 FAKE_X4 = b'MZ fake X4.exe for the package tests'
 
 
-def fake_msi(folder, name=f'X4-Online-{VERSION}.msi', body=b'fake installer'):
+def fake_msi(folder, name=f'X4-Online-{VERSION}-windows.msi', body=b'fake installer'):
     path = Path(folder) / name
     path.write_bytes(package.MSI_MAGIC + body)
     return path
@@ -60,15 +60,15 @@ class Package(unittest.TestCase):
         with zipfile.ZipFile(target) as z:
             names = z.namelist()
             self.assertEqual(sorted(names), sorted(folder + n for n in (
-                'install-crossover.command', 'uninstall-crossover.command', 'MAC-CROSSOVER.md', f'X4-Online-{VERSION}.msi')))
-            self.assertEqual(z.read(folder + f'X4-Online-{VERSION}.msi'), msi.read_bytes())
+                'install-crossover.command', 'uninstall-crossover.command', 'MAC-CROSSOVER.md', f'X4-Online-{VERSION}-windows.msi')))
+            self.assertEqual(z.read(folder + f'X4-Online-{VERSION}-windows.msi'), msi.read_bytes())
             script = z.read(folder + 'install-crossover.command').decode('utf-8')
             for info in z.infolist():
                 mode = info.external_attr >> 16
                 self.assertEqual(mode & 0o777, 0o755 if info.filename.endswith('.command') else 0o644, info.filename)
             self.assertNotIn('\r', script)
         self.assertIn(f"MSI_SHA256='{hashlib.sha256(msi.read_bytes()).hexdigest()}'", script)
-        self.assertIn(f"MSI_NAME='X4-Online-{VERSION}.msi'", script)
+        self.assertIn(f"MSI_NAME='X4-Online-{VERSION}-windows.msi'", script)
         self.assertIn(f"VERSION='{VERSION}'", script)
         for build in BUILDS:   # the script finds X4 in Steam's folders only: GOG's X4 is played on Windows
             (self.assertIn if shop.of_build(build) == shop.STEAM else self.assertNotIn)(build['sha256'], script)
@@ -81,8 +81,19 @@ class Package(unittest.TestCase):
         second = package.build(msi, self.root / 'b')[0].read_bytes()
         self.assertEqual(first, second)
 
+    def test_the_version_out_of_the_installers_name(self):
+        """The owner, 1 Jan: the installer's name says 'windows'. One of an older release is taken still, and gets the new name."""
+        for version in (VERSION, '0.30.0', '0.26.6-pre1'):
+            for name in (f'X4-Online-{version}-windows.msi', f'X4-Online-{version}.msi'):
+                self.assertEqual(package.version_of(Path(name)), version, name)
+        for name in ('X4-Online-0.30.0-linux.msi', 'X4-Online-windows.msi', 'X4-Online-0.30.0-windows-windows.msi'):
+            with self.assertRaises(SystemExit, msg=name):
+                package.version_of(Path(name))
+        _, values = package.build(fake_msi(self.root, f'X4-Online-{VERSION}.msi'), self.root / 'dist')
+        self.assertEqual(values['MSI_NAME'], f'X4-Online-{VERSION}-windows.msi')
+
     def test_refusals(self):
-        bad = self.root / f'X4-Online-{VERSION}.msi'
+        bad = self.root / f'X4-Online-{VERSION}-windows.msi'
         bad.write_bytes(b'PK not an msi')
         with self.assertRaises(SystemExit):
             package.build(bad, self.root / 'dist')
@@ -201,7 +212,7 @@ class FakeCrossOver(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn('Bottle:     Steam', done.stdout)
         self.assertIn('X4.exe:     NOT a build', done.stdout)   # the fake X4.exe
-        msi = f'X4-Online-{VERSION}.msi'
+        msi = f'X4-Online-{VERSION}-windows.msi'
         self.assertEqual((bottle / 'drive_c/x4online-setup' / msi).read_bytes(), (self.folder / msi).read_bytes())
         calls = self.calls()
         self.assertEqual(calls[0], ['--bottle', 'Steam', 'msiexec', '/i', f'C:\\x4online-setup\\{msi}', '/qn', '/l*v',
@@ -266,7 +277,7 @@ class FakeCrossOver(unittest.TestCase):
         self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
         self.assertTrue((self.bottles / 'Steam 2/drive_c/x4online-setup').is_dir())
         self.assertEqual(self.run_script('install-crossover.command', '--bottle', 'Steam', '--nope').returncode, 2)
-        msi = self.folder / f'X4-Online-{VERSION}.msi'
+        msi = self.folder / f'X4-Online-{VERSION}-windows.msi'
         msi.write_bytes(msi.read_bytes() + b'changed')
         self.assertEqual(self.run_script('install-crossover.command', '--bottle', 'Steam').returncode, 14)
         msi.unlink()

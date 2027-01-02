@@ -1,6 +1,6 @@
 """Background release update checker for X4 Online (GitHub Releases API, stdlib only).
 
-Checks the public GitHub Releases API for ``Unofficially-Online/X4-Multiplayer-Mod`` in a daemon
+Checks the public GitHub Releases API for ``Unofficially-Online/Silvers-Multiplayer-Mod`` in a daemon
 thread with a short timeout, caches the result in memory, and never blocks lobby startup or fails
 when offline.
 
@@ -26,11 +26,13 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-REPO = 'Unofficially-Online/X4-Multiplayer-Mod'
+REPO = 'Unofficially-Online/Silvers-Multiplayer-Mod'
+# Its names until 1 January 2027. GitHub leads from them to the new one, and an answer may still name one of them.
+OLD_REPOS = ('Unofficially-Online/X4-Multiplayer-Mod', 'Unofficially-Online/X4-Online')
 API_BASE = f'https://api.github.com/repos/{REPO}/releases'
 API_LATEST = f'{API_BASE}/latest'
 API_RELEASES = f'{API_BASE}?per_page=10'
-ALLOWED_URL_PREFIX = f'https://github.com/{REPO}/'
+ALLOWED_URL_PREFIXES = tuple(f'https://github.com/{repo}/' for repo in (REPO, *OLD_REPOS))
 RELEASES_URL = f'https://github.com/{REPO}/releases'
 
 ENV_SWITCH = 'X4MP_UPDATE_CHECK'
@@ -154,11 +156,11 @@ def is_newer(candidate: str, current: str) -> bool:
 
 
 def validate_release_url(url) -> str | None:
-    """Strictly validate that ``url`` is an HTTPS GitHub URL under ``Unofficially-Online/X4-Multiplayer-Mod/``."""
+    """Strictly validate that ``url`` is an HTTPS GitHub URL of our repository, under its name or one it had."""
     if not isinstance(url, str):
         return None
     cleaned = url.strip()
-    if not cleaned or not cleaned.startswith(ALLOWED_URL_PREFIX):
+    if not cleaned or not cleaned.startswith(ALLOWED_URL_PREFIXES):
         return None
     if '\\' in cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
         return None
@@ -167,7 +169,7 @@ def validate_release_url(url) -> str | None:
         return None
     if parts.username or parts.password or parts.port is not None:
         return None
-    if not parts.path.startswith(f'/{REPO}/'):
+    if not parts.path.startswith(tuple(f'/{repo}/' for repo in (REPO, *OLD_REPOS))):
         return None
     if '..' in parts.path.split('/'):
         return None

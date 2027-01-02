@@ -772,6 +772,15 @@ fn what_has_ended_counts_as_nothing_where_orders_are_compared() {
     assert_eq!(notes.namer()(GONE), Some(GONE));
 }
 
+/// THE OTHER HALF: what was shot off has ended, too, while something of one PC's still holds it and X4 finds it there.
+#[test]
+fn a_dead_one_that_x4_still_finds_has_gone() {
+    let own = x4::Address::new(0x1000);
+    assert!(orders::has_gone(None, |_| panic!("nobody was found")));
+    assert!(orders::has_gone(Some(own), |found| found == own));
+    assert!(!orders::has_gone(Some(own), |_| false));
+}
+
 /// A name of this session's ends with its object, but for a rock's, which goes by its place; a number of the save's stays.
 #[test]
 fn only_a_name_of_this_session_ends() {

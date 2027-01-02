@@ -46,8 +46,8 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import (awake, console, dlcs, extension, game, hangstacks, hoststarts, instance, joinchoice, loadguard, loadview, lobby,
-               menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog,
+from . import (awake, console, dlcs, extension, game, hangstacks, hoststarts, instance, joinchoice, linetest, loadguard,
+               loadview, lobby, menuwait, modfirsts, modoptions, mods, netkit, netlan, netplay, netprep, nothere, ownline, perflog,
                priority, profile, progress, rejoin, resynchold, session, shop, steam, steamwhy, stuckstart, timelines,
                waitroom)
 
@@ -3181,6 +3181,10 @@ def play_awake(o, flow, lobby_game, start, relay, run_dir, log, arm_at, awakened
     # busy is not gone: while this PC's X4 lives its launcher says so to the relay (session.Alive), which then waits for a
     # long step (a cold disk after the load, a save) instead of dropping this player after 15 s
     play.alive_to = (start.relay_host, start.port, start.token, {o.lane: start.slot})
+    # whose line carries little up gets no sector that nobody is near: measured while X4 loads, told by the game's script. Not the
+    # host's, wherever the relay runs (a game over the lobby server has it there)
+    linetest.begins(play, flow.state.stick, relay is not None or start.slot == (getattr(start, 'host_slot', 1) or 1),
+                    late=bool(getattr(start, 'late', False)))
     kept = {} if log_from is None else {'log_from': {o.lane: log_from}}
     try:
         result = session.monitor_play(play, run_dir, relay, [(o.lane, lobby_game.profile_id, lobby_game.proc)], log, **kept)

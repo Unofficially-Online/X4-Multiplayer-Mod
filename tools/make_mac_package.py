@@ -1,4 +1,4 @@
-"""The Mac (CrossOver) package of a release: python tools/make_mac_package.py --msi X4-Online-<version>.msi --out DIR
+"""The Mac (CrossOver) package of a release: python tools/make_mac_package.py --msi X4-Online-<version>-windows.msi --out DIR
 
 A Mac player runs the Windows X4 under CrossOver; X4 Online for them is the SAME Windows installer, installed into the
 CrossOver bottle that holds Steam and X4 (docs/MAC-CROSSOVER.md). This tool puts that installer, unchanged, beside the
@@ -9,7 +9,7 @@ two Mac scripts and the guide into one zip:
       install-crossover.command     tools/mac/, with this installer's name and SHA-256 and the X4 builds it plays
       uninstall-crossover.command
       MAC-CROSSOVER.md              docs/MAC-CROSSOVER.md
-      X4-Online-<version>.msi       the release's installer, byte for byte (so the release id is the Windows players')
+      X4-Online-<version>-windows.msi   the release's installer, byte for byte (so the release id is the Windows players')
 
 The scripts are executable in the zip (macOS's Archive Utility keeps the bits). The zip is reproducible: fixed times,
 fixed order. Nothing of X4 is in it."""
@@ -46,9 +46,9 @@ def version_of(msi, version=None):
     if version:
         text = str(version).lstrip('v')
     else:
-        m = re.fullmatch(r'X4-Online-(.+)\.msi', Path(msi).name)
+        m = re.fullmatch(r'X4-Online-(.+?)(-windows)?\.msi', Path(msi).name)   # without the word up to 0.29.9.5
         if not m:
-            refuse(f'{Path(msi).name}: name the version with --version (the installer is not X4-Online-<version>.msi)')
+            refuse(f'{Path(msi).name}: name the version with --version (the installer is not X4-Online-<version>-windows.msi)')
         text = m[1]
     if not re.fullmatch(r'\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-(pre\d+|experimental\d*))?', text):
         refuse(f'{text!r} is no release version (0.26.5, 0.26.5.3, 0.26.6-pre1, 0.29.9.9-experimental)')
@@ -117,7 +117,7 @@ def build(msi, out, version=None, files=msi_files):
         refuse(f'{msi.name} has no {REQUIRED}: its launcher would not work under CrossOver (an installer built '
                'before the Mac support); build the installer from a tree that has src/lockstep/launcher/wineplat.py')
     version = version_of(msi, version)
-    msi_name = f'X4-Online-{version}.msi'
+    msi_name = f'X4-Online-{version}-windows.msi'
     values = {'VERSION': version, 'MSI_NAME': msi_name, 'MSI_SHA256': sha256(msi), 'X4_SHA256S': ' '.join(x4_builds())}
     folder = f'X4-Online-{version}-mac-crossover'
     out = Path(out)
@@ -138,7 +138,7 @@ def build(msi, out, version=None, files=msi_files):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--msi', required=True, help='the release installer X4-Online-<version>.msi')
+    parser.add_argument('--msi', required=True, help='the release installer X4-Online-<version>-windows.msi')
     parser.add_argument('--version', help='the release version (default: from the installer name)')
     parser.add_argument('--out', default='dist', help='folder for the zip (default dist)')
     args = parser.parse_args(argv)

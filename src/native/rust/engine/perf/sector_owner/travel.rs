@@ -72,9 +72,9 @@ use super::{
     missed, missiles, numbers, octrees, offered, open_zones, order_names, orders, owner_now, passes,
     people_list, persons, plans_apart, played_waits, poses, price_memory, props, published, radars, reach,
     remains, returning, roads, rooms_go, rooms_ready, salvage, same_places, saves, scans, settled, shots,
-    signs, spaces, spots, standing, stock, stores, strewn, sums, takers, ties, to_and_fro, told, touches,
-    trade, traffic, triggers, turned, turns, unattended, unnamed, unsteered, waits, waits_first, whole_words,
-    whose, wings, worn, yard_ends, zones,
+    signs, slow_lines, spaces, spots, standing, stock, stores, strewn, sums, takers, ties, to_and_fro, told,
+    touches, trade, traffic, triggers, turned, turns, unattended, unnamed, unsteered, waits, waits_first,
+    whole_words, whose, wings, worn, yard_ends, zones,
 };
 use crate::determinism::attention::view_points::{self, PLAYERS_MAX};
 use crate::determinism::creation::world_created::reads_guard;
@@ -971,6 +971,15 @@ fn owned() -> usize {
     (0..PLAN.count()).filter(|&place| PLAN.named(place).is_some_and(|(_, slot)| slot != 0)).count()
 }
 
+/// Sectors nobody is near that one of `slots` (bit slot - 1) has, as of the last look; the same on every PC.
+pub(super) fn far_of(slots: u32) -> usize {
+    let is_far = |&place: &usize| {
+        DUE[place].get() == Some(Due::Anyone)
+            && PLAN.named(place).is_some_and(|(_, slot)| slot != 0 && slots >> (slot - 1) & 1 == 1)
+    };
+    (0..PLAN.count()).filter(is_far).count()
+}
+
 /// The slots somebody plays in (bit slot - 1), the same on every PC; 0: the sectors have no owners yet.
 pub(super) fn there() -> u32 {
     THERE.load(Relaxed)
@@ -1279,6 +1288,9 @@ pub(super) fn go(tick: u64, there: u32) {
     }
     calls.next();
     quicken();
+    if !is_closed() {
+        slow_lines::step(tick);
+    }
     let waits = there.count_ones() > 1 && !is_closed() && give(tick, own, there);
     GIVES.store(waits, Relaxed);
     calls.next();
@@ -1411,6 +1423,7 @@ fn look_anew(tick: u64) {
     reach::look_anew();
     to_and_fro::look_anew();
     signs::again();
+    slow_lines::again();
 }
 
 /// Every PC in the same step: the owner of the sector at `place` has left. It goes on as all others have it, and everybody
@@ -1583,10 +1596,10 @@ pub(super) fn is_ripe(since: u64, due: Option<Due>, shared: bool, stays: u64, ti
 }
 
 /// Clusters that are free for long enough get an owner. Every PC deals all of them out in its head, in the plan's order, each
-/// to who is alone there or to the one of the slots `there` who has the least by then: the plan and the clusters are the same
-/// on every PC, and so are the hands. Each PC, this one is in slot `own`, says that it takes its own, one after the other,
-/// when it has little left to read. Two that take the same one do no harm: the second record gives nothing. True: one waits
-/// still, for this PC or another.
+/// to who is alone there or to the one of the slots `there` who has the least by then, of those whose line carries it
+/// (`slow_lines`): the plan and the clusters are the same on every PC, and so are the hands. Each PC, this one is in slot `own`,
+/// says that it takes its own, one after the other, when it has little left to read. Two that take the same one do no harm: the
+/// second record gives nothing. True: one waits still, for this PC or another.
 fn give(tick: u64, own: u32, there: u32) -> bool {
     let is_free = |place: usize| {
         let since = FREE_SINCE[place].load(Relaxed);
@@ -1607,6 +1620,7 @@ fn give(tick: u64, own: u32, there: u32) -> bool {
     let mut loads = [0; PLAYERS_MAX];
     (1..).zip(&mut loads).for_each(|(slot, load)| *load = PLAN.load_of(slot));
     lean::add_to(&mut loads);
+    let may_have = slow_lines::may_take(tick, there);
     let mut one_waits = false;
     for (place, coming) in COMING.iter().enumerate().take(PLAN.count()) {
         if one_waits && (own == 0 || to_read >= reads_ahead) {
@@ -1621,9 +1635,13 @@ fn give(tick: u64, own: u32, there: u32) -> bool {
         if free().next() != Some(place) || !members(&PLAN, cluster).all(|at| is_free(at) || has(at)) {
             continue;
         }
+        // Nobody is near, and nobody gets it, or not yet: every PC goes on working it out, and no turn waits for it.
+        if !is_dealt(may_have, alone(place)) {
+            continue;
+        }
         one_waits = true;
         let objects = free().map(|at| PLAN.objects(at)).sum();
-        let slot = deal(&mut loads, there, alone(place), objects);
+        let slot = deal(&mut loads, may_have, alone(place), objects);
         if slot != own || coming.load(Relaxed) || to_read >= reads_ahead {
             continue;
         }
@@ -1634,6 +1652,11 @@ fn give(tick: u64, own: u32, there: u32) -> bool {
         to_read += objects;
     }
     one_waits
+}
+
+/// A cluster gets an owner now: who is `alone` there, else (0) one of the `takers` (bit slot - 1), if there are any.
+pub(super) const fn is_dealt(takers: u32, alone: u32) -> bool {
+    alone != 0 || takers != 0
 }
 
 /// Who gets a cluster with so many `objects`: who is `alone` there, else (0) the one of the slots `there` (bit slot - 1) who has
@@ -2739,6 +2762,11 @@ fn taken(numbers: &Numbers) -> Option<()> {
     let is_awaited = members(&PLAN, cluster).any(is_due) || homes(gate::tick()).any(comes);
     if is_closed() || is_awaited {
         STALE.fetch_add(1, Relaxed);
+        return Some(());
+    }
+    // What a player is alone near is theirs. What nobody is near goes to none whose line does not carry it.
+    let is_alone = members(&PLAN, cluster).any(|place| DUE[place].get() == Some(Due::Slot(slot)));
+    if !is_alone && slow_lines::refuses(slot) {
         return Some(());
     }
     let before = TAKEN.load(Relaxed);

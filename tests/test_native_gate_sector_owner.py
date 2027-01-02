@@ -135,8 +135,14 @@ class SectorOwner(unittest.TestCase):
         self.assertEqual(lua.globals().ticklog.lost_word, 'SECTOR_LOST_1:c2')
         self.assertEqual([row for row in lua.globals().rows.values() if 'SECTOR_LOST' in row],
                          ['WARN SECTOR_LOST first tick=3 lost rec=0 bu=1', 'SECTOR_LOST tick=5 lost rec=0 bu=2'])
-        lua.execute("for tick=6,199 do lost='lost rec='..tick; ticklog.sector_owner(tick) end")
-        self.assertEqual(len([row for row in lua.globals().rows.values() if 'SECTOR_LOST' in row]), 50)
+        lua.execute("lost=''; ticklog.sector_owner(6); ticklog.sector_owner(7)")   # a way that was shut is free again
+        self.assertIsNone(lua.globals().ticklog.lost_word)
+        self.assertEqual([row for row in lua.globals().rows.values() if 'SECTOR_LOST' in row][2:], ['SECTOR_LOST over tick=6'])
+        lua.execute("lost='lost rec=0 bu=2'; ticklog.sector_owner(8)")
+        self.assertEqual(lua.globals().ticklog.lost_word, 'SECTOR_LOST_1:c2')
+        lua.execute("lost=''; ticklog.sector_owner(9); rows={}; lost=nil")
+        lua.execute("for tick=10,203 do lost='lost rec='..tick; ticklog.sector_owner(tick) end")
+        self.assertEqual(len([row for row in lua.globals().rows.values() if 'SECTOR_LOST' in row]), 47)   # 50 in the session
         lua = self.pc(1, {}, 'nil')   # nobody owns a sector: nothing asks
         lua.execute("lost='lost rec=1'; ticklog.sector_owner(0)")
         self.assertIsNone(lua.globals().ticklog.lost_word)

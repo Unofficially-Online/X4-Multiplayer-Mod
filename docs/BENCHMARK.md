@@ -14,8 +14,8 @@ installed X4 Online are not changed.
 - X4 Online installed.
 - This tool: it is in the `repo` folder of an X4 Online that has this page (`docs\BENCHMARK.md`), or in the download
   `X4-Online-benchmark.zip`. Unpack the zip into a folder of its own, for example `C:\x4-benchmark`.
-- The installers (`X4-Online-<version>.msi`) of the two versions you want to compare, from the
-  [releases page](https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases). They are only unpacked, not
+- The installers (`X4-Online-<version>-windows.msi`) of the two versions you want to compare, from the
+  [releases page](https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases). They are only unpacked, not
   installed: your installed X4 Online stays as it is.
 - A multiplayer save. Host a game from your busy save with X4 Online, save in it, and close it. If the two versions are
   not the same age, make the save with the **older** one: a version may not read a newer one's save.
@@ -31,7 +31,7 @@ the last line first. With the zip, also make the second line say where you unpac
 $x = "$env:LOCALAPPDATA\X4 Online"
 $t = "$x\repo"
 & "$x\python\python.exe" "$t\tools\dev\perf_bench.py" versus --background --solo 1 --save newest `
-  --a "$HOME\Downloads\X4-Online-0.29.0.2.msi" --b "$HOME\Downloads\X4-Online-0.30.0.msi"
+  --a "$HOME\Downloads\X4-Online-0.29.0.2.msi" --b "$HOME\Downloads\X4-Online-0.30.0-windows.msi"
 ```
 
 If you installed X4 Online into another folder, put that folder on the first line.

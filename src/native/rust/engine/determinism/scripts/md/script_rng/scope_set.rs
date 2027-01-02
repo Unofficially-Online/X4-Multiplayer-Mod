@@ -4,7 +4,7 @@ use core::sync::atomic::Ordering;
 
 use x4::c::Opaque;
 use x4::data::exec_state;
-use x4::lockstep::seed;
+use x4::lockstep::{mix, seed};
 use x4::{Address, gate, os, script_cuts};
 
 use super::c_api;
@@ -15,6 +15,7 @@ use super::self_time_count::{count_spent, tsc};
 use super::state::STATE;
 use super::tallies_count::{count_ordinal, count_tick_phase};
 use super::types::*;
+use crate::perf::sector_owner::no_name_yet::{self, Numbered};
 use crate::perf::sector_owner::{self, dice};
 
 /// Enter frame `f` (at `at`, the caller's record) for one script entry on the thread whose word is at `rng`:
@@ -140,6 +141,19 @@ fn set_same(f: &Frame, owner: &Frame, entry: &Entry) {
     }
 }
 
+/// How many of the same there are in this step, with this one; 0: there is no room. Who has no name yet gets their owner here.
+fn ordinal_of(f: &Frame) -> u64 {
+    let (stream, detail) = (f.id.stream.get(), f.id.detail.get());
+    if f.why.get() != WHY_UNMAPPED || f.id.kind.get() != KIND_AI {
+        return count_ordinal(f.id.owner.get(), stream, detail);
+    }
+    let owner = |how: Numbered| if how == Numbered::Apart { UNMAPPED_APART } else { UNMAPPED_OWNER };
+    let number = |how: Numbered| count_ordinal(owner(how), stream, detail);
+    let (ordinal, how) = no_name_yet::numbered(f.id.local.get(), mix(stream ^ mix(detail)), number);
+    f.id.owner.set(owner(how));
+    ordinal
+}
+
 /// Another owner: resolve it, key it (outer or child), or leave it unkeyed with its reason.
 fn set_keyed_or_unkeyed(f: &Frame, owner: Option<&Frame>, located: u32, entry: &Entry, record: usize) {
     let source = entry.source;
@@ -155,7 +169,7 @@ fn set_keyed_or_unkeyed(f: &Frame, owner: Option<&Frame>, located: u32, entry: &
         STATE.unmapped_keyed.bump();
     }
     if why == WHY_OK {
-        f.ordinal.set(count_ordinal(f.id.owner.get(), f.id.stream.get(), f.id.detail.get()));
+        f.ordinal.set(ordinal_of(f));
         if f.ordinal.get() == 0 {
             STATE.table_full.bump();
             why = WHY_TABLE_FULL;

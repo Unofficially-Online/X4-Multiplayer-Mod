@@ -45,6 +45,7 @@ static int minimize_early(void) {
     volatile unsigned char *suspended = X4P(MINIMIZE_SUSPEND), *paused = X4P(MINIMIZE_PAUSED);
     minimize_found += *suspended != 0;
     *suspended = *paused = 0;
+    picture_old_arm(); /* X4 may make its images anew from here on; never refuses */
     return 1;
 }
 static int minimize_arm(void) {

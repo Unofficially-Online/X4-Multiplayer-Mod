@@ -57,6 +57,40 @@ image out before the desktop has given it back makes X4 wait for the picture car
 On a desktop that says "out of date" the one second comes back at each try, every 8 s at most.
 The native Linux gate has no twin yet and says PICTURE_WAIT_ABSENT.
 
+## The report of 1 January: the whole screen in one changing colour
+
+A Mac (X4 under Wine, MoltenVK 1.4.1), six rounds in one X4: X4 draws on, the screen shows one colour with the cursor on top.
+
+- MEASURED: in two rounds "no longer fits" begins in the very step the full-screen window is left and never ends; in others it
+  stands from the first picture on. X4 did not hear it up to 63,991 times in a round.
+- READING: MoltenVK 1.4.1 sets its surface to 1 x 1 pixel when new images are made with the old ones handed over, and leaves it
+  so; 1.4.2 mends it. X4 hands them over when it builds anew (0xfa3690, 0x1011fe0), and not at a change of the display mode
+  (0xfa40d0), where it gives the old ones up first.
+- NOT SHOWN: the surface's size on that Mac. The row PICTURE_FIT has it now (`surface`).
+
+On an Apple card only (`picture_make_here`, the maker read in X4's memory): the log below, the pass through X4's making of the
+images, the question for the surface's size and the cure. On every other card, without X4MP_PICTURE_OLD_FIRST=1, the same three
+places of X4's table are ours as before this, the driver hears no new question, and one row `at=card` comes at a session's start.
+
+The log (`picture_fit.h`): PICTURE_FIT at the first picture, when the window is left and back, `before` and `after` X4 makes its
+images, when the driver's answer turns, once a minute while the images do not fit. `wanted` is X4's size, `images` the size they
+were last made with in this session (0x0: not made since its start, they then have `wanted`), `surface` the driver's word now.
+Under Wine `surface` may be the window's size and not the layer's: images and surface alike and still `no_longer_fits` is the
+1 x 1 fault. `sync` is Vulkan's present mode. The report's summary has a sentence for each stretch.
+Not in it: the camera's place (no plain place to read it from is known here) and the colour of points of the picture (our code
+has no safe way to read a finished picture back).
+
+The cure (`picture_make.h`), on an Apple card only, or by X4MP_PICTURE_OLD_FIRST (1 on, 0 off): the old images are given up first,
+the new ones are ordered without them, X4's own giving up of the same ones behind it is swallowed once.
+
+- READING: on both roads X4 has run 0xfa35c0 before (it waits for its jobs and for the card's queue), and 0x10132e0 has let go of
+  the views and frame buffers on the old images. So nothing of ours comes earlier than X4's own change of the display mode.
+- A making that fails: at a building anew X4 goes on without images and asks the driver with none; in a session it hears "out of
+  date" instead and builds anew in the next frame. At a change of the display mode X4 ends with its own error, as ever.
+- Between two sessions the two places stay ours (the library stays loaded). There a making that failed is not asked again.
+- Not covered: X4 before its first session, X4's frame generation, a card that was lost until the log's next look (a second).
+- NOT SHOWN yet in a game on a Mac.
+
 ## Tests
 
 `native_gate_picture_desk = {kind, ms, from, to}` is a desktop that holds pictures back on any PC: kind 1 gives four images
@@ -67,3 +101,6 @@ second), with the default it runs on.
 shows, images that no longer fit (hidden, seen again, never fitting, out of date), X4's table taken, taken again after X4
 filled it anew, given back. `test_picture_native_image`: X4's own bytes round
 the three calls, each place changed once.
+`test_picture_fit` (synthetic): a card that says "no longer fits" from the left window on, images made anew twice in a row, a making
+that fails; a driver whose surface shrinks to one point when old images are handed over. `test_picture_make_image`: X4's own bytes
+where it asks the surface's size and makes its images.

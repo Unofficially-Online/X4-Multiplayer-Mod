@@ -344,9 +344,10 @@ class BulkLaneTests(unittest.TestCase):
         self.assertLess(max(best), 5.0)
         self.assertGreater(wait, 55.0)
 
-    def test_a_long_way_is_waited_for(self):
-        """Nobody is sent a piece again while the answer can still be on its way, and each time later: a line that is too small
-        would only get fuller. A player's plan goes again as soon as an answer could be here."""
+    def over_a_long_way(self, first):
+        """In which tenth of a second a piece and a player's plan go again, and to whom."""
+        self.setUp()
+        self.lane.is_first = first
         self.hello((1, 2, 3))
 
         class Trips:
@@ -361,11 +362,22 @@ class BulkLaneTests(unittest.TestCase):
             Trips.samples = {2: [(now, 40.0, 40.0)], 3: [(now, 600.0, 600.0)]}
             for a, d in self.lane.due(self.barrier, now):
                 who[d.decode().split('|')[5]].append((tenth, a[1]-40000))
+        return who[name(piece)], who[name(plan)]
+
+    def test_a_long_way_is_waited_for(self):
+        """Nobody is sent a piece again while the answer can still be on its way, and each time later: a line that is too small
+        would only get fuller. A player's plan goes again as soon as an answer could be here. And the piece everything waits for
+        goes again after the same wait each time, but no sooner."""
+        piece, plan = self.over_a_long_way(False)
         # 0.7 s for slot 2, 0.1+1.5*0.6 for slot 3; the sweeps come every half second
-        self.assertEqual(who[name(piece)][0], (11, 2))
-        self.assertTrue(4 <= len(who[name(piece)]) <= 6, who)
-        self.assertEqual(who[name(plan)][:2], [(1, 2), (6, 2)])
-        self.assertIn((11, 3), who[name(plan)])
+        self.assertEqual(piece[0], (11, 2))
+        self.assertTrue(4 <= len(piece) <= 6, piece)
+        self.assertEqual(plan[:2], [(1, 2), (6, 2)])
+        self.assertIn((11, 3), plan)
+        piece, _ = self.over_a_long_way(True)
+        for slot, wait in ((2, 7), (3, 10)):
+            at = [0]+[tenth for tenth, t in piece if t == slot]
+            self.assertTrue(all(wait <= b-a <= wait+1 for a, b in zip(at, at[1:])), (slot, at))
 
     def test_a_late_answer_is_told_to_the_sender(self):
         self.hello((1, 2, 3))
@@ -405,6 +417,66 @@ class BulkLaneTests(unittest.TestCase):
         self.assertEqual(self.lane.due(self.barrier, 100.4), [])
         self.assertEqual(self.lane.due(self.barrier, 101.0)[0][0], self.barrier.peers[2])
         self.assertEqual(self.lane.counts['pushes'], 6)
+
+    def again(self, first):
+        """Three pieces of slot 1 that slot 3 never gets, of 2, 3 and 1 datagrams, for 30 s: when each went there again, and with how
+        many datagrams."""
+        self.setUp()
+        self.lane.is_first = first
+        self.hello((1, 2, 3))
+        for s in (1, 2, 3):
+            self.send(s, f'NGBLRW|1|{TOKEN}|{s}')
+        pieces = [struct.pack('<4sIQII', b'X4PC', 1, n, 0, 1)+bytes([n])*size for n, size in ((1, 1500), (2, 2900), (3, 60))]
+        went = {name(p): [] for p in pieces}
+        for p in pieces:
+            for packet in runs(1, p):
+                self.send(1, packet, now=100.0)
+            self.send(2, f'NGBLACK|1|{TOKEN}|2|{name(p)}', now=100.0)
+        for i in range(1, 3000):
+            now = 100.0+i/100
+            for address, packet in self.lane.due(self.barrier, now):
+                self.assertEqual(address, self.barrier.peers[3])
+                went[packet.split(b'|')[5].decode()].append(round(now, 1))
+        return [went[name(p)] for p in pieces]
+
+    def test_the_piece_everything_waits_for_goes_again_first(self):
+        """Once its answer is late it goes again after the same short wait each time, whole from the second time on; the others
+        wait longer each time. Without the rule it waits like them."""
+        first, second, third = self.again(True)
+        self.assertEqual(first[0], 100.7)                                  # its end alone: who has the rest answers
+        self.assertEqual(len(first), 1+2*(len(set(first))-1))              # ... and then both datagrams
+        self.assertGreater(len(set(first)), 36)                            # every 0.7 to 0.8 s for 30 s
+        self.assertLessEqual(max(b-a for a, b in zip(first, first[1:])), 0.9)
+        for others in (second, third):
+            self.assertLess(len(others), 8)
+        before, _, _ = self.again(False)
+        self.assertLess(len(before), 8)
+        self.assertGreater(max(b-a for a, b in zip(before, before[1:])), 5)
+
+    def test_who_keeps_a_sender_waiting_is_written_down(self):
+        """Once a second, of each sender the oldest record somebody lacks for more than 3 s: which, who, how often it went there
+        again; and when the last one has it. The counts of this half once a minute."""
+        self.hello((1, 2, 3))
+        record, other = struct.pack('<4sIQII', b'X4PC', 1, 77, 0, 1)+b'x'*900, b'plan'*300
+        for packet in chunks(1, record)+chunks(1, other):
+            self.send(1, packet, now=100.0)
+        self.send(2, f'NGBLACK|1|{TOKEN}|2|{name(record)}', now=100.1)
+        at = 100.0
+        while at < 103.9:
+            at += 0.1
+            self.lane.due(self.barrier, at)
+        rows = [n for n in self.lane.take_notices() if 'BULK_WAIT' in n]
+        self.assertEqual(len(rows), 1)
+        self.assertRegex(rows[0], f' from=1 id={name(record)[:8]} piece=77.0 bytes=924 age_ms=3[0-9]+ missing_here=0 lacks=3 '
+                                  r'again=3:[0-9]+:[0-9]+$')
+        self.send(3, f'NGBLACK|1|{TOKEN}|3|{name(record)}', now=104.0)
+        self.assertRegex(self.lane.take_notices()[-1], ' piece=77.0 bytes=924 age_ms=4000 missing_here=0 lacks=- again=- over=1 last=3$')
+        self.lane.receive(f'NGBLACK|1|{TOKEN}|3|{name(other)}'.encode(), ('10.0.0.9', 9), self.barrier, 104.0)
+        self.lane.due(self.barrier, 165.0)
+        row = [n for n in self.lane.take_notices() if 'BULK_COUNTS' in n]
+        self.assertEqual(len(row), 1)
+        self.assertIn(' acks=2 ', row[0])
+        self.assertIn(' elsewhere=1 ', row[0])
 
     def test_a_sector_owners_piece_is_forgotten_after_its_use(self):
         """A joiner gets what the others hold, but not every piece of the session: one that everybody has had for a while is

@@ -8,6 +8,10 @@
 #define PICTURE_PRESENT 0x26b0u /* vkQueuePresentKHR */
 #define PICTURE_GIVE_UP (-4) /* vkDestroySwapchainKHR, 0x2690: four places before it */
 #define PICTURE_ACQUIRE 0x26b8u /* vkAcquireNextImageKHR */
+#define PICTURE_MAKE (-5) /* vkCreateSwapchainKHR, 0x2688: beside the giving up */
+#define PICTURE_SURFACE (-2) /* vkGetPhysicalDeviceSurfaceCapabilitiesKHR, 0x26a0 */
+#define PICTURE_CARD 0x1b58u /* the graphics card, in the same object as the table */
+#define PICTURE_MAKER_APPLE 0x106bu
 #define PICTURE_NOT_READY 1
 #define PICTURE_TIMEOUT 2
 #define PICTURE_SUBOPTIMAL 1000001003
@@ -19,6 +23,22 @@ typedef int32_t(WINAPI *picture_acquire_fn)(picture_handle, uint64_t, uint64_t, 
                                             uint32_t *);
 typedef int32_t(WINAPI *picture_present_fn)(picture_handle, picture_info);
 typedef void(WINAPI *picture_give_up_fn)(picture_handle, uint64_t, picture_info);
+/* What X4 orders new images with (VkSwapchainCreateInfoKHR). */
+typedef struct {
+    uint32_t type;
+    const void *next;
+    uint32_t flags;
+    uint64_t surface;
+    uint32_t count, format, space, size[2], layers, usage, sharing, families;
+    const uint32_t *family;
+    uint32_t turn, alpha, present, clipped;
+    uint64_t old; /* the images it has, handed over; 0: none */
+} picture_order;
+_Static_assert(sizeof(picture_order) == 104 && __builtin_offsetof(picture_order, size) == 44 &&
+                       __builtin_offsetof(picture_order, old) == 96,
+               "as the driver reads it");
+typedef int32_t(WINAPI *picture_make_fn)(picture_handle, const picture_order *, picture_info, uint64_t *);
+typedef int32_t(WINAPI *picture_surface_fn)(picture_handle, uint64_t, uint32_t *);
 /* The three calls of one table, or ours. */
 typedef struct {
     picture_present_fn present;
@@ -78,4 +98,58 @@ static picture_place *picture_table(void) {
         return 0;
     }
     return (picture_place *)(video + PICTURE_PRESENT);
+}
+/* Where X4 makes the images: it asks the surface's size, then orders them, each by its place of the table. */
+#define PICTURE_MAKE_ROOM 0x10121a3u
+#define PICTURE_MAKE_CALL 0x1012666u
+static uint32_t picture_number(const unsigned char *at) {
+    uint32_t number;
+    memcpy(&number, at, 4);
+    return number;
+}
+static int picture_make_pins(void) {
+    const unsigned char *room = X4P(PICTURE_MAKE_ROOM), *call = X4P(PICTURE_MAKE_CALL);
+    /* mov r9, [table + 26a0]; lea; mov rdx, [surface]; mov rcx, [r13 + 1b58] */
+    return picture_number(room + 3) == PICTURE_PRESENT + 8 * PICTURE_SURFACE && room[14] == 0x48 &&
+           room[15] == 0x8b && room[16] == 0x15 && picture_number(room + 24) == PICTURE_CARD &&
+           /* mov r10, [table + 2688]; ...; call r10 */
+           picture_number(call + 3) == PICTURE_PRESENT + 8 * PICTURE_MAKE && call[20] == 0x41 &&
+           call[21] == 0xff && call[22] == 0xd2;
+}
+/* The graphics card of the running X4; 0: none yet. Only with picture_make_pins. */
+static picture_handle picture_card_handle(void) {
+    const unsigned char *table = (const unsigned char *)picture_table();
+    picture_handle card = 0;
+    return table && read_local(table - PICTURE_PRESENT + PICTURE_CARD, &card, 8) ? card : 0;
+}
+/* What the driver said of the card when X4 chose it (VkPhysicalDeviceProperties): X4 keeps it right behind the card. */
+typedef struct {
+    uint32_t api, driver, maker, device, kind;
+    char name[64]; /* its beginning */
+} picture_card_said;
+/* Read in X4's memory, the driver is not asked. 0: not as we know it. Only with picture_make_pins. */
+static int picture_card_read(picture_card_said *out) {
+    const unsigned char *table = (const unsigned char *)picture_table();
+    picture_card_said found;
+    if (!table || !read_local(table - PICTURE_PRESENT + PICTURE_CARD + 8, &found, sizeof(found)) ||
+        found.api >> 22 != 1 || found.kind > 4) {
+        return 0;
+    }
+    *out = found;
+    return 1;
+}
+/* The size the window's surface gives now, asked as X4 asks it; 0 x 0: no answer. Only with picture_make_pins. */
+static void picture_surface_size(uint32_t size[2]) {
+    const unsigned char *room = X4P(PICTURE_MAKE_ROOM);
+    picture_place *table = picture_table();
+    const picture_handle card = picture_card_handle();
+    uint64_t surface = 0;
+    uint32_t says[16] = {0}; /* VkSurfaceCapabilitiesKHR, 52 bytes: the size now is its third and fourth number */
+    size[0] = size[1] = 0;
+    if (!card || !read_local(room + 21 + (int32_t)picture_number(room + 17), &surface, 8) || !surface ||
+        !table[PICTURE_SURFACE] || ((picture_surface_fn)table[PICTURE_SURFACE])(card, surface, says)) {
+        return;
+    }
+    size[0] = says[2];
+    size[1] = says[3];
 }

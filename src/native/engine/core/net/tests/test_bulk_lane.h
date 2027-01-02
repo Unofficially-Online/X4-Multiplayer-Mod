@@ -556,17 +556,16 @@ static void tbl_raw_own(SOCKET relay) {
     tbl_burst();
     tbl_hurry();
     tbl_fills();
-    /* the relay's OK is late: the record goes again, later each time; no word of the relay for a second: half as many */
+    /* the relay's OK is late: the record, the only one that waits, goes again after the same time; no word of the relay for a second: half as many */
     blane_record *const r = blane_find(name);
     assert(r && r->next == r->chunks && !r->tries);
-    static const unsigned wait[4] = {1, 2, 4, 4};
     for (unsigned i = 0; i < 4; i++) {
         r->next = r->chunks;
         r->sent_ms = 30000;
         blane.burst = 30;
-        tbl_pump(30000 + wait[i] * BLANE_RESEND_MS - 1);
+        tbl_pump(30000 + BLANE_RESEND_MS - 1);
         assert(blane.burst == 30u && tbl_runs(relay, got, sizeof(got), id, &stamps) == 0);
-        tbl_pump(30000 + wait[i] * BLANE_RESEND_MS);
+        tbl_pump(30000 + BLANE_RESEND_MS);
         assert(blane.burst == BLANE_BURST && !blane.left && r->tries == i + 1u && r->next == r->chunks &&
                tbl_runs(relay, got, sizeof(got), id, &stamps) == 1u && !stamps); /* its end alone: who misses more asks */
     }
@@ -678,6 +677,125 @@ static void tbl_beside(SOCKET relay) {
     }
     assert(!tbl_read(relay, d, sizeof(d)));
 }
+/* A sector owners' piece (session/own_snap/piece_lane.h) of n bytes with a number, as an own record. */
+static void tbl_piece(unsigned char *bytes, unsigned n, uint64_t number, unsigned char name[BLANE_ID]) {
+    memset(bytes, (int)(number & 127u), n);
+    memcpy(bytes, "X4PC", 4);
+    memcpy(bytes + 8, &number, sizeof(number));
+    assert(blane_put_behind(bytes, n, name) == 1);
+}
+/* The row names the own record that waits longest: its piece, bytes, how long and how often it went again. */
+static void tbl_oldest(SOCKET relay) {
+    unsigned char bytes[600], first[BLANE_ID], second[BLANE_ID];
+    char status[960], text[160], id[2 * BLANE_ID + 1];
+    tbl_clear();
+    blane_session();
+    blane.on = blane.raw = 1;
+    tbl_pump(50000);
+    tbl_piece(bytes, sizeof(bytes), 77, first);
+    tbl_piece(bytes, sizeof(bytes), 78, second);
+    tbl_pump(50033);
+    tbl_pump(50033 + (unsigned)blane_ok_ms());
+    assert(blane_status(status, sizeof(status)) && strstr(status, " oldest=77 oldest_bytes=600 oldest_ms=733 oldest_again=1"));
+    blane_hex(first, BLANE_ID, id);
+    snprintf(text, sizeof(text), "NGBLOK|1|%s|1|%s", TBL_TOKEN, id);
+    assert(tbl_say(text) == 1 && blane_status(status, sizeof(status)) && strstr(status, " oldest=78 "));
+    blane_hex(second, BLANE_ID, id);
+    snprintf(text, sizeof(text), "NGBLOK|1|%s|1|%s", TBL_TOKEN, id);
+    assert(tbl_say(text) == 1 && blane_status(status, sizeof(status)) && strstr(status, " oldest=0 oldest_bytes=0 oldest_ms=0 "));
+    tbl_drain(relay);
+}
+/* The pieces' numbers the relay reads now, in the order they come, a digit each; `of`: their names, number 1 first. */
+static const char *tbl_order(SOCKET relay, unsigned char of[][BLANE_ID], unsigned n) {
+    static char order[64];
+    char d[BLANE_DATAGRAM_MAX + 64], id[2 * BLANE_ID + 1];
+    unsigned count = 0;
+    while (tbl_read(relay, d, sizeof(d)) && count + 1u < sizeof(order)) {
+        for (unsigned i = 0; i < n; i++) {
+            blane_hex(of[i], BLANE_ID, id);
+            if (strstr(d, id)) {
+                order[count++] = (char)('1' + i);
+            }
+        }
+    }
+    order[count] = 0;
+    return order;
+}
+/* The own piece everything waits for goes before what came later, a player's plan, too, once its OK is late, and again after
+ * the same wait each time; the others later each time. */
+static void tbl_first(SOCKET relay) {
+    unsigned char bytes[600], name[3][BLANE_ID];
+    tbl_clear();
+    blane_session();
+    blane.on = blane.raw = 1;
+    tbl_pump(60000);
+    tbl_drain(relay);
+    for (unsigned i = 0; i < 2; i++) {
+        tbl_piece(bytes, sizeof(bytes), i + 1u, name[i]);
+    }
+    memset(bytes, 9, sizeof(bytes));
+    assert(blane_put(bytes, sizeof(bytes), name[2]) == 1);
+    tbl_pump(60033);
+    assert(!strcmp(tbl_order(relay, name, 3), "312")); /* a player's before the sector owners' */
+    const ULONGLONG wait = blane_ok_ms();
+    const uint64_t firsts = blane.firsts;
+    tbl_pump(60033 + wait);
+    assert(!strncmp(tbl_order(relay, name, 3), "13", 2) && blane.firsts == firsts + 1);
+    for (unsigned i = 2; i < 6; i++) { /* the others: after two waits, four, and four again */
+        tbl_pump(60033 + i * wait);
+        const char *order = tbl_order(relay, name, 3);
+        assert(order[0] == '1' && blane.firsts == firsts + i && (order[1] != 0) == (i == 3));
+    }
+    tbl_drain(relay);
+}
+/* A piece of player `from` comes whole, in one datagram; its name. */
+static const unsigned char *tbl_came(unsigned from, uint64_t number) {
+    static unsigned char name[BLANE_ID];
+    unsigned char bytes[40] = {'X', '4', 'P', 'C'};
+    char d[BLANE_DATAGRAM_MAX], id[2 * BLANE_ID + 1];
+    memcpy(bytes + 4, &from, 4);
+    memcpy(bytes + 8, &number, sizeof(number));
+    tbl_name(bytes, sizeof(bytes), name, id);
+    const int head = snprintf(d, sizeof(d), "NGBRF|1|%s|1|%u|%s|40|0|", TBL_TOKEN, from, id);
+    memcpy(d + head, bytes, sizeof(bytes));
+    assert(blane_receive(d, (size_t)head + sizeof(bytes)) == 1);
+    return name;
+}
+/* A piece that came stays until it is read, however full the store, and so does an own one every PC has, for its own PC reads
+ * it, too: then a new one waits outside. What was read goes first, then what so many later ones passed that no name can come. */
+static void tbl_unread(SOCKET relay) {
+    unsigned char first[BLANE_ID], second[BLANE_ID], third[BLANE_ID], own[BLANE_ID], bytes[600];
+    char text[160], id[2 * BLANE_ID + 1];
+    tbl_clear();
+    blane_session();
+    blane.on = blane.raw = 1;
+    tbl_pump(70000);
+    tbl_piece(bytes, sizeof(bytes), 5, own);
+    memcpy(first, tbl_came(2, 1), BLANE_ID);
+    memcpy(second, tbl_came(2, 2), BLANE_ID);
+    memcpy(third, tbl_came(2, 3), BLANE_ID);
+    for (unsigned n = 4; n < BLANE_RECORDS; n++) {
+        assert(blane_find(tbl_came(2, n)));
+    }
+    const uint64_t refused = blane.refused, kept = blane.kept, evicted = blane.evicted;
+    assert(!blane_find(tbl_came(2, BLANE_RECORDS)) && blane.refused == refused + 1 && blane.kept == kept + 1);
+    assert(blane.evicted == evicted && blane_find(first));
+    blane_hex(own, BLANE_ID, id);
+    snprintf(text, sizeof(text), "NGBLOK|1|%s|1|%s", TBL_TOKEN, id);
+    assert(tbl_say(text) == 1 && blane_find(own)->order == blane.order); /* the newest: it is asked for once a step */
+    assert(!blane_find(tbl_came(2, BLANE_RECORDS)) && blane_find(own) && blane_find(first));
+    blane_find(own)->order = 0;
+    blane_read_piece(1, 5);
+    assert(blane_find(tbl_came(2, BLANE_RECORDS)) && !blane_find(own) && blane_find(first));
+    blane_find(second)->order = 0; /* read, as own_snap_lane_find does it */
+    blane_read_piece(2, 2);
+    assert(blane_find(tbl_came(2, BLANE_RECORDS + 1u)) && !blane_find(second) && blane_find(first));
+    blane_read_piece(2, 1u + BLANE_PASSES);
+    blane_read_piece(2, BLANE_NAMED | 7u); /* of no account */
+    assert(blane_find(tbl_came(2, BLANE_RECORDS + 2u)) && !blane_find(first) && blane_find(third));
+    assert(!blane_find(tbl_came(2, BLANE_RECORDS + 3u)));
+    tbl_drain(relay);
+}
 static void test_bulk_lane(void) {
     WSADATA w;
     assert(!WSAStartup(MAKEWORD(2, 2), &w));
@@ -715,6 +833,9 @@ static void test_bulk_lane(void) {
     tbl_beside(relay);
     blane_beside_test = 0;
     tbl_raw_other(relay);
+    tbl_oldest(relay);
+    tbl_first(relay);
+    tbl_unread(relay);
     /* Another session (token): everything dropped, off again. */
     unsigned char name[BLANE_ID], got[16], eight[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     char id[2 * BLANE_ID + 1];

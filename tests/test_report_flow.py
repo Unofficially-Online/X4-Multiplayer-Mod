@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
-from lockstep.launcher import netplay, rejoin, report  # noqa: E402
+from lockstep.launcher import hostreports, lobby, netplay, rejoin, report, savereport, steamplay  # noqa: E402
 from test_report import make_local, write  # noqa: E402
 from test_report_desync import write_census, x4_log  # noqa: E402
 
@@ -150,6 +150,7 @@ class FlowCase(unittest.TestCase):
         mock.patch.object(netplay.Flow, 'DESYNC_SETTLE_S', 0.05).start()
         mock.patch.object(netplay.Flow, 'DESYNC_POLL_S', 0.05).start()
         mock.patch.object(netplay.Flow, 'DESYNC_AFTER_WAIT_S', 1.0).start()
+        mock.patch.object(netplay.Flow, 'DESYNC_PART2_IN_GAME', True).start()          # its way is tested; players have it off
         mock.patch.object(netplay.Flow, 'DESYNC_RETRY_S', 0.05).start()
         # these flows are the players' installed launcher (a release kit's code), whatever the caller's environment;
         # a test launcher's (a development checkout's): test_rig_noreports.py
@@ -417,6 +418,60 @@ class FlowReports(FlowCase):
         self.assertTrue(wait_for(lambda: self.master.sent, timeout=15))
         self.assertEqual(report.queued(self.local), [])
 
+    def test_the_round_before_sends_nothing_while_the_next_one_runs(self):
+        """1 Jan 2027, the owner's PC: each round in one X4 has a flow of its own, and the sender of the round before, whose
+        session is over, sent its report and its save (84 MB) through the whole next round."""
+        last = self.flow()
+        last.session_running(run_dir=self.local / 'runs' / 'one', tick=lambda: 5000)
+        last.end_session({'outcome': 'played'})
+        now = self.flow(self.backend)
+        now.session_running(run_dir=self.local / 'runs' / 'two', tick=lambda: 10)
+        last.game_over({'outcome': 'played'})
+        self.assertEqual(len(report.queued(self.local)), 1)
+        time.sleep(0.3)                                    # both senders look at the queue every 0.05 s
+        self.assertEqual((last.playing(), now.playing(), self.master.sent), (True, True, []))
+        now.end_session({'outcome': 'played'})
+        self.assertTrue(wait_for(lambda: self.master.sent, timeout=15))
+        self.assertTrue(wait_for(lambda: report.queued(self.local) == []))
+
+    def test_one_sender_in_a_launcher_not_one_more_with_every_round(self):
+        """Three rounds: the threads of the two that are over end, and what they left goes with the last one's, once."""
+        def senders():
+            return sum(thread.name == 'netplay-auto-report' and thread.is_alive() for thread in threading.enumerate())
+        before, flows = senders(), []
+        for name in ('one', 'two', 'three'):
+            flows.append(self.flow(*([self.backend] if flows else [])))
+            flows[-1].session_running(run_dir=self.local / 'runs' / name, tick=lambda: 10)
+            flows[-1].end_session({'outcome': 'played'})
+        self.assertTrue(wait_for(lambda: senders() == before + 1))
+        self.assertEqual([flow.replaced() for flow in flows], [True, True, False])
+        flows[0].game_over({'outcome': 'played'})          # its report is made late, beside the next round
+        self.assertTrue(wait_for(lambda: self.master.sent and not report.queued(self.local), timeout=15))
+        self.assertEqual(len(self.master.sent), 1)
+
+    def test_a_round_that_never_ended_does_not_keep_the_next_ones_reports(self):
+        stuck = self.flow()
+        stuck.session_running(run_dir=self.local / 'runs' / 'one', tick=lambda: 5000)
+        now = self.flow(self.backend)
+        self.assertEqual((stuck.playing(), now.playing()), (True, False))
+        now.game_over({'outcome': 'played'})
+        self.assertTrue(wait_for(lambda: self.master.sent, timeout=15))
+
+    def test_the_helper_sends_nothing_while_a_launcher_beside_it_lives(self):
+        """Who starts with the icon plays under a launcher of its own; the helper took that for 'nobody plays'."""
+        records = self.root / 'repo' / '.local' / 'x4ls'
+        helper = types.SimpleNamespace(mirrored=None, kit_dir=self.root)
+        backend = steamplay.HelperBackend(helper)
+        self.assertFalse(backend.playing())
+        record = lobby.launcher_record(self.root / 'run')
+        write(records / 'lobby-1.json', json.dumps(record))
+        self.assertTrue(backend.playing())
+        pid = str(os.getpid())
+        write(records / 'lobby-1.json', json.dumps(dict(record, stamps={pid: dict(record['stamps'][pid], created=1)})))
+        self.assertFalse(backend.playing())                # an ended launcher's record: its number has another program now
+        helper.mirrored = ('return {}', 1)
+        self.assertTrue(backend.playing())                 # the lobby the helper started itself
+
     def test_a_failed_host_or_join_is_reported_once_in_a_while(self):
         flow = self.flow()
         job = types.SimpleNamespace(cancelled=threading.Event())
@@ -589,6 +644,28 @@ class DesyncReports(FlowCase):
         backend.census(1800, 0)
         backend.census(3600, 1)
         return flow, backend
+
+    def test_the_whole_log_waits_for_the_games_end(self):
+        """As players have it (0.29.9.6): beside the running game part 1 alone, at 24 KB/s; the game-end report has the whole
+        log and the census after the desync."""
+        mock.patch.object(netplay.Flow, 'DESYNC_PART2_IN_GAME', False).start()
+        self.assertEqual((netplay.Flow.DESYNC_RATE, savereport.RATE, hostreports.RATE_PROBLEM), (24 << 10,) * 3)
+        flow, backend = self.player(2)
+        flow.client_line(2, SYNC_OUT)
+        self.assertTrue(wait_for(lambda: self.fields(flow)['trouble'].get('report') == 'sent'))
+        backend.census(5400, 2, motion='7')
+        backend.census(7200, 3, motion='7')
+        flow.client_line(2, SPLIT_APART)
+        self.assertTrue(wait_for(lambda: len(report.queued(backend.local)) == 1))      # part 2 is made, and waits
+        time.sleep(0.5)
+        self.assertEqual((len(self.master.sent), self.master.logs), (1, {}))
+        flow.end_session({'outcome': 'played'})
+        flow.game_over({'outcome': 'played'})
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 3 and self.master.logs and not report.queued(backend.local), timeout=15))
+        part2 = next(more for more in self.master.more if more['extra'] == {'part': 2, 'tick': 5000})
+        self.assertEqual(part2['report']['follows'], ['R-AB01'])
+        self.assertEqual([name[-9:-4] for name in part2['files'] if 'census' in name], ['t5400', 't7200'])
+        self.assertEqual([info['info']['start'] for (_code, name), info in self.master.logs.items() if 'engine-output' in name], [0])
 
     def test_seen_by_this_client_it_is_sent_at_once_then_the_census_after_it(self):
         flow, backend = self.player(2)

@@ -76,7 +76,7 @@ class TheWay(unittest.TestCase):
 
     def test_the_file_comes_by_way_of_githubs_own_place(self):
         self.assertEqual(self.fetch({news.URL: (302, {'Location': FILES}, b''), FILES: (200, {}, b'the list')}), b'the list')
-        self.assertEqual(news.URL, 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/download/'
+        self.assertEqual(news.URL, 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/download/'
                                    'mods-list/known_mods.json')
 
     def test_nothing_of_the_player_goes_out(self):

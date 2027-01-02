@@ -179,6 +179,8 @@ class Options:
     stand_in: tuple = ()
     # (relay host, port, token, {client k: slot}): monitor_play says to the relay while each client's X4 lives (Alive)
     alive_to: tuple | None = None
+    # monitor_play hands it what this PC's line carries up to the relay, in kbit/s, measured while X4 loads (linetest.py)
+    line_hook: object = None
 
 
 @dataclass
@@ -2801,7 +2803,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                 'chat_lines': chat.lines, 'chat_log': str(chat.path)}
 
     alive = alive_for(o, clients, stopped, ended, exited)   # busy is not gone: this PC's X4 lives (the relay waits for it)
-    asker = relayask.asker_for(o, lambda k: k not in stopped and k not in ended and k not in exited)
+    asker = relayask.asker_for(o, lambda k: k not in stopped and k not in ended and k not in exited, log)
     hang_mode, hang_taken = hangstacks.option(), set()   # X4LS_HANG_STACKS: a BUSY client's stacks (hang_evidence)
     closings = {}   # an X4 its player has closed ends, whatever stands still in it (closehang.py)
     with (Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs,

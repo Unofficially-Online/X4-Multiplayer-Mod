@@ -37,6 +37,8 @@ pub const GEN_CREATED: u64 = u64::MAX;
 pub const SAVED_CACHE_SLOTS: usize = 4096;
 /// The owner of a scope keyed by option 2 ("\x7fUNMAPPD": above every saved ID, bit 63 clear).
 pub const UNMAPPED_OWNER: u64 = 0x7f55_4e4d_4150_5044;
+/// The same where not every PC runs the script: numbered apart, with dice of its own (`sector_owner::no_name_yet`; "\x7fUNMAPPE").
+pub const UNMAPPED_APART: u64 = 0x7f55_4e4d_4150_5045;
 /// Key domain of the census join keys of unkeyed rows ("X4LSUNKY").
 pub const UNKEYED_DOMAIN: u64 = 0x5834_4c53_554e_4b59;
 /// Longest exec program (8-byte steps) and largest program counter a scope accepts.

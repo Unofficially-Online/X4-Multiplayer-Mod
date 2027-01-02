@@ -20,7 +20,10 @@ mod types;
 use x4::Address;
 use x4::c::{Opaque, c_char};
 
-pub(crate) use types::UNMAPPED_OWNER;
+/// A scope's owner `owner` stands for somebody without a name on every PC.
+pub(crate) const fn has_no_name(owner: u64) -> bool {
+    owner == types::UNMAPPED_OWNER || owner == types::UNMAPPED_APART
+}
 
 /// This thread's open scopes, the running one first.
 fn open_scopes() -> impl Iterator<Item = &'static types::Frame> {

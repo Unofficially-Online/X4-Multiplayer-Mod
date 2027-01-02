@@ -109,24 +109,24 @@ static void test_piece_lane(void) {
     for (uint32_t slot = 3; slot <= 8; slot++) {
         own_snap_way_is_from(slot);
     }
-    assert(own_snap_way_from == 0xffu && own_snap_way_most() == 32u);
+    assert(own_snap_way_from == 0xffu && own_snap_way_most() == 64u);
     own_snap_way_from = 3u;
     const unsigned char eight[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    assert(blane_put(eight, sizeof(eight), name) == 1 && blane_next(NULL) == blane_find(name));
+    assert(blane_put(eight, sizeof(eight), name) == 1 && blane_next(NULL, NULL) == blane_find(name));
     assert(own_snap_lane_send(1, 99, piece, OWN_SNAP_SHORT));
     /* a record is found where it was put, and also when another of the same guess came later */
     blane_record *const mine = blane_find(name);
     assert(mine && *blane_hint_of(name) == mine - blane.records);
     *blane_hint_of(name) = BLANE_RECORDS - 1u;
     assert(blane_find(name) == mine);
-    const blane_record *next = blane_next(blane_find(name));
+    const blane_record *next = blane_next(blane_find(name), NULL);
     own_snap_part first;
     assert(next && own_snap_part_of(next, &first) && first.number == 99);
-    next = blane_next(next);
+    next = blane_next(next, NULL);
     assert(next && own_snap_part_of(next, &first) && first.number == 3);
     assert(own_snap_pieces_at("lane") && own_snap_lane_on_way() == 0 && own_snap_lane_held(2) == -1);
     assert(!own_snap_way_from && own_snap_way_most() == OWN_SNAP_WAY / 2u);
-    assert(own_snap_lane_find(1, 2, back, sizeof(back)) == -2 && blane_next(NULL) == blane_find(name));
+    assert(own_snap_lane_find(1, 2, back, sizeof(back)) == -2 && blane_next(NULL, NULL) == blane_find(name));
     tbl_clear();
     memcpy(secret, saved_secret, sizeof(secret));
     stats.slot = saved_slot;

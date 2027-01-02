@@ -27,9 +27,18 @@ static unsigned char *framegen_object(void) {
     unsigned char *at = 0;
     return read_local(X4P(FRAMEGEN_PLACE), &at, 8) ? at : 0;
 }
-/* X4's window is left as X4 itself sees it: minimized, or in full screen and not the active one. */
-static int framegen_window_left(void) {
+/* The size X4 wants its pictures in: kept there whenever it makes its window's images, with or without frame generation. */
+static int framegen_size(uint32_t size[2]) {
+    const unsigned char *object = framegen_object();
+    return object && read_local(object + FRAMEGEN_WIDTH, size, 2 * sizeof(*size));
+}
+static int32_t framegen_screen_mode(void) {
     int32_t mode;
     memcpy(&mode, X4P(LEAVE_SCREEN_MODE), 4);
+    return mode;
+}
+/* X4's window is left as X4 itself sees it: minimized, or in full screen and not the active one. */
+static int framegen_window_left(void) {
+    const int32_t mode = framegen_screen_mode();
     return *X4P(MINIMIZE_HIDDEN) == 1 || (mode == 2 && !*X4P(FRAMEGEN_ACTIVE));
 }

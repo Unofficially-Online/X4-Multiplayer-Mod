@@ -1,7 +1,7 @@
 name: Release
 
 # The release installer (docs/NETPLAY.md, "Release kit and installer"), run by hand (workflow_dispatch) on the commit
-# to release: the gate DLL, the release kit, X4-Online-<version>.msi and the Mac (CrossOver) package made from that same
+# to release: the gate DLL, the release kit, X4-Online-<version>-windows.msi and the Mac (CrossOver) package made from that same
 # installer, X4-Online-<version>-mac-crossover.zip (tools/make_mac_package.py; every release has both since 0.26.5.5),
 # and the Linux (Proton) package made from that same kit, X4-Online-<version>-linux-proton.tar.gz and .run
 # (tools/make_linux_package.py, docs/LINUX-PROTON.md), left as artifacts; with draft_release also a DRAFT GitHub release
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release number X.Y.Z, a hotfix X.Y.Z.W, or either with -preN (the tag is v<version>, the installer X4-Online-<version>.msi)'
+        description: 'Release number X.Y.Z, a hotfix X.Y.Z.W, or either with -preN (the tag is v<version>, the installer X4-Online-<version>-windows.msi)'
         required: true
         type: string
       expected_code_digest:
@@ -146,7 +146,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          $msi = "dist\X4-Online-$env:X4MP_VERSION.msi"
+          $msi = "dist\X4-Online-$env:X4MP_VERSION-windows.msi"
           python -B tools/make_playtest_msi.py --kit $env:X4MP_KIT --out $msi --version $env:X4MP_MSI_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # the Mac (CrossOver) package: this same installer, byte for byte, beside the two Mac scripts and the guide
@@ -175,7 +175,7 @@ jobs:
             '',
             "| | |",
             "|---|---|",
-            "| Installer | ``X4-Online-$env:X4MP_VERSION.msi``, $((Get-Item $msi).Length) bytes, Windows version $env:X4MP_MSI_VERSION |",
+            "| Installer | ``X4-Online-$env:X4MP_VERSION-windows.msi``, $((Get-Item $msi).Length) bytes, Windows version $env:X4MP_MSI_VERSION |",
             "| Installer SHA-256 | ``$msiHash`` |",
             "| Mac (CrossOver) package | ``X4-Online-$env:X4MP_VERSION-mac-crossover.zip``, $((Get-Item $macZip).Length) bytes, the same installer inside |",
             "| Mac package SHA-256 | ``$macHash`` |",
@@ -274,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$X4MP_VERSION"
-          msi="dist/X4-Online-$X4MP_VERSION.msi"
+          msi="dist/X4-Online-$X4MP_VERSION-windows.msi"
           mac="dist/X4-Online-$X4MP_VERSION-mac-crossover.zip"
           [ -f "$msi" ] && [ -f "$mac" ] || { echo "::error::the installer or the Mac package is missing"; exit 1; }
           linux="dist/X4-Online-$X4MP_VERSION-linux-proton"
@@ -292,7 +292,7 @@ jobs:
             {
               echo "X4 Online $X4MP_VERSION (release $X4MP_RELEASE)."
               echo
-              echo "Download **X4-Online-$X4MP_VERSION.msi** below and run it."
+              echo "Download **X4-Online-$X4MP_VERSION-windows.msi** below and run it."
               echo
               echo "Linux (Steam with Proton): **X4-Online-$X4MP_VERSION-linux-proton.tar.gz**, then ./install.sh (docs/LINUX-PROTON.md)."
               echo

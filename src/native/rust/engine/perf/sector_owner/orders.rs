@@ -13,6 +13,12 @@
 //! of them only whether it can be attacked. Each PC leaves out what has ended there and no more: what one PC still has, and the
 //! other not, is otherwise as before. Not left out: a rock or what hangs on it, which goes back into its field on one PC alone, what came
 //! with the save, whose number all PCs know for good, and what a pilot's scripts keep in mind.
+//! WHO IS DEAD MAY STILL BE FOUND. X4 finds an object by its number as long as anybody holds it, and an explosion or a message of
+//! one PC can hold what was shot off for minutes (`dead_objects`). MEASURED (born642-0595wsp9h, both logs): the same drone opened its
+//! sector loud again in 4,745, and nothing had been left out on either PC (`sown_or_gone` 0). INFERENCE: its owner's X4 still found
+//! the turrets, for the other two questions of `is_gone` are answered with yes. So whoever is dead and off the world has ended here,
+//! too, as for every script on every PC. `sown_or_gone_held`, each PC's own: how often one was left out that X4 still found; above 0
+//! that is so, and this half was needed and stands.
 //! `X4MP_GONE_IS_NOTHING=0`, the host's, as before. `sown_or_gone`, each PC's own: how often one was left out; above 0 this was needed and
 //! stands. `sown_or_gone_last`: the last one's key and the kind of the order, `-` for one that was left out as a whole (`Fate::Lone`).
 //! NOT MENDED: behind the opening the old owner's order still has the dead numbers, and the others' nothing. A script that asks whether
@@ -32,7 +38,7 @@ use super::{
     Decides, asks, boards, bound_for, decides, failed, leave, lent, local, newer, numbers, order_names,
     pilot, points, rests, sent_out, trade, travel, turns,
 };
-use crate::determinism::creation::world_created;
+use crate::determinism::creation::{dead_objects, world_created};
 
 /// See the file's head.
 const GONE: &CStr = c"X4MP_GONE_IS_NOTHING";
@@ -134,6 +140,8 @@ pub(super) type ReleaseFn = extern "C" fn(Address);
 static LEAVES_GONE: AtomicBool = AtomicBool::new(true);
 /// Objects that have ended here, left out of what the PCs compare,
 static GONE_OUT: AtomicU64 = AtomicU64::new(0);
+/// Those of them that X4 still found. See the file's head.
+static GONE_HELD: AtomicU64 = AtomicU64::new(0);
 /// the key of the last one,
 static GONE_LAST: AtomicU64 = AtomicU64::new(0);
 /// and the kind of its order, zeros behind it.
@@ -520,10 +528,20 @@ pub(super) const fn ends_with_it(key: u64) -> bool {
     key & world_created::CREATED_BIT != 0 && !world_created::is_by_place(key)
 }
 
+/// An object has ended here: X4 finds none by its number, or one that `is_nobody` any more.
+pub(super) fn has_gone(found: Option<Address>, is_nobody: impl FnOnce(Address) -> bool) -> bool {
+    found.is_none_or(is_nobody)
+}
+
 /// The object with this runtime ID and key has ended here. See the file's head.
 fn is_gone(runtime: u64, key: u64) -> bool {
-    let is_out = LEAVES_GONE.load(Relaxed) && ends_with_it(key) && registry::find(runtime).is_none();
+    if !LEAVES_GONE.load(Relaxed) || !ends_with_it(key) {
+        return false;
+    }
+    let found = registry::find(runtime).map(Address::of);
+    let is_out = has_gone(found, dead_objects::is_nobody);
     if is_out {
+        GONE_HELD.fetch_add(found.is_some().into(), Relaxed);
         GONE_OUT.fetch_add(1, Relaxed);
         GONE_LAST.store(key, Relaxed);
         GONE_IN.set([0; NAME]);
@@ -1356,6 +1374,7 @@ pub(super) fn now_fields(row: &mut Row<'_>) {
     let kind = GONE_IN.get();
     let letters = kind.iter().take_while(|&&letter| letter != 0).count();
     row.append_chars(if letters == 0 { b"-" } else { &kind[..letters] });
+    row.u64("sown_or_gone_held", GONE_HELD.load(Relaxed));
 }
 
 /// The part of the PERF_FRESH row: STEP:SHIP:NUMBER of the last orders that had ended here before their owner named them, the

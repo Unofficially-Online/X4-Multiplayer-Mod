@@ -142,6 +142,7 @@ static void test_park_native_image(const char *path) {
     park_pins_checked = 0;
     test_minimize_native_image();
     test_picture_native_image();
+    test_picture_make_image();
     test_framegen_native_image();
     test_held_sound_native_image();
     test_call_open_native_image();

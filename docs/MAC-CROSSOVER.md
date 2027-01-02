@@ -84,6 +84,9 @@ Windows players need the **same X4 Online version**. The lobby refuses other ver
   A desync between a Mac and a Windows PC is still the most important thing to report.
 - **"Play in Steam" + Multiplayer menu:** may work, because Steam, X4 and the helper share one bottle. It is
   untested. Use the Desktop "X4 Online" instead.
+- **The whole screen in one colour:** with MoltenVK 1.4.1 the screen can turn into one colour, with only the mouse cursor on
+  top, after you leave X4 in full screen. Quit X4 completely and start it again, and set its display mode to a borderless
+  window. MoltenVK 1.4.2 has the mend (untested by us).
 - **Only one X4 per Mac.** "X4 Online (second window)" is not for Macs.
 - **Direct hosting / firewall:** there is no Windows Firewall in a bottle. macOS may ask once whether "wine" may
   accept connections; allow it for direct hosting. Otherwise the game falls back to the relay by itself.
@@ -130,7 +133,7 @@ stand-in for the graphics driver, for programs it starts and no others. MoltenVK
 
 ## For developers
 
-- **Package:** `python tools/make_mac_package.py --msi X4-Online-<version>.msi --out dist`. It writes the zip
+- **Package:** `python tools/make_mac_package.py --msi X4-Online-<version>-windows.msi --out dist`. It writes the zip
   above, with the installer byte for byte and the scripts filled with its SHA-256 and the X4 builds
   (`x4_builds.py`).
 - **Launcher under Wine:** `src/lockstep/launcher/wineplat.py`. Under Wine (`ntdll.wine_get_version`), it

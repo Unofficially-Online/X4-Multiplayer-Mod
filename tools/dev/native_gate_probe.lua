@@ -16621,6 +16621,18 @@ function ticklog.sector_owner(tick)
   end
  end
  local owners=ticklog.sector_owners
+ -- How much this PC's line carries up, as its launcher measured it while X4 loaded (launcher/linetest.py): the library tells all
+ -- of it as the sharing begins, in step 600, and who carries little is dealt no sector that nobody is near
+ -- (engine/perf/sector_owner/slow_lines.rs). 0: not
+ -- known. Without a lobby X4's own environment has it, a test's.
+ if owners and tick>=400 and tick<500 and tick%10==0 and not ticklog.line_kbit and ticklog.lobby_state and gate.host_switch then
+  local state=ticklog.lobby_state()
+  if state then   -- (none: the launcher writes it this very moment; the next tenth step has it)
+   local kbit=tonumber(state.line_kbit) or 0
+   ticklog.line_kbit=kbit>=1 and kbit<1e9 and math.floor(kbit) or 0
+   ticklog.write('SECTOR_LINE kbit='..ticklog.line_kbit..' set='..tostring(gate.host_switch('X4MP_LINE_KBIT',string.format('%d',ticklog.line_kbit)))..' tick='..tick)
+  end
+ end
  if owners and owners.spread then
   local row,why=gate.own_snap(21,tick,owners.every..' '..owners.clients)
   assert(row,'a sector turn failed at '..tick..' '..tostring(why))
@@ -16701,8 +16713,15 @@ end
 -- unequal comparison does: from then on this PC's word of each step (step_report) has its slot in it, so it is no other
 -- PC's, also when all of them count the same loss. The relay's line, the notice and the host's Resync follow by themselves.
 -- A row says what was lost, and again when it is more (owners.lost_rows of them). X4MP_SECTOR_LOST=N: a test stops after N.
+-- When nothing is lost any more, the word is taken back: a way that was shut for very long is free again, and all that waited
+-- is done in the same step everywhere (pieces.rs, row 643). What X4 could not do never comes back, so that word stays.
 function ticklog.sector_lost(tick,owners)
  local lost=gate.own_snap(26,tick,'-')
+ if lost=='' and owners.lost then
+  ticklog.lost_word,owners.lost=nil,nil
+  ticklog.write('SECTOR_LOST over tick='..tick)
+  return
+ end
  if not lost or lost==owners.lost or not lost:find('^lost ') then return end
  if not owners.lost then ticklog.lost_word='SECTOR_LOST_1:'..tostring(cfg.slot) end
  owners.lost,owners.lost_rows=lost,(owners.lost_rows or 0)+1
@@ -17196,6 +17215,7 @@ local function mp_menu_read_lobby()
  end
  return nil
 end
+ticklog.lobby_state=mp_menu_read_lobby   -- (ticklog.sector_owner: what this PC's line carries)
 function mp_menu.mod_mismatch()
  if type(X4LAN_SYNCVIEW)=='table' and type(X4LAN_SYNCVIEW.mod_mismatch)=='string' and X4LAN_SYNCVIEW.mod_mismatch~='' then
   return X4LAN_SYNCVIEW.mod_mismatch

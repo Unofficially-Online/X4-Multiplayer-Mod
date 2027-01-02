@@ -128,7 +128,7 @@ future is not used, and the environment variable `X4MP_UPDATE_CHECK=0` turns the
 version. `python tools/mods_list.py FILE` checks a list before it goes there.
 
 If you make a mod and have changed it, or think that an entry is wrong, open an issue at
-https://github.com/Unofficially-Online/X4-Multiplayer-Mod/issues with the mod's Workshop number, its version and what was
+https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/issues with the mod's Workshop number, its version and what was
 changed. We play that version before the line goes.
 
 ## Joiner

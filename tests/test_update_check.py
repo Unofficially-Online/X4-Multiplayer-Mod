@@ -91,7 +91,7 @@ class VersionComparisonTests(unittest.TestCase):
                 'tag_name': 'v0.29.1',
                 'prerelease': False,
                 'draft': False,
-                'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1',
+                'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1',
             }
 
         snap = updatecheck.check_once('0.29.0', fetcher=fetcher, now=lambda: 1700000100)
@@ -101,18 +101,18 @@ class VersionComparisonTests(unittest.TestCase):
             'channel': 'stable',
             'status': 'update_available',
             'latest': '0.29.1',
-            'url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1',
+            'url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1',
             'checked_at': 1700000100,
         })
 
         # Even if a prerelease appears in payload, stable ignores it
         picked = updatecheck.pick_latest_release('0.28.18.1', [
             {'tag_name': 'v0.28.18.2-experimental', 'prerelease': True, 'draft': False,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.28.18.2-experimental'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.28.18.2-experimental'},
             {'tag_name': 'v0.28.18.1', 'prerelease': False, 'draft': False,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.28.18.1'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.28.18.1'},
             {'tag_name': 'v0.99.0', 'prerelease': False, 'draft': True,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.99.0'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.99.0'},
         ], channel='stable')
         self.assertEqual(picked[0], '0.28.18.1')
 
@@ -120,11 +120,11 @@ class VersionComparisonTests(unittest.TestCase):
         seen_urls = []
         releases = [
             {'tag_name': 'v0.29.0', 'prerelease': False, 'draft': False,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.0'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.0'},
             {'tag_name': 'v0.28.18.2-experimental', 'prerelease': True, 'draft': False,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.28.18.2-experimental'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.28.18.2-experimental'},
             {'tag_name': 'v0.30.0-draft', 'prerelease': True, 'draft': True,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.30.0-draft'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.30.0-draft'},
         ]
 
         def fetcher(url, timeout_s):
@@ -146,7 +146,7 @@ class VersionComparisonTests(unittest.TestCase):
         # Experimental sees newer Experimental
         releases_with_exp = releases + [
             {'tag_name': 'v0.29.0.2-experimental', 'prerelease': True, 'draft': False,
-             'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.0.2-experimental'},
+             'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.0.2-experimental'},
         ]
         snap3 = updatecheck.check_once('0.29.0.1-experimental', fetcher=lambda u, t: releases_with_exp, now=lambda: 1700000202)
         self.assertEqual(snap3['status'], 'update_available')
@@ -156,9 +156,12 @@ class VersionComparisonTests(unittest.TestCase):
 class SafetyAndOfflineTests(unittest.TestCase):
     def test_url_allowlist_validation(self):
         good = [
-            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases',
-            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1',
-            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/latest',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/latest',
+            # the repository's names until 1 January 2027
+            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.8',
+            'https://github.com/Unofficially-Online/X4-Online/releases',
         ]
         for url in good:
             self.assertEqual(updatecheck.validate_release_url(url), url)
@@ -166,14 +169,18 @@ class SafetyAndOfflineTests(unittest.TestCase):
         bad = [
             '',
             None,
-            'http://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases',
-            'https://evil.example/Unofficially-Online/X4-Multiplayer-Mod/releases',
+            'http://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases',
+            'https://evil.example/Unofficially-Online/Silvers-Multiplayer-Mod/releases',
+            'https://github.com/OtherOrg/Silvers-Multiplayer-Mod/releases',
             'https://github.com/OtherOrg/X4-Multiplayer-Mod/releases',
+            'https://github.com/Unofficially-Online/Another-Mod/releases',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod-2/releases',
             'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/../../Other/Repo',
-            'https://user@github.com/Unofficially-Online/X4-Multiplayer-Mod/releases',
-            'https://github.com:8443/Unofficially-Online/X4-Multiplayer-Mod/releases',
-            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases\\evil',
-            'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases\nhttps://evil.example',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/../../Other/Repo',
+            'https://user@github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases',
+            'https://github.com:8443/Unofficially-Online/Silvers-Multiplayer-Mod/releases',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases\\evil',
+            'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases\nhttps://evil.example',
             'javascript:alert(1)',
             'file:///C:/Windows/System32/calc.exe',
         ]
@@ -195,7 +202,7 @@ class SafetyAndOfflineTests(unittest.TestCase):
         opened = []
         self.assertFalse(updatecheck.open_release_url('https://evil.example/bad', opener=opened.append))
         self.assertEqual(opened, [])
-        safe = 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1'
+        safe = 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1'
         self.assertTrue(updatecheck.open_release_url(safe, opener=opened.append))
         self.assertEqual(opened, [safe])
 
@@ -249,7 +256,7 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
                 'tag_name': f'v0.29.{len(calls)}',
                 'prerelease': False,
                 'draft': False,
-                'html_url': f'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.{len(calls)}',
+                'html_url': f'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.{len(calls)}',
             }
 
         checker = updatecheck.UpdateChecker(
@@ -307,7 +314,7 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
                 'tag_name': 'v0.29.1',
                 'prerelease': False,
                 'draft': False,
-                'html_url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1',
+                'html_url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1',
             }
 
         class FakeBackend:
@@ -334,7 +341,7 @@ class BackgroundCachingAndFlowTests(unittest.TestCase):
             self.assertEqual(uc['channel'], 'stable')
             self.assertEqual(uc['status'], 'update_available')
             self.assertEqual(uc['latest'], '0.29.1')
-            self.assertEqual(uc['url'], 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1')
+            self.assertEqual(uc['url'], 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1')
 
             # Serializes to valid Lua state table readable by native_gate_lobby.lua
             lua_text = launcher_lobby.state_text(stamp, phase, lines, **fields)
@@ -391,7 +398,7 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
     def test_up_to_date_state_header_card_green_badge(self):
         lua, g = self.start()
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'up_to_date', 'latest': '0.29.0',
-              'url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.0', 'checked_at': 1700000000}
+              'url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.0', 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
         self.clean(g)
         texts = drawn.texts(1)
@@ -402,7 +409,7 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
 
     def test_update_available_header_card_and_download_button(self):
         lua, g = self.start()
-        url = 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1'
+        url = 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1'
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'update_available', 'latest': '0.29.1',
               'url': url, 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
@@ -418,7 +425,7 @@ class NativeLobbyVersionHeaderCardTests(view_tests.Views):
 
     def test_experimental_channel_formatting(self):
         lua, g = self.start()
-        url = 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1'
+        url = 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1'
         uc = {'current': '0.29.0.1-experimental', 'channel': 'experimental', 'status': 'update_available',
               'latest': '0.29.1', 'url': url, 'checked_at': 1700000000}
         drawn = self.show(lua, g, self._state(uc))
@@ -466,7 +473,7 @@ class FallbackRowsUpdateTests(page_tests.Page):
     def test_fallback_rows_show_update_and_check_buttons(self):
         lua, g = self.start()
         uc = {'current': '0.29.0', 'channel': 'stable', 'status': 'update_available', 'latest': '0.29.1',
-              'url': 'https://github.com/Unofficially-Online/X4-Multiplayer-Mod/releases/tag/v0.29.1', 'checked_at': 1700000000}
+              'url': 'https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod/releases/tag/v0.29.1', 'checked_at': 1700000000}
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', ['Ready.'], update_check=uc) + ' end)()')
         self.open(g)
         row = self.row(g, 'x4lan_lobby_update')

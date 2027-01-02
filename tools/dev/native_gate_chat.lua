@@ -2237,11 +2237,23 @@ function M.note_front(kind)
 end
 -- The picture wait's row (presentation/render/picture_wait.h, gate.picture_wait_status): once when the game runs, whenever the
 -- desktop begins to hold pictures back or lets them flow again, and once a minute meanwhile; at most PICTURE_ROWS a game.
+-- Its second answer: the rows on whether the picture fits the window (picture_fit.h), each with its own step; X4's brightness
+-- value stands behind each.
 M.PICTURE_ROWS=200
+function M.note_picture_fit(rows)
+ if type(rows)~='string' then return end
+ local gamma
+ if type(GetGammaOption)=='function' then local ok,v=pcall(GetGammaOption);gamma=ok and tonumber(v) or nil end
+ for row in rows:gmatch('[^\n]+') do
+  M.picture_fits=(M.picture_fits or 0)+1
+  if M.picture_fits<=M.PICTURE_ROWS then log('PICTURE_FIT '..row..' gamma='..(gamma and ('%.2f'):format(gamma) or '-')) end
+ end
+end
 function M.note_pictures()
  local g=M.gate
  if not g or type(g.picture_wait_status)~='function' then return end
- local ok,row=pcall(g.picture_wait_status)
+ local ok,row,fit=pcall(g.picture_wait_status)
+ if ok then M.note_picture_fit(fit) end
  if not ok or type(row)~='string' then return end
  local mark=(row:match('state=%S+') or '')..row:match(' held=%d+')..row:match(' holds=%d+')..row:match(' quiets=%d+')..row:match(' takes=%d+')
  local held=not mark:find(' held=0',1,true) or not row:find(' gap_ms=0',1,true)

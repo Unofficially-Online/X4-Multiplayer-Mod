@@ -120,3 +120,20 @@ in ms (mean, 95 of 100, longest), over six runs:
 
 The longest single wait is still longer on a slow line. A line whose delay trembles by 30 ms each way counts as full most of
 the time, before and now (5 to 7 turns): the relay cannot tell the two apart within a second.
+
+## 2027-01-01: what our packer leaves goes in short codes
+The pieces of sectors are most of what a player sends in a busy game. Our packer (perf/sector_owner/pack.rs) names what stood
+there before, but each byte it leaves still went with eight bits. Behind it a second stage of our own
+(perf/sector_owner/squeeze.rs) gives a byte that comes often a short code and a rare one a long one (Huffman's codes), for eight
+kinds of bytes: the steps, the counts that go on, the first byte of how far back and its others, and the new bytes by their
+place in the piece, counted in fours. A kind has codes of its own only where they save more than the table of their lengths costs.
+Nothing changes for the relay: it keeps and sends these bytes without reading them. A piece's first byte says in which form it
+comes (1: as the packer left it, 2: in codes), so a PC of another version reads nothing wrong: it says that it could not
+(sown_pc_unread, goal 0). In codes a piece carries a sum of what the packer left; whatever else comes out is refused.
+Measured with made-up sectors only (keys, places, speeds, times; much noise): 133,067 bytes behind the packer go as 115,197, and
+12,492 as 10,793; 0.25 ms to pack and 0.20 ms to unpack 100 KB, with a game on the same PC. Real sectors repeat more: zlib made
+55,932 of the 98,295 bytes our packer leaves of one. What this stage makes of them is to be read in a game: sown_pc_packed are
+the bytes before it, sown_pc_coded those that went, sown_pc_plain the pieces that went as they were.
+Before a piece goes in codes the PC that sends it reads it once itself: if it does not come out as it was, it goes without them
+(sown_pc_miscoded, goal 0). A piece nobody can read would be missed on every other PC at once.
+X4MP_PIECE_CODES=0 at the host: no piece goes in codes, and every PC still reads both.

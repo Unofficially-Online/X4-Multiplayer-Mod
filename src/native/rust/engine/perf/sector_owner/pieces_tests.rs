@@ -7,10 +7,11 @@ use std::vec::Vec;
 use super::leave::{BYTES, Leaving};
 use super::pack::unpack;
 use super::pieces::{
-    Piece, Writing, digest, go_out, has_no_way, has_one, left_behind, mean, room, sectors_wait, ships_wait,
-    steps_shut, with_room,
+    Piece, SHUT_STEPS, Writing, comes_out, digest, go_out, has_no_way, has_one, is_shut_for_good,
+    left_behind, may_be_behind, mean, names_none, room, sectors_wait, ships_wait, steps_shut, with_room,
 };
 use super::records;
+use super::squeeze::{CODED, PLAIN, Tables, opened};
 
 /// `bytes` at the beginning of the room; None when they have none.
 fn put(room: &mut [u8], bytes: &[u8]) -> Option<usize> {
@@ -74,12 +75,30 @@ fn a_way_is_shut_only_when_nothing_goes() {
     assert_eq!(steps, [1, 2, 0, 1, 2, 3]);
 }
 
+/// A piece somebody confirms late is none that is lost, and when it has come the game is in step again (row 643: 1,509 steps).
+#[test]
+fn what_comes_late_is_not_lost() {
+    let waits = |steps: u64| (0..steps).fold(0, |before, _| steps_shut(before, true));
+    for late in [900, 934, 1_509, SHUT_STEPS - 1] {
+        assert!(!is_shut_for_good(waits(late)), "{late}");
+    }
+    assert!(is_shut_for_good(waits(SHUT_STEPS)) && is_shut_for_good(waits(SHUT_STEPS + 1)));
+    assert!(!is_shut_for_good(steps_shut(waits(SHUT_STEPS + 1), false)));
+}
+
 /// Who plays alone has no lane and misses none; with somebody else there it must be.
 #[test]
 fn nobody_misses_a_way_to_nobody() {
     assert!(!has_no_way(-1, false));
     assert!(has_no_way(-1, true));
     assert!(!has_no_way(0, true));
+}
+
+/// Nobody has room for endless pieces whose names wait: with 96 of them a PC begins no new one. 0 is the red game.
+#[test]
+fn only_so_many_pieces_wait_for_their_names() {
+    assert_eq!([None, Some(1), Some(0)].map(may_be_behind), [96, 96, u64::MAX]);
+    assert!(names_none(records::NEWS[0], &[0; 8]) && !names_none(records::TURN, &[7; 8]));
 }
 
 /// A sector waits behind what fills the line, 64 KB on a line nobody knows, and never behind more than a ship.
@@ -155,13 +174,21 @@ fn octrees_wait_for_their_piece() {
     );
 }
 
-/// What went out last, packed.
+/// What went out last, packed, in the form it goes in.
 static WENT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// Stands for C's: every piece goes.
 extern "C" fn goes(_: u32, _: u64, piece: *const u8, length: usize) -> i32 {
     *WENT.lock().unwrap() = x4::c::slice(piece, length).to_vec();
     1
+}
+
+/// The first byte of what went out last, and the piece it was.
+fn went(room: &mut [u8]) -> (u8, Option<usize>) {
+    let went = WENT.lock().unwrap();
+    let mut tables: Tables = [0; size_of::<Tables>() / size_of::<u16>()];
+    let mut codes = vec![0; 9_000];
+    (went[0], opened(&went, &mut tables, &mut codes).and_then(|packed| unpack(&[], packed, room)))
 }
 
 /// A PC tells what it lacks of a turn while it reads that turn in the room for a piece: what happened in the turn is heard
@@ -175,9 +202,20 @@ fn what_is_told_beside_a_piece_leaves_it_alone() {
     assert_eq!(read, turn);
     let [_, bytes, mark, tick, ..] = numbers.unwrap();
     assert_eq!((bytes, mark, tick), (64, digest(&keys), 7));
-    let mut came = [0u8; 100];
-    assert_eq!(unpack(&[], &WENT.lock().unwrap(), &mut came), Some(64));
+    let mut came = [0u8; 4_000];
+    assert_eq!(went(&mut came), (PLAIN, Some(64)));
     assert_eq!(came[..64], keys);
+    // One whose bytes have frequent ones among them goes in codes, and leaves the turn alone, too.
+    let many: [u8; 4_000] = core::array::from_fn(|at| (at * at * at >> 7) as u8 % 11);
+    let (_, bytes) = go_out(goes, 7, None, &many).unwrap();
+    assert_eq!((went(&mut came), WENT.lock().unwrap().len()), ((CODED, Some(4_000)), bytes));
+    assert!(came == many && bytes < 3_000, "{bytes}");
+    // What would not come out of its codes as it was is found out before it goes.
+    let sent = WENT.lock().unwrap().clone();
+    let (mut tables, mut codes): (Tables, _) = ([0; size_of::<Tables>() / size_of::<u16>()], vec![0; 9_000]);
+    let left = opened(&sent, &mut tables, &mut codes).unwrap();
+    assert!(comes_out(&sent, left) && !comes_out(&sent, &left[1..]) && !comes_out(&sent[1..], left));
+    assert_eq!(read, turn);
     // As it was done before, through the room, the keys lie where the turn is read.
     assert!(with_room(|room| put(room, &keys)).is_some());
     assert_eq!((room().as_ptr(), &room()[..64]), (read.as_ptr(), &keys[..]));

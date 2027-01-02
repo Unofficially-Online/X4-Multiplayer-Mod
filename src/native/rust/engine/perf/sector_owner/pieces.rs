@@ -8,10 +8,12 @@
 //! Between two sectors of one owner only the crossing goes, with who is aboard (`aboard`): the ship stays the owner's. Not so
 //! when it tows something: that crosses in the same step on every PC, so every PC must have it on the rope.
 //! A sector's turn (`turns`) goes the same way: a piece beside the messages, and a record that names it.
-//! A piece goes packed (`pack`), over the lane for big player data (session/own_snap/piece_lane.h) or, in a test on one
-//! PC, through a folder. Its record leaves this PC once every PC has the piece, so nobody ever waits for one, and what was
-//! told after it waits behind it. How long that takes says in which step the record comes, and that is one for all.
+//! A piece goes packed (`pack`), and that in short codes (`squeeze`), over the lane for big player data
+//! (session/own_snap/piece_lane.h) or, in a test on one PC, through a folder. Its record leaves this PC once every PC has the
+//! piece, so nobody ever waits for one, and what was told after it waits behind it. How long that takes says in which step the
+//! record comes, and that is one for all.
 //! Goal: what a sector sends out reaches the others in some steps, whoever works it out.
+use core::ffi::CStr;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use x4::c::{slice, slice_mut};
@@ -24,7 +26,7 @@ use super::values::Reader;
 use super::{
     aboard, absent, again, against, bases, bodies_along, borders, chased, equal, flies, hangs, known, level,
     local, meanwhile, mend, missed, onward, orders, pack, parts, pilot, region_things, resumes, saves,
-    spaces, standing, stepped, stores, trade, traffic, travel, turned, turns, waits, whereto,
+    spaces, squeeze, standing, stepped, stores, trade, traffic, travel, turned, turns, waits, whereto,
 };
 use crate::determinism::attention::view_points;
 use crate::perf::pipe_path;
@@ -51,8 +53,19 @@ const HURRIED_WAIT: i64 = 1 << 20;
 /// No part of a turn behind its first ones goes while so many bytes are on their way: a lane has room for 32 MB of all PCs
 /// (core/net/bulk_lane.h BLANE_STORE_MAX), and a piece without room is lost.
 const PARTS_WAIT: i64 = 4 << 20;
-/// After so many steps with no way for what this PC has to tell the game is out of step: half a minute.
-const SHUT_STEPS: u64 = 900;
+/// After so many steps with no way for what this PC has to tell the lane counts as not there, and the game is out of step: three
+/// minutes at 30 steps a second. What only comes late is not lost: every PC does it in the step its record names, whenever
+/// that is, so nothing parts by it. MEASURED (row 643, three rounds of players on 1 January 2027): with 900 a game was called
+/// out of step twice while the worlds were alike, for a piece some player far away confirmed after 934 and after 1,509 steps.
+pub(super) const SHUT_STEPS: u64 = 5_400;
+/// From here on a wait is counted as a long one (`sown_pc_late`).
+const LATE_STEPS: u64 = 900;
+/// While so many records that name a piece of this PC wait for a message it begins no new ones. All PCs have those pieces and
+/// must keep them till their names come, and a store has room for 1,024 of all PCs (core/net/bulk_lane.h BLANE_RECORDS): of
+/// seven others' each so many, and those on their way. A lane that goes never has as many: a message takes four of them.
+const BEHIND_MOST: u64 = 96;
+/// 0, the red game: it begins new ones all the same.
+const UNREAD_SWITCH: &CStr = c"X4MP_LANE_UNREAD";
 /// Where a piece's record has its bytes,
 pub(super) const BYTES_AT: usize = 1;
 /// and after which step it was written,
@@ -65,6 +78,11 @@ pub(super) const MORE: usize = 5;
 pub(super) const PART: usize = 6;
 /// and what a turn is packed behind, or that it is to be kept for that (`bases`); 0: neither.
 pub(super) const BASE: usize = 7;
+
+/// Off, on every PC alike: what `pack` left goes as it is. Who reads a piece sees which way it came by its first byte.
+const CODES_SWITCH: &CStr = c"X4MP_PIECE_CODES";
+/// See `CODES_SWITCH`.
+static HAS_CODES: Cell<bool> = Cell::new(true);
 
 /// The highest bit of a piece's number: no record names it. The others are made of what it is about (`post_named`).
 const NAMED: u64 = 1 << 63;
@@ -147,6 +165,13 @@ static DOORS: Cell<Option<Doors>> = Cell::new(None);
 static PIECE: [Cell<u64>; ROOM / 8] = [const { Cell::new(0) }; ROOM / 8];
 /// The same piece packed, as it goes and comes.
 static PACKED: [Cell<u64>; ROOM / 8] = [const { Cell::new(0) }; ROOM / 8];
+/// The same in codes as it goes, or out of them as it came (`squeeze`).
+static CODED: [Cell<u64>; ROOM / 8] = [const { Cell::new(0) }; ROOM / 8];
+/// The same out of its codes again, before it goes (`comes_out`).
+static PROOF: [Cell<u64>; ROOM / 8] = [const { Cell::new(0) }; ROOM / 8];
+/// See `squeeze::Tables`.
+static TABLES: [Cell<u16>; size_of::<squeeze::Tables>() / 2] =
+    [const { Cell::new(0) }; size_of::<squeeze::Tables>() / 2];
 /// See `pack::Heads`.
 static HEADS: [Cell<u32>; size_of::<pack::Heads>() / 4] =
     [const { Cell::new(0) }; size_of::<pack::Heads>() / 4];
@@ -165,9 +190,17 @@ static LONGEST: AtomicU64 = AtomicU64::new(0);
 static TURN_BYTES: AtomicU64 = AtomicU64::new(0);
 /// and of the one whose parts go now, so far.
 static TURN_SO_FAR: AtomicU64 = AtomicU64::new(0);
-/// Bytes that went for all pieces, packed.
+/// Bytes of all pieces, packed,
 static SENT_BYTES: AtomicU64 = AtomicU64::new(0);
-/// The longest time in microseconds one was packed.
+/// and those that went for them, in codes.
+static CODED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Pieces that went without, for they are hardly smaller so.
+static PLAIN: AtomicU64 = AtomicU64::new(0);
+/// Pieces that did not come out of their codes as they were, so they went without. Goal 0.
+static MISCODED: AtomicU64 = AtomicU64::new(0);
+/// Pieces that came and could not be unpacked. Goal 0: more say that another PC sends them in another form.
+static UNREAD: AtomicU64 = AtomicU64::new(0);
+/// The longest time in microseconds one was packed, and put into codes.
 static PACK_US: AtomicU64 = AtomicU64::new(0);
 /// Steps a ship waited because a record about it was on its way,
 static BUSY: AtomicU64 = AtomicU64::new(0);
@@ -177,10 +210,20 @@ static FULL: AtomicU64 = AtomicU64::new(0);
 static SECTORS_FULL: AtomicU64 = AtomicU64::new(0);
 /// Steps since something of this PC went, while something waits,
 static SHUT: AtomicU64 = AtomicU64::new(0);
-/// and at most.
+/// at most,
 static SHUT_MAX: AtomicU64 = AtomicU64::new(0);
+/// and how often for `LATE_STEPS`: before row 643 each of them put the game out of step.
+static LATE: AtomicU64 = AtomicU64::new(0);
 /// Pieces that did not go, did not come or were none. More than 0: out of step.
 static LOST: AtomicU64 = AtomicU64::new(0);
+/// Records of this PC that wait and name a piece,
+static BEHIND: AtomicU64 = AtomicU64::new(0);
+/// at most,
+static BEHIND_MAX: AtomicU64 = AtomicU64::new(0);
+/// and so many there may be: `BEHIND_MOST`.
+static BEHIND_MAY: AtomicU64 = AtomicU64::new(BEHIND_MOST);
+/// So often something asked for a way and had none because of them.
+static BEHIND_FULL: AtomicU64 = AtomicU64::new(0);
 /// They (`told_whole`): each PC's own.
 static WHOLE: AtomicU64 = AtomicU64::new(0);
 /// Objects of a piece that are not here, or otherwise.
@@ -307,15 +350,48 @@ fn packed_room() -> &'static mut [u8] {
     slice_mut(PACKED.as_ptr().cast::<u8>().cast_mut(), ROOM)
 }
 
-/// `piece` packed, behind `base` if there is one; None: it has no room.
+/// The room for one in codes, or for a packed one that came in them.
+fn coded_room() -> &'static mut [u8] {
+    slice_mut(CODED.as_ptr().cast::<u8>().cast_mut(), ROOM)
+}
+
+/// At the session's arm: whether pieces go in codes.
+pub(super) fn begins() {
+    HAS_CODES.set(turns::number(CODES_SWITCH) != Some(0));
+}
+
+/// `piece` packed, behind `base` if there is one, as it goes; None: it has no room.
 fn packed(base: Option<pack::Base<'_>>, piece: &[u8]) -> Option<&'static [u8]> {
     let from = os::performance_counter();
     let heads = slice_mut(HEADS.as_ptr().cast::<u32>().cast_mut(), HEADS.len()).first_chunk_mut()?;
-    let bytes = pack::pack(base, piece, heads, packed_room())?;
+    let bytes = pack::pack(base, piece, heads, packed_room().get_mut(1..)?)?;
+    let mut sent = squeeze::sent(packed_room().get_mut(..=bytes)?, coded_room(), HAS_CODES.get())?;
+    if sent.first() == Some(&squeeze::CODED) && !comes_out(sent, packed_room().get(1..=bytes)?) {
+        MISCODED.fetch_add(1, Relaxed);
+        sent = squeeze::sent(packed_room().get_mut(..=bytes)?, coded_room(), false)?;
+    }
     PACK_US.fetch_max(us_since(from), Relaxed);
     SENT_BYTES.fetch_add(bytes as u64, Relaxed);
-    let packed: &[u8] = packed_room();
-    packed.get(..bytes)
+    CODED_BYTES.fetch_add(sent.len() as u64, Relaxed);
+    PLAIN.fetch_add((sent.first() == Some(&squeeze::PLAIN)).into(), Relaxed);
+    Some(sent)
+}
+
+/// Where codes are looked up.
+fn tables() -> Option<&'static mut squeeze::Tables> {
+    slice_mut(TABLES.as_ptr().cast::<u16>().cast_mut(), TABLES.len()).first_chunk_mut()
+}
+
+/// `sent`, in codes, comes out of them as `packed`. Asked before it goes: one that nobody can read would be missed on every
+/// other PC at once.
+pub(super) fn comes_out(sent: &[u8], packed: &[u8]) -> bool {
+    let proof = slice_mut(PROOF.as_ptr().cast::<u8>().cast_mut(), ROOM);
+    tables().and_then(|tables| squeeze::opened(sent, tables, proof)).is_some_and(|came| came == packed)
+}
+
+/// The piece that came as `sent`, packed behind `base`, into the room for a piece; its bytes, None: it is no such form.
+fn unpacked(base: &[u8], sent: &[u8]) -> Option<usize> {
+    pack::unpack(base, squeeze::opened(sent, tables()?, coded_room())?, room())
 }
 
 /// For a test that weighs the parts of a piece: what `bytes` come to when they are packed alone; as they are without room.
@@ -349,17 +425,21 @@ pub(super) const fn has_one(kind: u8) -> bool {
     )
 }
 
-/// The record leaves this PC: every PC has the piece it names, or it names none.
-pub(super) fn is_held(kind: u8, numbers: &Numbers) -> bool {
-    let names_none = match kind {
+/// The record names no piece.
+pub(super) fn names_none(kind: u8, numbers: &Numbers) -> bool {
+    match kind {
         records::AGAIN | records::QUICK => numbers[BYTES_AT] == 0,
         records::EQUAL => equal::is_mark(numbers),
         records::MEND => mend::names_none(numbers),
         records::SAVED => saves::names_none(numbers),
         records::SUMS => absent::is_bare(numbers),
         kind => !has_one(kind),
-    };
-    if names_none {
+    }
+}
+
+/// The record leaves this PC: every PC has the piece it names, or it names none.
+pub(super) fn is_held(kind: u8, numbers: &Numbers) -> bool {
+    if names_none(kind, numbers) {
         return true;
     }
     let held = DOORS.get().map_or(-1, |doors| (doors.held)(numbers[0]));
@@ -369,9 +449,9 @@ pub(super) fn is_held(kind: u8, numbers: &Numbers) -> bool {
     held > 0
 }
 
-/// After this PC's message of every step: its records `wait` for a piece, or no piece can go at all. When that lasts, the
-/// lane is not there or somebody never got the piece: the game is out of step, and everybody hears so. And the line hears
-/// whether a player waits for what goes over it.
+/// After this PC's message of every step: its records `wait` for a piece, or no piece can go at all. When that lasts for
+/// `SHUT_STEPS`, the lane is not there or somebody never got the piece: the game is out of step, and everybody hears so, until
+/// the piece has come after all (`lost`). And the line hears whether a player waits for what goes over it.
 pub(super) fn count_shut(wait: bool) {
     if let Some(doors) = DOORS.get() {
         (doors.hurry)(travel::is_quick_now().into());
@@ -381,9 +461,15 @@ pub(super) fn count_shut(wait: bool) {
     let steps = steps_shut(SHUT.load(Relaxed), wait || has_no_way(on_way, travel::others_are_there()));
     SHUT.store(steps, Relaxed);
     SHUT_MAX.fetch_max(steps, Relaxed);
-    if steps == SHUT_STEPS {
-        LOST.fetch_add(1, Relaxed);
+    if steps == LATE_STEPS {
+        LATE.fetch_add(1, Relaxed);
     }
+}
+
+/// After this PC's message of every step: `many` of the records that wait name a piece.
+pub(super) fn count_behind(many: u64) {
+    BEHIND.store(many, Relaxed);
+    BEHIND_MAX.fetch_max(many, Relaxed);
 }
 
 /// No piece can go: `on_way` is what the lane says. While nobody else plays there is no lane and nobody to tell, and that is no
@@ -398,8 +484,17 @@ pub(super) const fn steps_shut(before: u64, shut: bool) -> u64 {
     if shut { before + 1 } else { 0 }
 }
 
-/// Fewer than `most` bytes are on their way, so that another piece may go.
+/// After so many `steps` in a row it is out of step; the first one in which something goes takes that back.
+pub(super) const fn is_shut_for_good(steps: u64) -> bool {
+    steps >= SHUT_STEPS
+}
+
+/// Fewer than `most` bytes are on their way and not too many pieces wait for their names, so that another may go.
 fn has_way(most: i64) -> bool {
+    if BEHIND.load(Relaxed) >= BEHIND_MAY.load(Relaxed) {
+        BEHIND_FULL.fetch_add(1, Relaxed);
+        return false;
+    }
     DOORS.get().is_some_and(|doors| (0..most).contains(&(doors.on_way)()))
 }
 
@@ -492,9 +587,15 @@ fn runtime(object: Address) -> u64 {
 
 /// Another session begins.
 pub(super) fn forget() {
-    for own in [&LOST, &SHUT, &TURN_BYTES, &TURN_SO_FAR, &TOGETHER_US] {
+    for own in [&LOST, &SHUT, &TURN_BYTES, &TURN_SO_FAR, &TOGETHER_US, &BEHIND] {
         own.store(0, Relaxed);
     }
+    BEHIND_MAY.store(may_be_behind(turns::number(UNREAD_SWITCH)), Relaxed);
+}
+
+/// So many pieces may wait for their names, by what the switch says.
+pub(super) const fn may_be_behind(said: Option<u64>) -> u64 {
+    if matches!(said, Some(0)) { u64::MAX } else { BEHIND_MOST }
 }
 
 /// Ships that were told whole though the two sectors had one owner when they asked to go.
@@ -502,9 +603,9 @@ pub(super) fn told_whole() -> u64 {
     WHOLE.load(Relaxed)
 }
 
-/// Pieces that did not go or come. More than 0: out of step.
+/// Pieces that did not go or come, and one more while the way is shut for good. More than 0: out of step.
 pub(super) fn lost() -> u64 {
-    LOST.load(Relaxed)
+    LOST.load(Relaxed) + u64::from(is_shut_for_good(SHUT.load(Relaxed)))
 }
 
 /// The runtime IDs of `ship` and all in it, until the next time somebody asks; None: X4 keeps them otherwise, or they are too many.
@@ -762,9 +863,10 @@ pub(super) fn post_named(name: u64, write: impl FnOnce(&mut [u8]) -> Option<usiz
 pub(super) fn named(slot: u32, name: u64) -> Option<&'static [u8]> {
     let packed = packed_room();
     let found = (DOORS.get()?.find)(slot, NAMED | name, packed.as_mut_ptr(), packed.len());
-    let bytes = pack::unpack(&[], packed.get(..usize::try_from(found).ok()?)?, room())?;
+    let bytes = unpacked(&[], packed.get(..usize::try_from(found).ok()?)?);
+    UNREAD.fetch_add(bytes.is_none().into(), Relaxed);
     let piece: &[u8] = room();
-    piece.get(..bytes)
+    piece.get(..bytes?)
 }
 
 /// Something small may go beside the turns.
@@ -1115,13 +1217,18 @@ pub(super) fn tell(tick: u64) {
 /// The piece `number` of `slot` with these bytes; None: it did not come.
 fn wait_for(doors: &Doors, slot: u32, base: &[u8], [number, bytes, mark]: [u64; 3]) -> Option<&'static [u8]> {
     let from = os::performance_counter();
+    let mut is_read = true;
     loop {
         let packed = packed_room();
         let found = (doors.find)(slot, number, packed.as_mut_ptr(), packed.len());
         let packed = usize::try_from(found).ok().and_then(|found| packed.get(..found));
         // One of the same name from a session before may lie there still.
-        let long =
-            packed.and_then(|packed| pack::unpack(base, packed, room())).filter(|&long| long as u64 == bytes);
+        let long = packed.map(|packed| unpacked(base, packed));
+        if long == Some(None) && is_read {
+            is_read = false; // it counts once, however often it is looked at
+            UNREAD.fetch_add(1, Relaxed);
+        }
+        let long = long.flatten().filter(|&long| long as u64 == bytes);
         let room: &'static [u8] = room();
         let own = long.map(|long| &room[..long]).filter(|piece| digest(piece) == mark);
         let waited = us_since(from);
@@ -1243,6 +1350,12 @@ pub(super) fn unlike_fields(row: &mut Row<'_>) {
     }
 }
 
+/// The part of the `PERF_NOW` row: in which form pieces went and came. The row of `fields` is full.
+pub(super) fn now_fields(row: &mut Row<'_>) {
+    row.u64("sown_pc_coded", CODED_BYTES.load(Relaxed)).u64("sown_pc_plain", PLAIN.load(Relaxed));
+    row.u64("sown_pc_miscoded", MISCODED.load(Relaxed)).u64("sown_pc_unread", UNREAD.load(Relaxed));
+}
+
 /// The part of the BACKGROUND row.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_pc_sent", SENT.load(Relaxed));
@@ -1254,8 +1367,11 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_pc_full", FULL.load(Relaxed));
     row.u64("sown_tu_full", SECTORS_FULL.load(Relaxed));
     row.u64("sown_tu_each", TURN_BYTES.load(Relaxed));
-    row.u64("sown_pc_shut_max", SHUT_MAX.load(Relaxed));
+    row.u64("sown_pc_shut", SHUT.load(Relaxed)).u64("sown_pc_shut_max", SHUT_MAX.load(Relaxed));
+    row.u64("sown_pc_late", LATE.load(Relaxed));
     row.u64("sown_pc_lost", LOST.load(Relaxed));
+    row.u64("sown_pc_behind_max", BEHIND_MAX.load(Relaxed));
+    row.u64("sown_pc_behind_full", BEHIND_FULL.load(Relaxed));
     row.u64("sown_pc_apart", APART.load(Relaxed));
     row.u64("sown_pc_delay", DELAY_MAX.load(Relaxed));
     row.u64("sown_pc_write_us", WRITE_US.load(Relaxed));

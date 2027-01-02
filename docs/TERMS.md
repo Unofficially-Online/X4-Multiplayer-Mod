@@ -2,7 +2,7 @@
 
 *Last updated: December 19, 2026*
 
-By downloading, installing, or using X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) or its optional Discord/Steam Rich Presence integrations, you agree to the following terms:
+By downloading, installing, or using X4 Online (`Unofficially-Online/Silvers-Multiplayer-Mod`) or its optional Discord/Steam Rich Presence integrations, you agree to the following terms:
 
 ## 1. Unofficial Community Project
 - X4 Online is an independent, community-developed modification and is **not** affiliated with, endorsed by, or supported by Egosoft GmbH, Valve Corporation, or Discord Inc.
@@ -19,4 +19,4 @@ By downloading, installing, or using X4 Online (`Unofficially-Online/X4-Multipla
 ## 4. Open-Source License & Changes
 - Source code contributions and usage remain subject to the license and rules documented in the project repository.
 - These terms may be updated as the project evolves; the latest version is always published at:
-  https://github.com/Unofficially-Online/X4-Multiplayer-Mod
+  https://github.com/Unofficially-Online/Silvers-Multiplayer-Mod

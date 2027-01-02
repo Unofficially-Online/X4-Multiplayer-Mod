@@ -731,7 +731,7 @@ inputs; runs the kit, installer, helper and digest tool tests on Python 3.12; bu
 0.15.2 (compile only, as `ci.yml`); checks the DLL against the tested one (`tools/dev/dll_code_digest.py --expect`)
 and stops when it differs; makes the kit with the master URL of the repository variable `X4MP_MASTER` (absent: no
 `master.json`, LAN and codes through `--master` only) and python.org's pinned embeddable Python, verifies it, and makes
-`X4-Online-<version>.msi` with `--version` (Python 3.12 on Windows: `msilib`). The run's summary gives the installer's
+`X4-Online-<version>-windows.msi` with `--version` (Python 3.12 on Windows: `msilib`). The run's summary gives the installer's
 SHA-256, the release id, the DLL's SHA-256 and its digest without the build stamp, and whether the code was checked.
 The installer (with `SHA256SUMS.txt` and `X4-Online-repair.ps1`) and the kit are the run's artifacts. With
 `draft_release` a second job, the only one with write access (the run's own token, repository contents), makes a
@@ -762,9 +762,9 @@ publishes a release. No secrets.
 
 **Version numbers (30 Nov).** Releases are numbered `0.<release line>.<patch>`: the release line rk22 is 0.22.0, rk23
 0.23.0, a fix release of it 0.23.1. The installer takes the number (`make_playtest_msi.py --kit KIT --out
-X4-Online-0.23.0.msi --version 0.23.0`): it is the product version Windows shows in Apps, and the comment reads
+X4-Online-0.23.0-windows.msi --version 0.23.0`): it is the product version Windows shows in Apps, and the comment reads
 "X4 Online 0.23.0, release <commit>-<gate>". The GitHub release is made by hand with `gh release create v0.23.0
-X4-Online-0.23.0.msi --target <the full commit hash on main> --title "X4 Online 0.23.0"` and the release notes, or
+X4-Online-0.23.0-windows.msi --target <the full commit hash on main> --title "X4 Online 0.23.0"` and the release notes, or
 published from the release workflow's draft.
 Every X4 Online installer has the same upgrade code and an Upgrade row without an upper version, so a new one removes
 whatever X4 Online is installed first (also one with an older build-time version such as 26.11.x), for the current
@@ -2720,7 +2720,8 @@ relay runs (direct, LAN) reads its `desync-status.json` for the desync line.
 kind `crash`, `desync`, `stop`, `error` or `ended` from the result; `crash` needs a crash note that tells of one: an X4
 exit other than 0, or a line other than `CRASH_FIRST_CHANCE*`, which X4 or a guarded gate read may have handled, and the step watch's `STEP_HANG*`) and after a failed host or join (at most one in 10
 minutes), the same bundle without the chat is made into `.local/reports/queue/` at the lowest thread priority. A
-sender sends the queue when nobody plays on this PC (this flow's session, or the Steam helper's mirrored lobby), every
+sender sends the queue when nobody plays on this PC (this flow's session, that of the program's newest round, or, for the
+helper, its mirrored lobby or any living launcher of this X4 Online: that one sends then, on its page), every
 5 minutes and at once after a game (the desync report's parts alone go while the game runs, throttled: below); a report
 the master does not take waits 5 min, 15 min, 1 h, then 4 h between
 tries, and one older than 7 days is dropped. A file being sent is renamed `.sending`, so the helper and a lobby on the
@@ -2771,7 +2772,7 @@ the page and the chat ask for Send report as before).
   (at most 7 minutes): those records and the log around the first of them (`follows`: part 1's code). The census keeps
   only its last 8 captures, so a game that runs on for minutes after a split would have lost them by its end. Each part
   is at most 8 MB (about 1.5 MB in practice) and goes through the queue: made at the lowest thread priority, uploaded at
-  128 KB/s at most (`masterclient.Throttled`), tried once more after 45 s, else sent after the game like any auto report.
+  24 KB/s at most (`masterclient.Throttled`; since 0.29.9.6: a far player's line of 1 Mbit/s carries the game as well), tried once more after 45 s, else sent after the game like any auto report.
 - *Shown to the players.* State field `trouble = {kind = 'desync', tick, report = 'sending'|'sent'|'later', code}`; the
   chat writes one line once the code is known: "Out of sync at step 5891 - a report was sent (code R-7KQ2). Tell us this
   code." (`later`: "a report was made; it is sent after the game"; still sending after 90 s: without the code). The
@@ -2789,7 +2790,8 @@ the page and the chat ask for Send report as before).
 - *No duplicates.* The game-end report is sent as before, with `follows` (the parts' codes) and without the census
   records and the log window the parts took (`Sources.census_skip`, `window_sent`); a game that ends before part 1 is
   made sends only the game-end report, which then has the census around the step and the log window
-  (`engine-output-desync.log`). One report per player per desync and game: part 1, part 2 when the census after it came,
+  (`engine-output-desync.log`). Since 0.29.9.6 part 2 is made without the whole log and waits in the queue for the game's end
+  (`Flow.DESYNC_PART2_IN_GAME`), whose report has the whole log. Before: one report per player per desync and game: part 1, part 2 when the census after it came,
   and the game's end.
 - *The analyst gets both sides.* Every part carries the game id; `fetch_reports.py game <id>` fetches them all, puts each
   slot's census records together (`.local/reports/game-<id>/slot<k>/`) and runs `census_record_diff` slot against slot:
@@ -2845,7 +2847,7 @@ whose launcher died or who just quit sent nothing. Now the launcher sends what i
   its bytes (`runs/<run>.<6 digits of the log's sha>.<from>-<to>/client<k>/engine-output.log.xz`). The same `Scrubber` for
   every piece, with the names and addresses the pieces before it taught; a row X4 still writes waits for the next piece, so
   no word is cut in two.
-- *Never felt.* A launcher thread at the lowest priority, 128 KB/s at most (`LOG_RATE`), never within 20 s of an autosave's row.
+- *Never felt.* A launcher thread at the lowest priority, 24 KB/s at most (`savereport.RATE`), never within 20 s of an autosave's row.
   Before every block it asks (`Gate`): a resync, a join, a save or a join's files on their way (`savereport.upload()`), or a line
   whose delay grew (`LineWatch`: the lobby server's UDP echo every 2 s; more than 30 ms and a third over its rest value)
   hold it; held for 2 minutes in all it is given up.
@@ -2933,7 +2935,7 @@ the game's host by itself (`hostreports.py`); the host keeps everyone's side of 
 name, PC name, public and LAN addresses, Steam ids, e-mail addresses, tokens, codes, players' names and the chat are
 taken out before it leaves): at a
 desync part 1 of the desync report (`collect_desync`: the census records around the step, the X4 log's rows around it,
-the relay's and the launcher's small files; 1-3.5 MB, at most 8 MB), sent at once at 128 KB/s while the game runs; at
+the relay's and the launcher's small files; 1-3.5 MB, at most 8 MB), sent at once at 24 KB/s while the game runs; at
 a player's own stop or crash, a failed start and the game's end the game-end report's zip (`collect`, at most 20 MB)
 plus the X4 log's gate rows (`*.rows.log.xz`: the status, desync, stop and timing rows, xz, at most 16 MB), sent once
 that player plays no more, at 512 KB/s. Every record has `machine.json` (CPU, cores, memory, GPU, X4 build, DLCs, the

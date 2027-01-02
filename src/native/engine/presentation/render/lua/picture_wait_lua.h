@@ -24,7 +24,7 @@ static int lua_left_window_early(lua_State *L) {
     return 1;
 }
 /* gate.picture_wait_status(): the module's row, and behind it how often the window was left already when the cure for that went
- * in (minimize.h). */
+ * in (minimize.h). A second answer when rows of the picture's fit wait (picture_fit.h): those, one a line, each given once. */
 static int lua_picture_wait_status(lua_State *L) {
     char out[1100];
     int n = picture_status(out, 1024);
@@ -36,5 +36,13 @@ static int lua_picture_wait_status(lua_State *L) {
     } else {
         p_lua_pushnil(L);
     }
-    return 1;
+    char fit[PICTURE_FIT_KEPT * PICTURE_FIT_ROW];
+    if (!picture_fit.started) { /* later only from X4's own asking: there its card and its window are sure to be there */
+        picture_fit_look((int64_t)(picture_us() / 1000));
+    }
+    const int rows = picture_fit_take(fit, sizeof(fit));
+    if (rows) {
+        p_lua_pushlstring(L, fit, (size_t)rows);
+    }
+    return rows ? 2 : 1;
 }

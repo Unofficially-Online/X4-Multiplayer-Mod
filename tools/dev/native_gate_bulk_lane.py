@@ -37,6 +37,8 @@ A present slot: one the barrier still has (active()) and whose report address it
 slot said NGBLHI from its report address; a session with a client that never says it (an older gate) never turns it on, and its
 batches go as in-input parts as before."""
 import hashlib
+import os
+import struct
 
 CHUNK = 512                    # record bytes a datagram carries (1,024 hex)
 DATAGRAM_MAX = 1200            # no IP fragmentation on any path
@@ -47,6 +49,8 @@ PIECE = b'X4PC'                # a sector owner's piece begins with this (src/na
 ANSWER_S = 0.7                 # a piece is not sent again while its answer can still come (two ways of 150 ms, and a step each)
 PIECE_KEEP_S = 10.0            # it is used once: forgotten so long after everybody had it, so that a joiner does not get them all
 AGAIN_MOST = 3                 # each time it waits twice as long, up to 8 times: on a full line repeats only make it fuller
+FIRST_SWEEP_S = 0.1            # how often it is asked whether the record everything waits for goes again (standing)
+WHOLE_AGAIN = 16               # chunks: from the second time on it goes whole when it is no longer than that, else its end alone
 PLAN_SWEEPS = 4                # a player's plan goes so many times as soon as an answer could be here: there sooner with losses
 GAP_S = 0.1                    # nothing more of a record for so long: its missing chunks are asked for, later each time
 GAPS, GAP_CHUNKS = 4, 16       # gaps of a record asked for at once; chunks sent for one of them
@@ -60,6 +64,10 @@ TRIP_S = 0.5                   # no answer to a ping for so long: the way is at 
 TRIPS_S = 1.0                  # the round trip of now: the middle one of so long
 TRIP_MOST_MS = 5000.0          # longer than that is an X4 that stands still
 TRIP_KEEP_S = 0.2              # ... worked out again no sooner than after this
+WAIT_S = 3.0                   # a record its sender waits for longer than that is written down (BULK_WAIT), ...
+WAIT_ROW_S = 1.0               # ... so often, of each sender its oldest one
+COUNTS_ROW_S = 60.0            # how often the counts of this half are written down (BULK_COUNTS)
+PIECE_HEAD = struct.Struct('<4sIQII')   # a piece's part: PIECE, whose, which, part, parts (piece_lane.h own_snap_part)
 HEX = frozenset('0123456789abcdef')
 
 
@@ -87,9 +95,10 @@ class Line:
 
 
 class Record:
-    __slots__ = ('length', 'chunks', 'parts', 'whole', 'order', 'sent', 'to', 'came', 'swept', 'came_last', 'asked')
+    __slots__ = ('length', 'chunks', 'parts', 'whole', 'order', 'sent', 'to', 'came', 'swept', 'came_last', 'asked',
+                 'since', 'again', 'told')
 
-    def __init__(self, length, order):
+    def __init__(self, length, order, now=0.0):
         self.length, self.order = length, order
         self.chunks = (length+CHUNK-1)//CHUNK
         self.parts, self.whole = {}, None
@@ -99,6 +108,9 @@ class Record:
         self.swept = 0              # sweeps of it since somebody new came
         self.came_last = float('-inf')   # when something of it came or was asked for, not yet whole
         self.asked = 0              # how often in a row it was asked for
+        self.since = now            # when its first datagram came
+        self.again = {}             # slot -> how often it went there again
+        self.told = False           # a BULK_WAIT row names it
 
 
 class BulkLane:
@@ -121,9 +133,14 @@ class BulkLane:
         self.sends = {}            # slot -> when it last sent a chunk
         self.trips = {}            # slot -> (until when, ms): longer()'s last answer
         self.next_gaps = 0.0
+        self.next_first = 0.0
+        # X4MP_LANE_FIRST=0, the red game: the record everything waits for goes again later each time, as all others
+        self.is_first = os.environ.get('X4MP_LANE_FIRST') != '0'
+        self.next_wait = 0.0
+        self.next_counts = 0.0
         self.pushed = float('-inf')   # until when the sweeps' datagrams have used their time (SEND_S)
         self.counts = dict.fromkeys(('hellos', 'chunks', 'forwards', 'offers', 'needs', 'acks', 'oks', 'pushes', 'bad',
-                                     'evicted', 'refused', 'records', 'rebases', 'gaps'), 0)
+                                     'evicted', 'refused', 'records', 'rebases', 'gaps', 'elsewhere', 'firsts'), 0)
         self.notices = []
 
     # ---- who ----------------------------------------------------------------------------------------------------------
@@ -170,6 +187,40 @@ class BulkLane:
                 self.counts['forwards'] += 1
         return out
 
+    def wait_row(self, barrier, rid, now):
+        """BULK_WAIT: a record its sender waits for: whose, its name, the piece's number (-: no piece) and bytes, how long ago it
+        came, how many of its chunks are missing here, who has not said it is there, and how often and how long ago it went to
+        each of those again."""
+        r = self.records[rid]
+        head = (r.whole or r.parts.get(0) or b'')[:PIECE_HEAD.size]
+        mark, _, number, part, _ = PIECE_HEAD.unpack(head) if len(head) == PIECE_HEAD.size else (b'',)+(0,)*4
+        lacks = sorted(self.present(barrier)-self.holders.get(rid, set()))
+        sent = ','.join(f'{t}:{r.again.get(t, 0)}:{int(1000*(now-r.sent[t])) if t in r.sent else "-"}' for t in lacks)
+        return (f'NATIVE_GATE RELAY BULK_WAIT from={min(self.askers.get(rid) or {0})} id={rid[:8]} '
+                f'piece={f"{number}.{part}" if mark == PIECE else "-"} bytes={r.length} age_ms={int(1000*(now-r.since))} '
+                f'missing_here={0 if r.whole is not None else r.chunks-len(r.parts)} '
+                f'lacks={",".join(map(str, lacks)) or "-"} again={sent or "-"}')
+
+    def write_down(self, barrier, now):
+        """The rows of this half: who waits (WAIT_S), and its counts. Nothing but the log hears of it."""
+        if now >= self.next_wait:
+            self.next_wait = now+WAIT_ROW_S
+            present, oldest = self.present(barrier), {}
+            for rid, r in self.records.items():
+                for s in self.askers.get(rid, ()):
+                    if s in present and not present <= self.holders.get(rid, set()) and \
+                            (s not in oldest or r.order < self.records[oldest[s]].order):
+                        oldest[s] = rid
+            for rid in sorted(set(oldest.values())):
+                if now-self.records[rid].since > WAIT_S:
+                    self.records[rid].told = True
+                    self.notices.append(self.wait_row(barrier, rid, now))
+        if now >= self.next_counts:
+            if self.next_counts:
+                self.notices.append('NATIVE_GATE RELAY BULK_COUNTS '+' '.join(f'{k}={v}' for k, v in self.counts.items())
+                                    + f' raw={",".join(map(str, sorted(self.raw))) or "-"} queue={len(self.queue)}')
+            self.next_counts = now+COUNTS_ROW_S
+
     def room(self, barrier, length):
         """Evict the oldest whole records every present slot holds until length more bytes fit; False when they cannot."""
         present = self.present(barrier)
@@ -203,6 +254,7 @@ class BulkLane:
             return []
         slot = int(f[3])
         if slot not in barrier.active() or barrier.peers.get(slot) != address:
+            self.counts['elsewhere'] += slot in barrier.active()
             return []   # only from the slot's report address
         kind = f[0]
         if kind == 'NGBLHI' and len(f) == 5 and len(f[4]) == 16 and set(f[4]) <= HEX:
@@ -236,7 +288,11 @@ class BulkLane:
             if rid in self.records and self.records[rid].whole is not None:
                 self.counts['acks'] += 1
                 self.holders.setdefault(rid, set()).add(slot)
-                return self.ok_out(barrier, rid)
+                out = self.ok_out(barrier, rid)
+                if out and self.records[rid].told:
+                    self.records[rid].told = False
+                    self.notices.append(f'{self.wait_row(barrier, rid, now)} over=1 last={slot}')
+                return out
             return []
         self.counts['bad'] += 1
         return []
@@ -315,7 +371,7 @@ class BulkLane:
                 self.counts['refused'] += 1
                 return []
             self.order += 1
-            r = self.records[rid] = Record(length, self.order)
+            r = self.records[rid] = Record(length, self.order, self.now)
             self.bytes += length
             self.counts['records'] += 1
         if r.whole is not None:     # the sender's answer is late: who lacks it gets it from here (due), not twice
@@ -332,10 +388,7 @@ class BulkLane:
         if r is None or not canonical(index) or not canonical(count) or slot in self.holders.get(rid, ()):
             return []
         asked = range(int(index), min(r.chunks, int(index)+min(int(count), GAP_CHUNKS)))
-        first = [(slot, rid, i) for i in asked if (r.whole is not None or i in r.parts) and (slot, rid, i) not in self.queued]
-        self.queue[:0] = first
-        self.queued.update(first)
-        self.counts['gaps'] += len(first)
+        self.counts['gaps'] += self.put_first([(slot, rid, i) for i in asked if r.whole is not None or i in r.parts])
         return []
 
     def gaps(self, barrier, now):
@@ -391,7 +444,7 @@ class BulkLane:
                 self.counts['refused'] += 1
                 return []
             self.order += 1
-            r = self.records[rid] = Record(length, self.order)
+            r = self.records[rid] = Record(length, self.order, self.now)
             self.bytes += length
             self.counts['records'] += 1
         self.counts['rebases'] += 1
@@ -422,6 +475,53 @@ class BulkLane:
         r.whole, r.parts, r.came = whole, {}, self.now
         return self.ok_out(barrier, rid)
 
+    def standing(self, present):
+        """The records everything waits for: of each sender the oldest one somebody lacks and the piece with the lowest number
+        (a sector owner's words go in the order of its pieces, and a short piece overtakes a long one on its way here)."""
+        first = {}
+        for rid, r in self.records.items():
+            if r.whole is None or present <= self.holders.get(rid, set()):
+                continue
+            number = PIECE_HEAD.unpack(r.whole[:PIECE_HEAD.size])[2] if r.whole[:len(PIECE)] == PIECE and \
+                len(r.whole) >= PIECE_HEAD.size else None
+            for s in self.askers.get(rid, ()):
+                for key, at in (((s, 'came'), r.order), ((s, 'number'), number)):
+                    if at is not None and (key not in first or at < first[key][0]):
+                        first[key] = at, rid
+        return {rid for _, rid in first.values()}
+
+    def again_first(self, barrier, now):
+        """The records everything waits for go again after one patience each time, before all that waits to go: the others' wait
+        grows, so that a full line is not made fuller, but this one's is everybody's. MEASURED (the owner's game, 1 January): one
+        piece stood 1,509 steps while 90 later ones went through."""
+        present = self.present(barrier)
+        for rid in sorted(self.standing(present), key=lambda i: self.records[i].order, reverse=True):
+            r = self.records[rid]
+            again = [t for t in present & set(self.hello)-self.holders.get(rid, set())
+                     if t in r.sent and now-r.sent[t] >= self.patience(barrier, t, now)]
+            self.count_late(barrier, rid, set(again), now)
+            for t in sorted(again, reverse=True):
+                is_whole = t not in self.raw or (r.again.get(t, 0) and r.chunks <= WHOLE_AGAIN)
+                last = 0 if is_whole else (r.chunks-1)//RUN*RUN
+                self.put_first([(t, rid, i) for i in range(last, r.chunks)])
+                r.again[t] = r.again.get(t, 0)+1
+                r.sent[t] = now
+                self.counts['firsts'] += 1
+
+    def count_late(self, barrier, rid, lack, now):
+        """The answer of one of those who lack it and were sent it as it came is late: its sender hears that (NGBLGO)."""
+        r = self.records[rid]
+        if any(now-r.came >= self.patience(barrier, t, now) for t in lack & r.to):
+            origin = min(self.askers.get(rid) or {0})
+            self.late[origin] = self.late.get(origin, 0)+1
+
+    def put_first(self, chunks):
+        """These go before all that waits to go."""
+        new = [c for c in chunks if c not in self.queued]
+        self.queue[:0] = new
+        self.queued.update(new)
+        return len(new)
+
     def patience(self, barrier, slot, now):
         """s an answer of a client may take before it counts as lost: on a long or full line it is only late."""
         return max(ANSWER_S, 0.1+1.5*self.trip(barrier, slot, now)/1000.0)
@@ -443,6 +543,9 @@ class BulkLane:
         if not self.on:
             return []
         self.now = now
+        if self.is_first and now >= self.next_first:
+            self.next_first = now+FIRST_SWEEP_S
+            self.again_first(barrier, now)
         if now >= self.next_sweep:
             self.next_sweep = now+SWEEP_S
             present = self.present(barrier)
@@ -457,16 +560,16 @@ class BulkLane:
                 lack = present & set(self.hello)-self.holders.get(rid, set())
                 lack = {t for t in lack if now-r.sent.get(t, float('-inf')) >= (self.trip(barrier, t, now)/1000.0 if tries < 0 else
                                                           self.patience(barrier, t, now)*2**min(tries, AGAIN_MOST))}
-                if any(now-r.came >= self.patience(barrier, t, now) for t in lack & r.to):
-                    origin = min(self.askers.get(rid) or {0})
-                    self.late[origin] = self.late.get(origin, 0)+1
+                self.count_late(barrier, rid, lack, now)
                 r.swept += bool(lack)
                 for t in sorted(lack):
+                    r.again[t] = r.again.get(t, 0)+(t in r.sent)
                     last = (r.chunks-1)//RUN*RUN if t in self.raw and t in r.sent else 0
                     for index in range(last, r.chunks):
                         if (t, rid, index) not in self.queued:
                             self.queued.add((t, rid, index))
                             self.queue.append((t, rid, index))
+        self.write_down(barrier, now)
         out = []
         if now >= self.next_gaps:
             self.next_gaps = now+GAP_S/2

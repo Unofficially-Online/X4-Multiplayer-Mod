@@ -2279,6 +2279,18 @@ class HudTests(unittest.TestCase):
         rows = [line.split('FRONT_WINDOW ')[1].split(' ', 1)[1] for line in x.logs() if 'FRONT_WINDOW ' in line]
         self.assertEqual(rows, ['kind=own changes=1', 'kind=other changes=2', 'kind=own changes=3', 'kind=none changes=4'])
 
+    def test_whether_the_picture_fits_is_the_gates_row_with_the_brightness(self):
+        x = FakeX4(self)
+        x.run('''GetGammaOption=function() return 1 end given=0
+          gate.picture_wait_status=function() given=given+1
+           if given==1 then return 'state=on held=0 gap_ms=0 holds=0 quiets=0 takes=1','at=left step=7 left=1\\nat=back step=9 left=0\\n' end
+           return 'state=on held=0 gap_ms=0 holds=0 quiets=0 takes=1' end''')
+        for _ in range(95):
+            x.update()
+        rows = [line.split('PICTURE_FIT ')[1] for line in x.logs() if 'PICTURE_FIT ' in line]
+        self.assertEqual(rows, ['at=left step=7 left=1 gamma=1.00', 'at=back step=9 left=0 gamma=1.00'])
+        self.assertEqual(len([line for line in x.logs() if 'PICTURE_WAIT ' in line]), 1)
+
     def test_a_text_mode_without_a_field_is_switched_off(self):
         """X4's text mode drops nearly every key: with no menu open no field can have it."""
         x = FakeX4(self)

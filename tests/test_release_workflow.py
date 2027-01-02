@@ -220,7 +220,7 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn("'test_dll_code_digest.py'", kit)
         self.assertIn('--python-embed', kit)
         self.assertIn('tools/make_playtest_msi.py --kit $env:X4MP_KIT --out $msi --version $env:X4MP_MSI_VERSION', kit)
-        self.assertIn('$msi = "dist\\X4-Online-$env:X4MP_VERSION.msi"', kit)
+        self.assertIn('$msi = "dist\\X4-Online-$env:X4MP_VERSION-windows.msi"', kit)
         self.assertEqual(kit.count('uses: actions/upload-artifact@v4'), 2)
         self.assertIn('include-hidden-files: true', kit)
         self.assertNotIn('gh release', kit)
