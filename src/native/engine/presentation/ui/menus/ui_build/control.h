@@ -73,6 +73,8 @@ static int uibuild_status(char *out, size_t capacity) {
     status_append_i64(&row, uibuild_stream.enabled);
     status_append_text(&row, "/");
     status_append_i64(&row, uibuild_stream.dropped);
+    status_append_text(&row, "/");
+    status_append_i64(&row, uibuild_stream.pairs);
     status_counted(&row, x4plot_text(status_at(&row), (unsigned)status_room(&row)));
     return status_end(&row);
 }

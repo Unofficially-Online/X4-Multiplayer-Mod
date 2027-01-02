@@ -153,6 +153,24 @@ neither walk nor turn until the talk was over. MEASURED (r6-foot5-0296s6, 5,650 
 of 0.35 without effect in 300 steps). Now the holds found stay known until the count goes below them; one hold more (a
 menu, the own talk) still takes the keys. `k1_kept=` counts the passes of a talk in which that held them.
 
+Only the pilot's seat is in that count (1 Jan 2027). Players of 0.29.8 told that player 2, out of the seat, had no cursor
+on the open map in the inside view (F1) and had it in the outside view (F2), also behind a restart. Their own logs: in
+173 of 174 rows with the walking keys on under the open map, a hold had just been taken off for player 1's seat while the
+count held one alone, the map's. X4 adds that hold for the pilot's seat only (`0x716670` calls `0x70dc50` when the
+position is the pilot's); for a gunner's post, a passenger chair or the captain's quarters it adds none, and we took one
+off for any seat. X4 hides the cursor in the inside view while the walking mark (input `+0x9063`) is on. Who then keeps the
+outside view to see the cursor cannot walk or look: X4's walking update (`0xd7f8d0`) stands still in it.
+Now the hold comes off only for the pilot's seat, and not once the count was at nothing while they sat there. A hold that is
+left over beside another seat with no menu open (our save at a post says 'controls on', and the load adds one) is taken for
+the seat's. `k1_chair=` counts the passes on foot beside a seat that the count does not hold.
+
+An open menu and another player's talk from a seat (1 Jan): the pass took one hold off for every talk of another player.
+READING: X4's setup of a talk (0x117ae90) adds one to the count for a talk on foot only (kinds 2 and 3); a talk from a
+ship's seat (1) or beside another view (4) adds none. The hold taken off was then the player's own open menu or map, and
+its walking keys and mouse look stayed on under it until the talk was over, on every client. Seen as a player's report
+(a talk a script began with the other player in their seat, this one on foot); no game has shown it yet. Now a talk
+without a hold is not counted. `unheld=` in the row CONVERSATION_OWNER counts the passes on foot in which that decided.
+
 The eject's hold on the controls: X4's eject (70efd0, at 710249) sets Player +0x6a0e and adds one to the controls'
 deactivation count 0x2f4b7e4 (the count the menus use) until its transition is over (about two seconds); d9cc30 then
 withdraws SPACE, SHIP and FLIGHT. The player is the canonical one on every client: when slot 1 left through the

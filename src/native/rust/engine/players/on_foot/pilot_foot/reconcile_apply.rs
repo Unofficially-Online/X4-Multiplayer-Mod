@@ -3,7 +3,7 @@
 use x4::data::{player_controller, walking_bank};
 
 use super::keys_apply;
-use super::posts_resolve::{in_chair, seated_off_controls};
+use super::posts_resolve::{in_chair, in_pilot_seat, post_player, seated_off_controls};
 use super::spaces_resolve::{canon_lock, k1, own_flies, own_seated, walk_controls};
 use super::state::{STATE, count};
 use super::types::{FootState, SPACE_RECORD_ID, kind};
@@ -162,6 +162,38 @@ fn keep(known: u32, walks: bool, talk: bool, left: u32, found: bool, clear: bool
     (known, talk && left != 0 && left <= known && clear)
 }
 
+/// Player 1's seat: none (or this is their own PC), the pilot's, another one.
+const SEAT_NONE: i32 = 0;
+const SEAT_PILOT: i32 = 1;
+const SEAT_OTHER: i32 = 2;
+
+/// Whether X4's count holds one for player 1's seat. X4 adds it for the pilot's seat alone (0x716670 -> 0x70dc50), none
+/// for a gunner's post, a passenger chair or the captain's quarters. So the pilot's seat has it until the count is seen
+/// at nothing while they sit, and another seat has it only once a hold was left over with no menu open (a game saved
+/// at a post).
+fn seat_held(known: i32, held: bool, seat: i32, was: u32) -> bool {
+    was != 0 && if seat == known { held } else { seat == SEAT_PILOT }
+}
+
+/// The hold of player 1's seat is to be taken off for a walker of this client. Taken off without one, the hold of this
+/// client's own map went: walking keys under it, and no cursor.
+fn seat_taken(first: bool, walks: bool, was: u32) -> bool {
+    let seat = if first || c_api::canon_seated() == 0 {
+        SEAT_NONE
+    } else if in_pilot_seat(post_player()) {
+        SEAT_PILOT
+    } else {
+        SEAT_OTHER
+    };
+    let held = seat_held(STATE.seat_kind.get(), STATE.seat_in.is_set(), seat, was);
+    STATE.seat_kind.set(seat);
+    STATE.seat_in.set(held);
+    if walks && seat != SEAT_NONE && was != 0 && !held {
+        count(&STATE.seat_bare);
+    }
+    walks && held
+}
+
 /// Lend X4 the local count for the refresh, then restore the shared count.
 fn refresh_walk() {
     let Some(refresh) = STATE.fp_refresh.get() else { return };
@@ -177,19 +209,23 @@ fn refresh_walk() {
     };
     let word = at(walking_bank::global::SEAT_COUNT.rva);
     let was = word.load_plain::<u32>();
-    let seat = !first && walks && was != 0 && c_api::canon_seated() != 0;
+    let seat = seat_taken(first, walks, was);
     let left = local_holds(was, seat, walks, || c_api::other_speaking(slot) != 0);
     let own_talk = walks && left != 0 && c_api::own_speaking(slot) != 0;
     let stale = recover(first, walks, own_talk, was, left, seat);
+    let found = stale && STATE.stale_run.get() >= STALE_PASSES;
     let (known, kept) = keep(
         STATE.stale_left.get(),
         walks,
         left != was - u32::from(seat),
         left,
-        stale && STATE.stale_run.get() >= STALE_PASSES,
+        found,
         menus_clear(STATE.lua_menus.get(), c_api::issued(), STATE.lua_menus_tick.get()),
     );
     STATE.stale_left.set(known);
+    if found && STATE.seat_kind.get() != SEAT_NONE {
+        STATE.seat_in.set(true); // nobody's menu: their seat's after all
+    }
     if kept {
         count(&STATE.stale_kept);
     }
@@ -216,7 +252,7 @@ fn refresh_walk() {
 
 #[cfg(test)]
 mod tests {
-    use super::{advance, keep, local_holds, menus_clear};
+    use super::{SEAT_NONE, SEAT_OTHER, SEAT_PILOT, advance, keep, local_holds, menus_clear, seat_held};
 
     /// Unknown, future, old or positive reports must leave the count alone.
     #[test]
@@ -249,6 +285,20 @@ mod tests {
         assert_eq!(keep(1, true, true, 0, false, true), (0, false));
         assert_eq!(keep(1, false, true, 1, false, true), (0, false));
         assert_eq!(keep(0, true, true, 1, false, true), (0, false));
+    }
+
+    /// Only the pilot's seat brings a hold; a count at nothing says it is gone; a hold left over counts as the seat's.
+    #[test]
+    fn hold_of_a_seat() {
+        assert!(seat_held(SEAT_NONE, false, SEAT_PILOT, 1));
+        assert!(seat_held(SEAT_PILOT, true, SEAT_PILOT, 2));
+        assert!(!seat_held(SEAT_PILOT, true, SEAT_PILOT, 0));
+        assert!(!seat_held(SEAT_PILOT, false, SEAT_PILOT, 1));
+        assert!(!seat_held(SEAT_NONE, false, SEAT_OTHER, 1));
+        assert!(!seat_held(SEAT_PILOT, true, SEAT_OTHER, 1));
+        assert!(seat_held(SEAT_OTHER, true, SEAT_OTHER, 1));
+        assert!(seat_held(SEAT_OTHER, false, SEAT_PILOT, 2));
+        assert!(!seat_held(SEAT_PILOT, true, SEAT_NONE, 1));
     }
 
     /// Seat and speech cannot consume a third hold or read another dialog without a hold.

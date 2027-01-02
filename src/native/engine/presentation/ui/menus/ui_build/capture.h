@@ -312,6 +312,14 @@ static int uibuild_append(unsigned kind, unsigned id, unsigned flags, const unsi
         uibuild_open_length + head + length > limit - UIBUILD_HEAD) {
         return -1;
     }
+    /* A ship's order leaves room for its payment, the menu's next call: a payment names its order by the
+     * place in this batch, so behind a flush it is refused and the order stands unpaid. */
+    if (kind == 'N' && uibuild_claims[id].pred == UIBUILD_PRED_TOKEN && uibuild_open_records &&
+        (uibuild_open_records + 1 >= uibuild_records_limit() ||
+         uibuild_open_length + head + length + head + UIBUILD_PAYMENT > limit - UIBUILD_HEAD)) {
+        InterlockedIncrement64(&uibuild_stream.pairs);
+        return -1;
+    }
     unsigned char *r = uibuild_open + uibuild_open_length;
     r[0] = (unsigned char)kind;
     r[1] = (unsigned char)id;

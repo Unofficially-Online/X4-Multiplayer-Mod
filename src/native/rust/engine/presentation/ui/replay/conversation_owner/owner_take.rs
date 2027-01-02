@@ -171,13 +171,14 @@ pub fn own_speaking(slot: u32) -> bool {
     owns_conversation_state(STATE.armed.get() != 0, STATE.owner.get(), slot, current_state(), false)
 }
 
-/// Ignore the input hold of another player's active speech or choices only.
+/// Ignore the input hold of another player's active speech or choices only, and only of a talk that took one
+/// (conversation_owner/c_kept_mode.h: a talk from a ship's seat takes none).
 pub fn other_speaking(slot: u32) -> bool {
     if slot == 0 {
         return false;
     }
     let owner = owner_now();
-    owner != 0 && owner != slot && matches!(current_state(), Some(3..=5))
+    owner != 0 && owner != slot && matches!(current_state(), Some(3..=5)) && c_api::mode_unheld() == 0
 }
 
 /// Pure decision for whether a conversation state blocks `slot` from standing up or teleporting.

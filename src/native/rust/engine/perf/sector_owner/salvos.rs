@@ -16,6 +16,13 @@
 //! ship so, and a ship that has it in no list does nothing then (0x4e7040, 0x4e7090, READING).
 //! `X4MP_SALVOS_OVER=0`: all stays as it is and is counted, for a counter-proof. The same on every PC.
 //!
+//! ONLY A SHIP OR A STATION HAS ANY OF THIS (row 636). A player who is aboard crosses behind the ship, by an event of X4's and a
+//! record of their own, and what is a ship's missiles here is in a player's own body X4's list of the ships near them: +0x618 how
+//! far the first is, +0x620 the way back from the second. That was written over, and X4 ended in the next look at that list when
+//! two ships of a size were near (MEASURED: walkin633-0595wsp5-red2, step 5,967; who wrote, by a watch on the word, in
+//! tree636-0595wsp6tw2-1 and -2: here, at each of player 1's crossings). With three near, +0x670 is a ship's number, and this
+//! read at that number (READING). `sown_xm_people`: whoever was let be so, the same on every PC; above 0 it was needed.
+//!
 //! `sown_xm_ships`: ships that crossed into such a sector, the same on every PC: it says that these numbers stand. Each PC's own:
 //! `sown_xm_chased`, those that had missiles on their way then, `sown_xm_enough`, with that byte set, `sown_xm_throws`, those that
 //! still had something to throw, and `sown_xm_last`, the last ship with any of it. Unlike on two PCs: this was needed.
@@ -27,6 +34,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use x4::{Address, Row, net};
 
 use super::events::count;
+use super::leave;
 
 /// In a ship: the runtime IDs of the missiles on their way to it, first and behind the last (0x4e7090),
 pub(super) const MISSILES: [usize; 2] = [0x618, 0x620];
@@ -50,20 +58,21 @@ static CHASED: AtomicU64 = AtomicU64::new(0);
 static FULL: AtomicU64 = AtomicU64::new(0);
 static THROWING: AtomicU64 = AtomicU64::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
+static PEOPLE: AtomicU64 = AtomicU64::new(0);
 
 /// Another session begins.
 pub(super) fn forget() {
     let mut text = [0; 4];
     let length = net::environment_variable(SWITCH, &mut text);
     IS_ON.store(!(length == 1 && text[0] == b'0'), Relaxed);
-    [&SHIPS, &CHASED, &FULL, &THROWING, &LAST].into_iter().for_each(|own| own.store(0, Relaxed));
+    [&SHIPS, &CHASED, &FULL, &THROWING, &LAST, &PEOPLE].into_iter().for_each(|own| own.store(0, Relaxed));
 }
 
 /// Its part of the `PERF_NEXT` row.
 pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("sown_xm_ships", SHIPS.load(Relaxed)).u64("sown_xm_chased", CHASED.load(Relaxed));
     row.u64("sown_xm_enough", FULL.load(Relaxed)).u64("sown_xm_throws", THROWING.load(Relaxed));
-    row.hex_u64("sown_xm_last", LAST.load(Relaxed));
+    row.hex_u64("sown_xm_last", LAST.load(Relaxed)).u64("sown_xm_people", PEOPLE.load(Relaxed));
 }
 
 /// What a ship has of it.
@@ -104,8 +113,11 @@ pub(super) fn over(ship: Address) {
     }
 }
 
-/// Every PC in the same step: the live `ship` with this `key` has crossed into a sector that is everybody's.
+/// Every PC in the same step: the live `ship` with this `key` has crossed into a sector that is everybody's. It may be a player.
 pub(super) fn crossed(ship: Address, key: u64) {
+    if !leave::is_ship_or_station(ship) {
+        return count(&PEOPLE);
+    }
     let had = has(ship);
     count(&SHIPS);
     for (is_so, all) in [(had.is_chased, &CHASED), (had.is_enough, &FULL), (had.throws, &THROWING)] {

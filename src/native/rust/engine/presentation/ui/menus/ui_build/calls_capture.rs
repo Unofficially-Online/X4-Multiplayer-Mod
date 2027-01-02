@@ -25,6 +25,8 @@ use super::types::{
 const PLAN_CLAIM: &core::ffi::CStr = c"SetConstructionSequenceFromConstructionMap";
 /// The text a refused reason-answering call gives the menu.
 const REFUSED: &core::ffi::CStr = c"x4lan_refused";
+/// A ship order's payment: its order (tag, record) and the money (u64) (UIBUILD_PAYMENT).
+const PAYMENT: usize = 10;
 /// The hidden struct's bytes C clears when the guard's entry does not say (a reason struct).
 const STRUCT_REASON_BYTES: usize = 24;
 
@@ -71,6 +73,15 @@ pub fn append(
     let records = STATE.open_records.get() as usize;
     let at = STATE.open_length.get() as usize;
     if records >= RECORDS_MAX || at + RECORD_HEAD + length > room {
+        return -1;
+    }
+    // A ship's order leaves room for its payment, the menu's next call: a payment names its order by the place in
+    // this batch, so behind a flush it is refused and the order stands unpaid.
+    if kind == u32::from(KIND_CALL)
+        && c_api::claim(id).pred == PRED_TOKEN
+        && records != 0
+        && (records + 1 >= RECORDS_MAX || at + RECORD_HEAD + length + RECORD_HEAD + PAYMENT > room)
+    {
         return -1;
     }
     let data = c_api::bytes_at(payload, length);

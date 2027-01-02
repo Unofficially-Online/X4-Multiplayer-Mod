@@ -808,6 +808,13 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(&none, region + PFSLOT_POSITION_NONE, 4);
         memcpy(&was, p1 + PFSLOT_POSITION, 4);
         seat = none + 1;
+        int pilot_was;
+        const unsigned char *(*const player_was)(void) = pfoot_post_player_test;
+        const unsigned char *const post_was = test_pfoot_post_player;
+        memcpy(&pilot_was, region + PFOOT_PILOT_POSITION, 4);
+        memcpy(region + PFOOT_PILOT_POSITION, &seat, 4);
+        test_pfoot_post_player = p1;
+        pfoot_post_player_test = test_pfoot_post_player_fn;
         const LONG64 unseated = pfoot_k1_unseated, k1_fixed = pfoot_k1_fixed, k1_ignored = pfoot_k1_ignored;
         pfoot_fp_refresh = test_pfoot_fp_refresh;
         pfoot_armed = 1;
@@ -854,7 +861,59 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         assert(region[PFOOT_FP_REQUESTED] == 1 && pfoot_k1_unseated == unseated + 2);
         {
             char out[4096];
-            assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " k1_fp=1/0/"));
+            assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " k1_fp=1/0/") && strstr(out, " k1_chair="));
+        }
+        { /* Player 1 in a chair that is not the pilot's: X4 holds nothing for it, so the own map keeps its hold (the
+           * walking keys stayed on under it, and X4 showed no cursor). */
+            const int chair = seat + 1;
+            const LONG64 bare = pfoot_seat_bare;
+            memcpy(p1 + PFSLOT_POSITION, &chair, 4);
+            assert(pfslot_canon_seated());
+            *holds = 1; /* the map, open as they sit down */
+            pfoot_k1_reconcile();
+            assert(!region[PFOOT_FP_REQUESTED] && pfoot_k1_unseated == unseated + 2 && pfoot_seat_bare == bare + 1);
+            *holds = 0;
+            pfoot_k1_reconcile();
+            assert(region[PFOOT_FP_REQUESTED] == 1 && pfoot_seat_bare == bare + 1);
+            *holds = 1;
+            pfoot_k1_reconcile();
+            assert(!region[PFOOT_FP_REQUESTED] && pfoot_seat_bare == bare + 2);
+            /* From the chair into the pilot's seat: X4 adds its hold, and it is taken off again. */
+            memcpy(p1 + PFSLOT_POSITION, &seat, 4);
+            *holds = 2;
+            pfoot_k1_reconcile();
+            assert(!region[PFOOT_FP_REQUESTED] && pfoot_k1_unseated == unseated + 3);
+            *holds = 1;
+            pfoot_k1_reconcile();
+            assert(region[PFOOT_FP_REQUESTED] == 1 && pfoot_k1_unseated == unseated + 4);
+            *holds = 0; /* a pilot whose hold is not in the count */
+            pfoot_k1_reconcile();
+            *holds = 1;
+            pfoot_k1_reconcile();
+            assert(!region[PFOOT_FP_REQUESTED] && pfoot_k1_unseated == unseated + 4 && pfoot_seat_bare == bare + 3);
+            /* In the chair with a hold that no menu explains (a game saved at a post): the seat's after all. */
+            memcpy(p1 + PFSLOT_POSITION, &chair, 4);
+            (void)pfoot_menus_note(0);
+            for (unsigned i = 0; i + 1 < PFOOT_STALE_PASSES; i++) {
+                pfoot_k1_reconcile();
+                assert(!region[PFOOT_FP_REQUESTED]);
+            }
+            pfoot_k1_reconcile();
+            assert(region[PFOOT_FP_REQUESTED] == 1 && pfoot_seat_in);
+            (void)pfoot_menus_note(1);
+            *holds = 2;
+            pfoot_k1_reconcile();
+            assert(!region[PFOOT_FP_REQUESTED] && pfoot_k1_unseated == unseated + 5);
+            *holds = 1;
+            pfoot_k1_reconcile();
+            assert(region[PFOOT_FP_REQUESTED] == 1 && pfoot_k1_unseated == unseated + 6);
+            memcpy(p1 + PFSLOT_POSITION, &none, 4);
+            *holds = 0;
+            pfoot_k1_reconcile();
+            assert(!pfoot_seat_kind && !pfoot_seat_in);
+            InterlockedExchange64(&pfoot_k1_unseated, unseated + 2);
+            (void)pfoot_menus_note(-1);
+            pfoot_stale_row_count = 0;
         }
         { /* A hold left over while the canonical seat is empty. */
             const LONG64 episodes = pfoot_stale_episodes, passes = pfoot_stale_passes;
@@ -931,6 +990,44 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                 cvo_owner = owner_before;
                 cvo_state = state_before;
             }
+            { /* Another player talks from a ship's seat (kind 1: no hold of its own): this one's open map still holds the
+               * keys. A talk on foot (kind 2) has its hold beside it. Slot 2 here, slot 1 below. */
+                const int armed_before = cvo_armed, mode_before = cvo_mode_last;
+                const unsigned owner_before = cvo_owner;
+                int (*const state_before)(int *, int *) = cvo_state;
+                const LONG64 unheld = cvo_talks_unheld;
+                cvo_armed = 1;
+                cvo_owner = 3;
+                cvo_state = test_pfoot_speech;
+                cvo_mode_last = CVO_KIND_SEAT;
+                (void)pfoot_menus_note(1);
+                *holds = 1;
+                region[PFOOT_FP_REQUESTED] = 1;
+                for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED] && *holds == 1);
+                }
+                assert(cvo_talks_unheld == unheld + 2 * PFOOT_STALE_PASSES);
+                cvo_mode_last = CVO_KIND_ROOM;
+                *holds = 2;
+                pfoot_k1_reconcile();
+                assert(!region[PFOOT_FP_REQUESTED]);
+                (void)pfoot_menus_note(0); /* the map closes: the talk's hold alone is no reason to stand still */
+                *holds = 1;
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1 && *holds == 1);
+                cvo_mode_last = CVO_KIND_SEAT;
+                *holds = 0;
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1);
+                cvo_armed = armed_before;
+                cvo_owner = owner_before;
+                cvo_state = state_before;
+                cvo_mode_last = mode_before;
+                region[PFOOT_FP_REQUESTED] = 0;
+                pfoot_k1_reconcile();
+                (void)pfoot_menus_note(0);
+            }
             /* Slot 1 stale-hold recovery, /unstuck, unrequested refresh, and non-interference with
              * open menus, active conversations (states 4/5, owned or unowned), and seated states. */
             {
@@ -981,6 +1078,21 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                 assert(rows && strstr(rows, " slot=1 ") && strstr(rows, "overrode=fp_request by=unstuck"));
                 pfoot_k1_reconcile();
                 (void)pfoot_menus_note(1);
+                { /* Another player talks from a ship's seat: player 1's open map still holds the keys. */
+                    const int mode = cvo_mode_last;
+                    cvo_armed = 1;
+                    cvo_owner = 2;
+                    cvo_state = test_pfoot_speech;
+                    cvo_mode_last = CVO_KIND_SEAT;
+                    (void)pfoot_menus_note(1);
+                    *holds = 1;
+                    region[PFOOT_FP_REQUESTED] = 0;
+                    for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                        pfoot_k1_reconcile();
+                        assert(!region[PFOOT_FP_REQUESTED] && *holds == 1);
+                    }
+                    cvo_mode_last = mode;
+                }
                 { /* Another player talks while a hold is left over (r6-foot5-0296s6): the keys stay once it is found. */
                     const LONG64 kept = pfoot_stale_kept;
                     *holds = 0;
@@ -1086,6 +1198,9 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         region[PFOOT_FP_REQUESTED] = 0;
         region[0x2f4b829u] = contexts;
         memcpy(p1 + PFSLOT_POSITION, &was, 4);
+        memcpy(region + PFOOT_PILOT_POSITION, &pilot_was, 4);
+        test_pfoot_post_player = post_was;
+        pfoot_post_player_test = player_was;
         pfoot_armed = armed;
         pfoot_fp_refresh = refresh;
         InterlockedExchange64(&pfoot_k1_fixed, k1_fixed);

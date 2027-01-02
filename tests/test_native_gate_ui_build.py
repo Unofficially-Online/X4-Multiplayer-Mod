@@ -936,6 +936,27 @@ class StationMenuTests(unittest.TestCase):
         """)
         self.assertEqual(g.asked, 1)
 
+    def test_the_box_of_a_plot_follows_every_change_that_lands_while_a_person_drags(self):
+        lua, g = lua_client()
+        lua.execute("""
+          K=X4LAN_UI_BUILD_CORE;now=0;boxes,records=0,0
+          env.getElapsedTime=function() return now end
+          C.UpdateConstructionMapBuildPlot=function(id) assert(id==31);boxes=boxes+1 end
+          page={name='StationConfigurationMenu',shown=true,holomap=31,plotData={component=4242ULL},updatePlotData=function() records=records+1 end}
+          MENUS={page};B=new_build({local_mark=function() end})
+          p={env=env,gate=gate,own_slot=1,C=C,log=log,menus=function() return MENUS end}
+          seen={}
+          for tick=1,5 do   -- five steps of a slider, 0.3 s apart: the box each time, the page's own record not yet
+            now=now+0.3;K.applied(B,p,1,{'ExtendBuildPlot=1'});B.frame(tick);seen[#seen+1]=boxes..'/'..records
+          end
+          B.frame(6);seen[#seen+1]=boxes..'/'..records          -- nothing landed: nothing drawn
+          now=now+0.5;B.frame(7);seen[#seen+1]=boxes..'/'..records
+          page.holomap=0;K.applied(B,p,1,{'ExtendBuildPlot=1'});B.frame(8);seen[#seen+1]=boxes..'/'..records   -- no picture open
+          seen=table.concat(seen,' ')
+        """)
+        self.assertEqual(g.seen, '1/0 2/0 3/0 4/0 5/0 5/0 5/1 5/1')
+        self.assertEqual([r for r in uirep.values(g.logs) if 'plot_box' in r], [])
+
     def test_failed_guest_scope_never_pays_a_plot_as_the_host(self):
         lua, g = lua_client()
         lua.execute("""
@@ -1049,6 +1070,86 @@ class StationMenuTests(unittest.TestCase):
       end
       run(1);page.updateExpandedNode()
     '''
+
+    # The research page's tab (row 413). X4's own two functions in short: the top bar's condition and the station pages'
+    # side bar, both asking X4's one player. books: the slots whose player's book holds the value of the story.
+    RESEARCH_WORLD = r'''
+      K=X4LAN_UI_BUILD_CORE
+      K.research_tab={asked=0,book=0,refused=0};books={};answer1=false;here={[1]=true,[2]=true,[3]=true}
+      H={rightSideBar={{mode='logical'},{mode='research',canresearch=true},{mode='terraforming',canterraform=true}}}
+      Cr={CanResearch=function() return answer1 end,IsHQ=function(id) return id==7 end}
+      function H.checkTopLevelConditions(entry)
+        if entry.demo~=nil then return false end
+        if entry.canresearch~=nil and entry.canresearch~=Cr.CanResearch() then return false end
+        return true
+      end
+      function H.createRightSideBar(menu,frame,container,condition)
+        if condition=='broken' then error('the page broke',0) end
+        local shown={}
+        for _,entry in ipairs(H.rightSideBar) do
+          local display=true
+          if entry.canresearch~=nil then display=container==7 and Cr.CanResearch() end
+          if display then shown[#shown+1]=entry.mode end
+        end
+        return table.concat(shown,','),condition
+      end
+      stock_list=H.rightSideBar
+      function arm(slot,companies)
+        S,p={},{own_slot=slot,companies=companies,C=Cr,log=function() end,
+          gate={ui_inventory_player=function(k) return here[k] and '90'..k or nil end},
+          env={Helper=H,ConvertStringToLuaID=function(id) return 'lua'..id end,GetComponentData=function(id) return id==7 or id==8 end,
+            GetNPCBlackboard=function(who,key)
+              assert(key=='$x4ep1_hq_research_unlocked',key)
+              return books[tonumber(who:match('^lua90(%d)$'))]
+            end}}
+        K.research_arm(S,p)
+      end
+      tab={id='research',canresearch=true}
+      function bar(id,condition) return (H.createRightSideBar({},{},id,condition)) end
+    '''
+
+    def research(self, slot, companies, books=(), player1=False):
+        lua, g = lua_client()
+        lua.execute(self.RESEARCH_WORLD)
+        for k in books:
+            g.books[k] = 1
+        g.answer1 = player1
+        lua.execute('arm(%d,{%s})' % (slot, ','.join("'%s'" % c for c in companies)))
+        self.assertTrue(g.S.research_armed)
+        return lua, g
+
+    def test_the_research_tab_asks_the_books_of_this_players_company(self):
+        own, shared = ('player', 'x4lan_player2', 'x4lan_player3'), ('player',) * 3
+        group = ('player', 'x4lan_player2', 'x4lan_player2')
+        for slot, companies, books, player1, offered in (
+                (2, own, (2,), False, True),        # the owner's case: their own story done, player 1 the server
+                (3, own, (2,), False, False),       # another company's story is not this player's
+                (1, own, (2,), False, False),
+                (2, own, (), False, False),
+                (2, own, (), True, True),           # what X4 offers stays
+                (3, group, (2,), False, True),      # two players, one company
+                (1, shared, (3,), False, True), (2, shared, (3,), False, True), (2, shared, (), False, False)):
+            with self.subTest(slot=slot, companies=companies, books=books, player1=player1):
+                lua, g = self.research(slot, companies, books, player1)
+                self.assertEqual(lua.eval('H.checkTopLevelConditions(tab)'), offered)
+                self.assertEqual(lua.eval("bar(7,true)"), 'logical,research,terraforming' if offered else 'logical,terraforming')
+                by_book = offered and bool(books)
+                self.assertEqual(tuple(g.K.research_tab[n] for n in ('asked', 'book', 'refused')),
+                                 (2, 2 if by_book else 0, 2 if by_book and not player1 else 0))
+
+    def test_the_research_tab_leaves_every_other_answer_to_x4(self):
+        lua, g = self.research(2, ('player', 'x4lan_player2'), (2,))
+        self.assertFalse(lua.eval('H.checkTopLevelConditions({canresearch=true,demo=true})'))   # its other conditions stand
+        self.assertTrue(lua.eval("H.checkTopLevelConditions({id='map'})"))
+        self.assertEqual(lua.eval('bar(8,true)'), 'logical,terraforming')       # a station of ours, no headquarters
+        self.assertEqual(lua.eval('bar(9,true)'), 'logical,terraforming')       # somebody else's station
+        self.assertTrue(lua.eval('tab.canresearch and stock_list[2].canresearch and H.rightSideBar==stock_list'))
+        self.assertEqual(lua.eval("select(2,pcall(bar,7,'broken'))"), 'the page broke')
+        self.assertTrue(lua.eval('H.rightSideBar==stock_list'))                 # also behind an error
+        lua.execute('here={}')                                                  # no player there (a session that ended)
+        self.assertFalse(lua.eval('H.checkTopLevelConditions(tab)'))
+        lua.execute('S,p={},{env={Helper={}},C={},gate={}};K.research_arm(S,p)')   # a part of X4 missing: as before
+        self.assertFalse(g.S.research_armed)
 
     def test_the_station_page_does_not_answer_its_own_draw_with_another_one(self):
         for delay in (1, 3, 8):

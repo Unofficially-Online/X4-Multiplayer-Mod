@@ -1,5 +1,16 @@
 /* Both builds share the native setup and teardown sites and the selected controller. */
 #include "x4/conversation_owner/mode_sites.h"
+/* X4's setup adds one to the count of holds on the walking keys for a talk on foot (kinds 2 and 3). A talk from a
+ * ship's seat or beside another view adds none: what a client on foot counts then is its own player's, a menu or the
+ * map. 1: the talk of now added none (counted: unheld=). */
+static volatile LONG64 cvo_talks_unheld;
+static int cvo_mode_unheld(void) {
+    if (cvo_mode_last != CVO_KIND_SEAT && cvo_mode_last != CVO_KIND_CAMERA) {
+        return 0;
+    }
+    InterlockedIncrement64(&cvo_talks_unheld);
+    return 1;
+}
 #ifndef X4MP_RUST_CONVERSATION_OWNER
 /* The slot whose player the setup is for (0: X4's own, the universe's player). */
 static unsigned cvo_mode_slot(void) {

@@ -52,6 +52,8 @@ pub fn reset_state() {
     STATE.stale_run.set(0);
     STATE.stale_on.set(false);
     STATE.stale_left.set(0);
+    STATE.seat_kind.set(0);
+    STATE.seat_in.set(false);
     STATE.unstuck_due.set(false);
     STATE.load_enabled.set(
         !base().is_null()

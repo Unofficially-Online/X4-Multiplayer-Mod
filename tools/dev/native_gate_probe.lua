@@ -8264,7 +8264,7 @@ function pilot_view.arm_ui_replay(slot,window)
     ticklog.loud('UI_BUILD_LOADOUT_EMPTY','macro='..tostring(macro)..' why='..tostring(ok and 'no loadout' or l),false)   -- the scripted plan gets an empty loadout
     return ffi.new('UILoadout2')
    end}
-  local B=bcore.session{gate=gate,C=ffi.C,ffi=cfg.native_gate_ui_ffi_once~=false and ffi or nil,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,long=cfg.native_gate_ui_build_long and true or nil,notify=ticklog.notice,present=present,
+  local B=bcore.session{gate=gate,C=ffi.C,ffi=cfg.native_gate_ui_ffi_once~=false and ffi or nil,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,companies=faction_ids,long=cfg.native_gate_ui_build_long and true or nil,notify=ticklog.notice,present=present,
    local_mark=gate.runtime_ids_probe,script=bcore.script(bplan,window[1],btools),fund=fund and {tick=window[1]-4,amount=fund} or nil,
    menus=function() return type(Menus)=='table' and Menus or {} end}
   pilot_view.ui_build=B

@@ -464,8 +464,10 @@ pub(super) fn leaves(ship: Address, key: u64) -> bool {
         });
         TAKEN.fetch_add(1, Relaxed);
     }
+    // A ship alone asks; a player who crosses aboard one has the number of a ship near them there (row 636, `salvos`).
+    let asked = pilot::is_ship(ship).then(|| ship.offset(ASKED).load_plain::<u64>());
     // The station may be gone since.
-    let asked = Some(ship.offset(ASKED).load_plain::<u64>()).filter(|&station| station != 0);
+    let asked = asked.filter(|&station| station != 0);
     let asked = asked.and_then(registry::find).map(Address::of).filter(|&station| pilot::has_posts(station));
     if let (Some(asked), Some(runtime)) = (asked, ship.offset(component::RUNTIME_ID.offset).read::<u64>()) {
         LISTS.iter().for_each(|&(_, remove)| take_out(asked, remove, runtime));

@@ -276,11 +276,14 @@ x4::c_api! {
         pfoot_stale_run: c_uint = STATE.stale_run;
         pfoot_stale_on: c_int = STATE.stale_on;
         pfoot_stale_left: c_uint = STATE.stale_left;
+        pfoot_seat_kind: c_int = STATE.seat_kind;
+        pfoot_seat_in: c_int = STATE.seat_in;
         pfoot_unstuck_due: c_int = STATE.unstuck_due;
         pfoot_load_enabled: c_int = STATE.load_enabled;
         pfoot_stale_episodes: Volatile<i64> = STATE.stale_episodes;
         pfoot_stale_passes: Volatile<i64> = STATE.stale_passes;
         pfoot_stale_kept: Volatile<i64> = STATE.stale_kept;
+        pfoot_seat_bare: Volatile<i64> = STATE.seat_bare;
         pfoot_unstuck_calls: Volatile<i64> = STATE.unstuck_calls;
         pfoot_k1_ignored: Volatile<i64> = STATE.k1_ignored;
         pfoot_k1_fixed: Volatile<i64> = STATE.k1_fixed;

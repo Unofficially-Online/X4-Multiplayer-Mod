@@ -38,6 +38,7 @@ _Static_assert(UIBUILD_LONG_PARTS_MAX <= UINT16_MAX && UIBUILD_LONG_PARTS_MAX <=
                "a long batch's parts fit their head and half the queue");
 _Static_assert(UIBUILD_BATCH_MAX <= UIBUILD_BATCH_CAP, "the short batch fits the buffers");
 #define UIBUILD_RECORDS_MAX 32u
+#define UIBUILD_PAYMENT 10u /* a ship order's payment: its order (tag, record) and the money (u64) */
 #define UIBUILD_STRINGS_MAX 250u
 #define UIBUILD_STRING_MAX 255u
 #define UIBUILD_ARRAY_MAX 255u

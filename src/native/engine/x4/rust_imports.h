@@ -26767,6 +26767,10 @@ X4_API int x4cvo_c_mode_last(void);
 X4_API int x4cvo_c_mode_last(void) {
     return cvo_mode_last;
 }
+X4_API int x4cvo_c_mode_unheld(void);
+X4_API int x4cvo_c_mode_unheld(void) {
+    return cvo_mode_unheld();
+}
 X4_API unsigned x4cvo_c_mode_owner(void);
 X4_API unsigned x4cvo_c_mode_owner(void) {
     return cvo_mode_owner;

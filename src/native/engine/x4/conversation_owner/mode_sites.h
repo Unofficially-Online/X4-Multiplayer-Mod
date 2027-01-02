@@ -31,6 +31,7 @@ static struct {
  * CVO_KIND_CAMERA, whoever talks. Only CVO_KIND_ROOM turns the partner and gives the talker the look at them,
  * so a player with an outside view, or a scene on their PC, parted from the talker's PC (six reports). With the
  * talker on foot in the partner's room the answer is CVO_KIND_ROOM on every PC, whatever its camera shows. */
+#define CVO_KIND_SEAT 1
 #define CVO_KIND_ROOM 2
 #define CVO_KIND_CAMERA 4
 #define CVO_CONTROLLED 0x9f9250u /* (unused, out): the ship X4's player controls (0: none) */

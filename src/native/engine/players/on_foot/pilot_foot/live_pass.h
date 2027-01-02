@@ -53,9 +53,32 @@ static int pfoot_stale_keep(int walks, int talk, uint32_t left, int found) {
     return 1;
 }
 
+/* Whether X4's count holds one for player 1's seat. X4 adds it for the pilot's seat alone (0x716670 -> 0x70dc50), none
+ * for a gunner's post, a passenger chair or the captain's quarters. So the pilot's seat has it until the count is seen
+ * at nothing while they sit, and another seat has it only once a hold was left over with no menu open (a game saved at
+ * a post). Taken off without it, the hold of this client's own map went: walking keys under it, and no cursor. */
+enum { PFOOT_SEAT_NONE, PFOOT_SEAT_PILOT, PFOOT_SEAT_OTHER };
+static int pfoot_seat_held(int first, int walks, uint32_t was) {
+    int seat = PFOOT_SEAT_NONE;
+    if (!first && pfslot_canon_seated()) {
+        seat = pfoot_in_pilot_seat(pfoot_post_player()) ? PFOOT_SEAT_PILOT : PFOOT_SEAT_OTHER;
+    }
+    if (seat != pfoot_seat_kind) {
+        pfoot_seat_kind = seat;
+        pfoot_seat_in = seat == PFOOT_SEAT_PILOT;
+    }
+    if (!was) {
+        pfoot_seat_in = 0;
+    }
+    if (walks && seat && was && !pfoot_seat_in) {
+        InterlockedIncrement64(&pfoot_seat_bare);
+    }
+    return walks && pfoot_seat_in;
+}
+
 /* Lend the local count to the refresh only, then restore all holds. X4's first-person count holds one for
- * the canonical player's seat: while this client's own slot walks and the canonical player sits, the
- * refresh sees the count without that one. */
+ * the canonical player in the pilot's seat: while this client's own slot walks and the canonical player sits
+ * there, the refresh sees the count without that one. */
 static void pfoot_k1_walk(void) {
     if (!pfoot_fp_refresh) {
         return;
@@ -66,14 +89,17 @@ static void pfoot_k1_walk(void) {
                                     : pfoot_walk_controls());
     volatile uint32_t *count = (volatile uint32_t *)X4B(pnat_base, PFOOT_COUNTER);
     const uint32_t was = *count;
-    const int seat = !first && walks && was && pfslot_canon_seated();
+    const int seat = pfoot_seat_held(first, walks, was);
     const int talk = walks && was > (unsigned)seat && cvo_other_speaking(pstk_capture_slot);
     const uint32_t left = was - (unsigned)seat - (unsigned)talk;
     const int own_talk = walks && left && cvo_own_speaking(pstk_capture_slot);
     const int stale = pfoot_stale_check(first, walks, own_talk, was, left, seat, talk);
-    const int recover =
-            pfoot_stale_keep(walks, talk, left, stale && pfoot_stale_run >= PFOOT_STALE_PASSES) || stale;
+    const int found = stale && pfoot_stale_run >= PFOOT_STALE_PASSES;
+    const int recover = pfoot_stale_keep(walks, talk, left, found) || stale;
     const int unrequested = first && walks && !was && !pfoot_request_byte();
+    if (found && pfoot_seat_kind) {
+        pfoot_seat_in = 1; /* nobody's menu: their seat's after all */
+    }
     if (first && !talk && !recover && !unrequested) {
         return;
     }

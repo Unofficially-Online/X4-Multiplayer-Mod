@@ -31,6 +31,7 @@ static struct {
     int enabled;
     uint64_t part_tick;
     volatile LONG64 dropped;
+    volatile LONG64 pairs; /* ship orders that began the next batch so that their payment stands behind them */
     unsigned sent_parts, sent_seq, sent_new, sent_bytes;
     /* Local quote, never sent. The yard occupies the payment's position, then one ID per sale.
      * A matched hull is cleared. A cleared yard invalidates the entire selection. */

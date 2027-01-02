@@ -1,10 +1,10 @@
-//! A hold on an object given back, in memory laid out as X4's.
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+//! A hold on an object given back, in memory laid out as X4's, and what X4's function that makes one in another is given.
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
 
 use x4::Address;
 use x4::data::component;
 
-use super::in_zone::let_go;
+use super::in_zone::{CreateFn, Pose, let_go, unfitted};
 
 /// How often the last hold was given back.
 static LAST: AtomicU32 = AtomicU32::new(0);
@@ -31,4 +31,36 @@ fn only_the_last_hold_ends_an_object() {
         (at.offset(component::REFERENCE_COUNT).load_plain::<[i32; 2]>(), LAST.load(SeqCst)),
         ([0, 3], 1)
     );
+}
+
+/// What the last call gave as the seventh of X4's fourteen arguments and as the last one.
+static GIVEN: [AtomicUsize; 2] = [const { AtomicUsize::new(usize::MAX) }; 2];
+
+extern "C" fn create(
+    _: Address,
+    to: Address,
+    _: Address,
+    _: Address,
+    _: Address,
+    _: Address,
+    pose: *const Pose,
+    _: usize,
+    _: usize,
+    _: usize,
+    _: usize,
+    _: usize,
+    _: usize,
+    fitted_with: Address,
+) -> Address {
+    GIVEN[0].store(pose.addr(), SeqCst);
+    GIVEN[1].store(fitted_with.value(), SeqCst);
+    to
+}
+
+/// X4 takes its fourteenth argument from the stack and copies what it points at, if it is not nothing. So it is given, and is nothing.
+#[test]
+fn a_ship_made_in_a_zone_is_fitted_with_nothing() {
+    let pose = Pose([1.0; 16]);
+    unfitted(create as CreateFn, [Address::new(8); 6], &pose);
+    assert_eq!(GIVEN.each_ref().map(|own| own.load(SeqCst)), [(&raw const pose).addr(), 0]);
 }

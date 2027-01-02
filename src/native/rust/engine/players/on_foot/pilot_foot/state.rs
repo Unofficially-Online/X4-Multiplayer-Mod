@@ -118,6 +118,10 @@ pub struct State {
     pub stale_run: Cell<u32>,
     /// The holds of the last run that nobody claimed.
     pub stale_left: Cell<u32>,
+    /// Player 1's seat at the last pass: none, the pilot's, another (reconcile_apply).
+    pub seat_kind: Cell<i32>,
+    /// X4's count holds one for that seat.
+    pub seat_in: Flag,
     /// An opening diagnostic has been sent for this episode.
     pub stale_on: Flag,
     /// A one-shot local request after closing the chat.
@@ -130,6 +134,8 @@ pub struct State {
     pub stale_passes: AtomicI64,
     /// Passes of another player's talk in which such holds did not take the walking keys.
     pub stale_kept: AtomicI64,
+    /// Passes on foot beside a seat of player 1's that X4's count does not hold.
+    pub seat_bare: AtomicI64,
     /// Manual requests received by Lua.
     pub unstuck_calls: AtomicI64,
     /// SPACE edges not recorded as this client's own.
@@ -235,12 +241,15 @@ pub static STATE: State = State {
     lua_menus_tick: Cell::new(0),
     stale_run: Cell::new(0),
     stale_left: Cell::new(0),
+    seat_kind: Cell::new(0),
+    seat_in: Flag::new(false),
     stale_on: Flag::new(false),
     unstuck_due: Flag::new(false),
     load_enabled: Flag::new(false),
     stale_episodes: AtomicI64::new(0),
     stale_passes: AtomicI64::new(0),
     stale_kept: AtomicI64::new(0),
+    seat_bare: AtomicI64::new(0),
     unstuck_calls: AtomicI64::new(0),
     k1_ignored: AtomicI64::new(0),
     k1_fixed: AtomicI64::new(0),

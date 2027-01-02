@@ -15,6 +15,9 @@
 //! A PLAYER WHO IS ABOARD AND NOT AT THE HELM: X4's pilot flies the ship, and nobody asks for a player's choice. It gets the model that
 //! was told, as any other ship (session/own_snap/steers_of.h, where the fault is MEASURED). `sown_pm_crew`: ships that got one so, each
 //! PC's own, above 0 THE CASE CAME AND THIS STANDS. `X4MP_CREW_MODEL=0`, the same on every PC: they keep their own, as before.
+//! THAT IS ASKED OF WHAT STEERS THE SHIP (`who`), and not of whose it is. `level::pilot_of` names the player whose ship it is as long as they
+//! are in the game, in the chair or out of it. The first mend took that for the helm and never acted. MEASURED (row 627,
+//! pilotfoot605-0595w28c-red, both logs, share-audit): five puts refused, 2,456 to 2,839, `sown_pm_crew` 0, parted in 2,889.
 //! THE LOOKS BEFORE A SECTOR OPENS COMPARE THAT BYTE, TOO, of every ship (session/own_snap/sums.h, `own_snap_forced_of`, where the
 //! fault is told). A ship that is otherwise in it is put again as the others are, and its record has it. `sown_pm_looked`, each PC's
 //! own: ships whose byte was the other way round here when a look had them put. `X4MP_LOOK_STEERED=0`: no look compares it, as
@@ -104,13 +107,34 @@ pub(super) fn is_choice(own: i32) -> bool {
     CHOICES.contains(&own)
 }
 
+/// Who flies a ship that a player is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flies {
+    /// The player in this slot, or their autopilot with them in the chair.
+    Player(u32),
+    /// X4's own pilot.
+    Crew,
+    /// Nobody the controls know.
+    Nobody,
+}
+
+/// See `Flies`. `has_controls`: what steers the ship is a player's controls (`level::hands_of`), and X4 takes those away when they get up (READING).
+/// `slot`: who is at its helm, else whose ship it is, wherever they are (`level::pilot_of`), 0: nobody's. So that one alone says nothing.
+pub(super) const fn who(has_controls: bool, slot: u32) -> Flies {
+    match (has_controls, slot) {
+        (false, _) => Flies::Crew,
+        (true, 0) => Flies::Nobody,
+        (true, slot) => Flies::Player(slot),
+    }
+}
+
 /// Every PC in the step in which the ship at `object` with the key `key` crosses, or is put as it was told: the number of the
 /// model X4 gives it now. `told`: the one it had when it was told. `UNKNOWN`: no player is at its helm, or X4 cannot be asked.
 fn chosen(object: usize, key: u64, told: i32) -> i32 {
     let ship = Address::new(object);
-    let player = level::pilot_of(ship);
-    let Some(hands) = level::hands_of(ship).filter(|_| player != 0) else { return UNKNOWN };
-    let hands = hands.as_c().cast::<c_void>();
+    let hands = level::hands_of(ship);
+    let Flies::Player(player) = who(hands.is_some(), level::pilot_of(ship)) else { return UNKNOWN };
+    let Some(hands) = hands.map(|hands| hands.as_c().cast::<c_void>()) else { return UNKNOWN };
     let ask = || vtable_entry_of_live::<ChoiceFn>(hands, player_controller::slot::DOCK_MODE)(hands);
     let Some(own) = mission_owners::as_player(player, ask).filter(|&own| is_choice(own)) else {
         count(&STRANGE);
@@ -126,9 +150,11 @@ fn chosen(object: usize, key: u64, told: i32) -> i32 {
     own
 }
 
-/// The ship at `object`, which a player is in and whose model is another one than was told, has nobody at its helm: it gets the told one.
+/// X4's pilot flies the ship at `object`, which a player is in and whose model is another one than was told: it gets the told one.
 fn by_crew(object: usize) -> bool {
-    let is_one = BY_CREW.load(Relaxed) && level::pilot_of(Address::new(object)) == 0;
+    let ship = Address::new(object);
+    let flies = who(level::hands_of(ship).is_some(), level::pilot_of(ship));
+    let is_one = BY_CREW.load(Relaxed) && flies == Flies::Crew;
     CREW.fetch_add(is_one.into(), Relaxed);
     is_one
 }

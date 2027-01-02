@@ -206,6 +206,10 @@ static void tub_describe(const uibuild_claim *c, const uint64_t a[UIBUILD_ARGS],
 static const char tub_ok_reason[] = "", tub_no_reason[] = "NotPossible";
 /* A cancel that takes the task out of the yard's queue, as X4 does (test_ui_construct's marked tasks). */
 static void (*tub_cancel_hook)(uint64_t container, uint64_t task);
+/* Orders and payments as pairs (tub_orders): each order answers a task of its own, each payment must name the
+ * task of the order before it and carry its own sum. 0: off. */
+static uint64_t tub_pair_task;
+static unsigned tub_pairs;
 static uint64_t tub_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                            uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10,
                            uint64_t a11) {
@@ -224,7 +228,13 @@ static uint64_t tub_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2
             tub_cancel_hook(a0, a1);
         }
     }
+    if (tub_pair_task && !strcmp(c->name, "SetBuildTaskTransferredMoney")) {
+        tub_pairs += a0 == tub_pair_task && a1 == 120000u + tub_calls[claim];
+    }
     if (!strcmp(c->name, "AddBuildTask6")) {
+        if (tub_pair_task) {
+            return ++tub_pair_task;
+        }
         return tub_bt6_answer;
     }
     if (!strcmp(c->name, "ReserveBuildPlot")) {
@@ -504,6 +514,38 @@ static void tub_reset_counts(void) {
 }
 static void tub_capture_phase(int on) {
     uirep_ui_depth = on ? 1 : 0;
+}
+/* An order of many ships as the yard's menu makes it: the money for each hundred ships, then for every ship its
+ * order and its payment. However the calls fall into batches, every ship is ordered once and paid once: 1. */
+static int tub_orders(unsigned ships, const uibuild_loadout2 *loadout, const uibuild_xferinfo2 *xfer) {
+    static const unsigned char money[3] = {1, 2, 3};
+    unsigned lua[8], count = 0;
+    const char *why = "";
+    assert(!uibuild_open_records && ships <= 800);
+    tub_reset_counts();
+    tub_capture_phase(1);
+    for (unsigned i = 0; i < ships; i++) {
+        assert(i % 100 || uibuild_add_lua(1, money, sizeof(money), 0, &why));
+        const uint64_t token = ((tub_bt6_fn)tub_entry("AddBuildTask6"))(
+                0x7001, 0, "ship_arg_s_scout_01_a_macro", loadout, 120000, xfer, 0, "Probe One", NULL);
+        assert((token & 0xffffffffff000000ULL) == UIBUILD_TOKEN);
+        ((tub_money_fn)tub_entry("SetBuildTaskTransferredMoney"))(token, 120001 + (int64_t)i);
+    }
+    tub_capture_phase(0);
+    assert(uibuild_flush("test"));
+    tub_take_queue();
+    tub_pair_task = 0x5000;
+    tub_pairs = 0;
+    const int applied = tub_apply(1, 560, lua, &count);
+    tub_pair_task = 0;
+    printf("UI build orders: %u ships, %u ordered, %u payments, %u of them to their own order\n", ships,
+           tub_calls[tub_claim("AddBuildTask6")], tub_calls[tub_claim("SetBuildTaskTransferredMoney")],
+           tub_pairs);
+    assert(applied == 1 && count == (ships + 99) / 100 && tub_calls[tub_claim("AddBuildTask6")] == ships);
+    const int paid =
+            tub_calls[tub_claim("SetBuildTaskTransferredMoney")] == ships && tub_pairs == ships;
+    tub_reset_counts();
+    return paid;
 }
 /* Another family's claim (the dispatch keeps one family per entry). */
 static int test_ub_other_claim(unsigned index, const uint64_t *frame, uint64_t *ret) {
@@ -1966,7 +2008,26 @@ static void test_ui_build(void) {
         memcpy(&want, &v, 4);
         assert(bits == want);
     }
+    /* Orders of many ships: a full batch must not part a ship's order from its payment. */
+    {
+        static const unsigned ships[] = {15, 16, 40};
+        uibuild_loadout2 bare = {0};
+        int paid = 1;
+        for (unsigned i = 0; i < sizeof(ships) / sizeof(*ships); i++) {
+            paid &= tub_orders(ships[i], &bare, &xfer);
+        }
 #ifndef X4MP_RUST_UI_BUILD
+        uibuild_stream.enabled = 1; /* long batches: 255 records, real loadouts */
+        static const unsigned many[] = {100, 127, 128, 130, 170, 200, 255, 300};
+        for (unsigned i = 0; i < sizeof(many) / sizeof(*many); i++) {
+            paid &= tub_orders(many[i], &loadout, &xfer);
+        }
+        uibuild_stream.enabled = 0;
+#endif
+        assert(paid);
+    }
+#ifndef X4MP_RUST_UI_BUILD
+    assert(uibuild_stream.pairs); /* orders that began the next batch with their payment */
     tub_fill();
 #ifndef X4MP_RUST_UI_REPLAY
     tub_lane();

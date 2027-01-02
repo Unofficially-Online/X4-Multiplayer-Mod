@@ -41,6 +41,7 @@ static void pfoot_status_stale(status_row *row) {
         status_append_text(row, "/");
         status_append_int(row, pfoot_lua_menus);
         status_i64(row, "k1_kept", pfoot_stale_kept); /* passes of another player's talk */
+        status_i64(row, "k1_chair", pfoot_seat_bare); /* passes beside a seat that X4's count does not hold */
     }
 }
 

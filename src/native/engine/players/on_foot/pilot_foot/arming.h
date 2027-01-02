@@ -86,6 +86,8 @@ static int pfoot_reset_state(void) {
     pfoot_stale_run = 0;
     pfoot_stale_on = 0;
     pfoot_stale_left = 0;
+    pfoot_seat_kind = 0;
+    pfoot_seat_in = 0;
     pfoot_unstuck_due = 0;
     {
         unsigned char enabled = 0;

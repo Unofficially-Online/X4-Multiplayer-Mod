@@ -207,10 +207,12 @@ static int cvo_own_speaking(unsigned slot) {
            cvo_state(&state, &current) && current && state >= 3 && state <= 5;
 }
 static int uimis_conv_state(int *state, int *current);
+/* Another player's active talk that took one hold on the walking keys (c_kept_mode.h). */
+static int cvo_mode_unheld(void);
 static int cvo_other_speaking(unsigned slot) {
     int state = -1, current = 0;
     return slot && cvo_armed && cvo_owner && cvo_owner != slot && cvo_state && cvo_state(&state, &current) &&
-           current && state >= 3 && state <= 5;
+           current && state >= 3 && state <= 5 && !cvo_mode_unheld();
 }
 /* Whether a conversation blocks `slot` from standing up or teleporting to its ship when its key is carried out, on
  * every PC. With sector loading on no PC asks its own conversation then: the presser's PC did (c_kept_stand.h). */

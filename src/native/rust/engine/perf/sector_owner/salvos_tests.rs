@@ -1,8 +1,10 @@
 //! What is read of a ship's missiles and flares, and how they are over, with a ship of our own. What X4 does with them no test
 //! without a game shows.
 use x4::Address;
+use x4::data::class_id::proposed::CONTAINER;
+use x4::data::component;
 
-use super::salvos::{ENOUGH, Has, MANY, MISSILES, THROW, THROWS, has, over};
+use super::salvos::{ENOUGH, Has, MANY, MISSILES, THROW, THROWS, crossed, has, over};
 
 /// So much of a ship.
 const BYTES: usize = 0x680;
@@ -71,4 +73,32 @@ fn a_ship_with_nothing_stays_as_it_is() {
         over(ship.at());
         assert_eq!((ship.0, list), (before, [0; 3]));
     }
+}
+
+extern "C" fn is_a_ship(_: Address, class: i32) -> i32 {
+    (class == CONTAINER as i32).into()
+}
+
+extern "C" fn is_a_player(_: Address, _: i32) -> i32 {
+    0
+}
+
+/// ROW 636: a player who is aboard crosses as well. Where a ship has its missiles, X4's list of the ships near them stands: how far
+/// the first is and the way back from the second. Where a ship has its throws, the third one's number, which is no address. All of it
+/// stays as it is, and nobody looks at that number. A ship still has none of it behind the crossing.
+#[test]
+fn a_player_who_crosses_keeps_what_is_theirs() {
+    let crosses = |is_class: extern "C" fn(Address, i32) -> i32, throws: usize| {
+        let mut table = [0_usize; component::slot::IS_CLASS.0 as usize + 1];
+        table[component::slot::IS_CLASS.0 as usize] = is_class as usize;
+        let mut own = Ship::new(&[], true, throws);
+        own.0[0] = table.as_ptr() as usize as u64;
+        own.0[MISSILES[0] / 8] = 0x000f_0000_4cd5_3063;
+        own.0[MISSILES[1] / 8] = 0x1_1519_05f0;
+        let before = own.0;
+        crossed(own.at(), 7);
+        (own.0 == before, own.0[MISSILES[1] / 8])
+    };
+    assert_eq!(crosses(is_a_player, 0x13_1552), (true, 0x1_1519_05f0));
+    assert_eq!(crosses(is_a_ship, 0), (false, 0x000f_0000_4cd5_3063));
 }

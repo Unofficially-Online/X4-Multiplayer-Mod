@@ -547,6 +547,7 @@ function K.applied(S,p,slot,seen)
    -- (a person holds a size arrow: every step is its own call, applied a few ticks after its click)
    if what:find('^ExtendBuildPlot') or what:find('^PayBuildPlotSize') or what:find('^RemoveBuildPlot') then
     S.plot_settle=now+0.4
+    S.plot_box=true   -- its box follows at once (K.plot_box)
     -- the paid check (K.plot_paid_check) once the burst has stopped, by ticks: every client at the same tick
     S.plot_paid_at=(S.tick or 0)+K.PLOT_PAID_TICKS
     if what:find('^ExtendBuildPlot=1') then S.plot_resizer=slot end
@@ -803,20 +804,96 @@ function K.plan_settle_begin(S,p,station,slot,seen,now)
    if m and K.menu_station(p,m)==id then m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0 end
   end}
 end
+-- The research page's tab, and its button on a headquarters' own pages. X4 offers both when one value stands in the book
+-- of the world's one player (CanResearch), and that is player 1 on every PC: a player with a company and a headquarters
+-- of their own had done the story, the value stood in their own book, and the page the story waits for had no tab (the
+-- owner, 1 Jan 2027, row 413). Here it is offered as well when the value stands in the book of a player of this
+-- company: this player's own, or anybody's in one shared company, as the research itself is. Nothing X4 offers by
+-- itself is taken away, and nothing but this PC's picture changes.
+-- research_tab= in UI_BUILD_STATUS: how often asked, offered by a book, and how many of these X4 had refused.
+K.RESEARCH_MARK='$x4ep1_hq_research_unlocked'
+K.research_tab={asked=0,book=0,refused=0}
+function K.research_open(p)
+ local T,env=K.research_tab,p.env
+ T.asked=T.asked+1
+ local mine=p.companies[p.own_slot or 1]
+ for k,company in ipairs(p.companies) do
+  if company==mine then
+   local ok,mark=pcall(function()
+    local id=p.gate.ui_inventory_player(k)
+    return id and env.GetNPCBlackboard(env.ConvertStringToLuaID(tostring(id)),K.RESEARCH_MARK)
+   end)
+   if ok and mark and mark~=0 then
+    T.book=T.book+1
+    local asked,x4=pcall(function() return p.C.CanResearch() end)
+    if asked and x4==false then T.refused=T.refused+1 end
+    return true
+   end
+  end
+ end
+ return false
+end
+function K.research_arm(S,p)
+ local H,env=p.env.Helper,p.env
+ if S.research_armed~=nil or type(H)~='table' or not p.C then return end
+ S.research_armed=type(p.companies)=='table' and p.gate.ui_inventory_player~=nil and type(env.GetNPCBlackboard)=='function'
+  and type(H.checkTopLevelConditions)=='function' and type(H.createRightSideBar)=='function'
+ if not S.research_armed then return end
+ pcall(K.ffi_lib().cdef,'bool CanResearch(void);')
+ pcall(K.ffi_lib().cdef,'bool IsHQ(uint64_t);')
+ local function offered(entry)   -- the same entry without its question
+  local copy={}
+  for key,value in pairs(entry) do copy[key]=value end
+  copy.canresearch=nil
+  return copy
+ end
+ local check,bar,held=H.checkTopLevelConditions,H.createRightSideBar,X4LAN_UI_REPLAY_CORE.held
+ H.checkTopLevelConditions=function(entry,...)
+  if type(entry)=='table' and entry.canresearch==true and K.research_open(p) then entry=offered(entry) end
+  return check(entry,...)
+ end
+ H.createRightSideBar=function(menu,frame,container,...)
+  local list=H.rightSideBar
+  local ok,hq=pcall(function() return env.GetComponentData(container,'isplayerowned') and p.C.IsHQ(container) end)
+  if not (ok and hq and type(list)=='table' and K.research_open(p)) then return bar(menu,frame,container,...) end
+  local mine={}
+  for i,entry in ipairs(list) do mine[i]=entry.canresearch==true and offered(entry) or entry end
+  H.rightSideBar=mine
+  local r=held(env,bar,menu,frame,container,...)
+  H.rightSideBar=list
+  if not r[1] then error(r[2],0) end
+  return unpack(r,2,r.n)
+ end
+end
+-- The green box round a plot, drawn from the size the plot has now, as X4's menus do it behind every step of a slider.
+-- In the step in which a change landed, not when they have stopped coming: a person drags, each change lands 5 to 19
+-- steps behind the last one and put the drawing off once more, and the box stood at the old size all the while (the
+-- owner, 1 Jan 2027, row 406; MEASURED in their round, 109,452 to 109,571). X4 copies the plot's size into the map's
+-- own record and no more (0x1dd4a0), so nothing of the page is made anew. plot_boxes= in UI_BUILD_STATUS: how often,
+-- each PC's own, above 0 this stands.
+K.plot_boxes=0
+function K.plot_box(p)
+ local station=K.shown_menu(p,'StationConfigurationMenu')
+ if station and type(station.plotData)=='table' and station.plotData.component and station.holomap and station.holomap~=0 then
+  p.C.UpdateConstructionMapBuildPlot(station.holomap);K.plot_boxes=K.plot_boxes+1
+ end
+ local map=K.shown_menu(p,'MapMenu')
+ if map and map.infoTableMode=='plots' and type(map.plotData)=='table' and map.plotData.placed and map.plotData.component and map.holomap and map.holomap~=0 then
+  p.C.UpdateMapBuildPlot(map.holomap);K.plot_boxes=K.plot_boxes+1
+ end
+end
 -- The open menus read a plot again (K.applied's plot_settle): the stock menus do it right after ExtendBuildPlot and
 -- PayBuildPlotSize answer, when in a session the plot is still the old one: the box in the picture did not grow, the
 -- size and the fee stayed, "Buy" seemed to do nothing (a person's report of run t2, 17 Nov), while the calls did land
--- on every client a few ticks later. Display only: the holomap's box, the menu's own plot record, a redraw.
+-- on every client a few ticks later. Display only: the menu's own plot record, a redraw (the box: K.plot_box).
 function K.plot_settled(S,p,now)
  local station=K.shown_menu(p,'StationConfigurationMenu')
  if station and type(station.plotData)=='table' and station.plotData.component and station.holomap and station.holomap~=0 then
-  p.C.UpdateConstructionMapBuildPlot(station.holomap)
   station.updatePlotData(station.plotData.component)
   station.refresh=station.refresh or now
  end
  local map=K.shown_menu(p,'MapMenu')
  if map and map.infoTableMode=='plots' and type(map.plotData)=='table' and map.plotData.placed and map.plotData.component and map.holomap and map.holomap~=0 then
-  p.C.UpdateMapBuildPlot(map.holomap)
   map.updatePlotData(map.plotData.component,true)
   map.refreshInfoFrame()
  end
@@ -1393,6 +1470,11 @@ function K.session(p)
    local checked,cwhy=pcall(K.plot_paid_check,S,p,tick)
    if not checked then S.plot_paid=S.plot_paid or {};log('UI_BUILD_MENU_ERROR tick='..tick..' plot_paid why='..tostring(cwhy)) end
   end
+  if S.plot_box then
+   S.plot_box=nil
+   local drawn,bwhy=pcall(K.plot_box,p)
+   if not drawn then log('UI_BUILD_MENU_ERROR tick='..tick..' plot_box why='..tostring(bwhy)) end
+  end
   -- the open menus read the plot again: as this player's click too (the stock plot record may pay: K.as_click)
   if S.plot_settle and env.getElapsedTime and env.getElapsedTime()>=S.plot_settle then
    S.plot_settle=nil
@@ -1408,6 +1490,7 @@ function K.session(p)
   if not read then log('UI_BUILD_MENU_ERROR tick='..tick..' plot_reader why='..tostring(rwhy)) end
   local counted,bwhy=pcall(K.builders_frame,S,p,tick)
   if not counted then log('UI_BUILD_MENU_ERROR tick='..tick..' builders why='..tostring(bwhy)) end
+  if S.research_armed==nil then pcall(K.research_arm,S,p) end
   local drawn,why=pcall(K.overview_frame,S,p,R,env.getElapsedTime and env.getElapsedTime() or 0,tick)
   if not drawn then log('UI_BUILD_MENU_ERROR tick='..tick..' overview why='..tostring(why)) end
   run_script(tick)
@@ -1437,7 +1520,8 @@ function K.session(p)
    -- a Confirm refused at the click: nothing will land, the menu keeps the person's plan (no reload)
    if what=='SetConstructionSequenceFromConstructionMap' and S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
   end end
-  if tick%120==0 then log('UI_BUILD_STATUS tick='..tick..' '..tostring(gate.ui_build_status())..' ffi_kept='..K.ffi_kept..' ffi_again='..K.ffi_again) end
+  if tick%120==0 then log('UI_BUILD_STATUS tick='..tick..' '..tostring(gate.ui_build_status())..' ffi_kept='..K.ffi_kept..' ffi_again='..K.ffi_again..' plot_boxes='..K.plot_boxes
+   ..' research_tab='..K.research_tab.asked..','..K.research_tab.book..','..K.research_tab.refused) end
   if tick%600==0 and S.limits then
    local L=S.limits
    log(string.format('UI_OVERVIEW_LIMITS_STATUS tick=%d draws=%d kept=%d sent=%d shown=%d',tick,L.draws,L.kept,L.sent,L.shown))

@@ -239,6 +239,7 @@ x4::c_api! {
         fn look_slot() -> c_uint = "cvo_look_slot";
         fn mode_installed() -> c_int = "cvo_mode_installed[0] && cvo_mode_installed[1]";
         fn mode_last() -> c_int = "cvo_mode_last";
+        fn mode_unheld() -> c_int = "cvo_mode_unheld()";
         fn mode_owner() -> c_uint = "cvo_mode_owner";
         fn mode_calls() -> i64 = "cvo_mode_calls";
         fn mode_scoped() -> i64 = "cvo_mode_scoped";

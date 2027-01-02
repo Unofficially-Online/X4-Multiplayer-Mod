@@ -11,6 +11,11 @@
 //! - That function gives it a radar, and the action does not (READING). MEASURED (crates572-0595w18): only the PC that had the
 //!   drones from a record had the events of their radars.
 //! So every other PC makes it as its owner's X4 did: here.
+//! X4's FUNCTION TAKES FOURTEEN ARGUMENTS, and the last is what the new ship is fitted with (READING: 0x862580 takes it from the stack and
+//! hands it to the factory, which copies it if there is one; X4's own action gives none). It was called with seven, so X4 took whatever lay
+//! on our stack for it. MEASURED (r60on-server4-0595wsp2-1, 19,438): the first such drone of that world ended X4 on both PCs that made it
+//! from the record, one asked for 175,926,088,039,744 bytes, and its owner's went on. Plan C had made
+//! hundreds: nothing lay there then (INFERENCE).
 use core::ffi::CStr;
 use core::ptr;
 
@@ -28,8 +33,24 @@ use super::wanted::x4s;
 /// What X4 keeps of a macro of one kind: the macro.
 type DataFn = extern "C" fn(Address) -> Address;
 /// X4 makes an object in another one: the universe, where it goes, the other one, by which connection of that one and by which
-/// of its own, its macro, where it is in the other one.
-type CreateFn = extern "C" fn(Address, Address, Address, Address, Address, Address, *const Pose) -> Address;
+/// of its own, its macro, where it is in the other one, six that it does not read, and what it is fitted with, or nothing. ALL of them
+/// have to be given: see the head.
+pub(super) type CreateFn = extern "C" fn(
+    Address,
+    Address,
+    Address,
+    Address,
+    Address,
+    Address,
+    *const Pose,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    Address,
+) -> Address;
 /// An object gets the owner of another one: the object, the other one, also the one shown, whether both hear of it.
 type OwnerFn = extern "C" fn(Address, Address, u8, u8);
 /// Somebody comes to a post: the ship, the post, the person, as the action of X4 that makes such a drone says it.
@@ -70,7 +91,7 @@ const GONE: i32 = 3;
 
 /// A place, then the turned rows, as X4's vector loads want them.
 #[repr(C, align(16))]
-struct Pose([f32; 16]);
+pub(super) struct Pose(pub(super) [f32; 16]);
 
 /// X4's functions are those we know.
 pub(super) fn prepared() -> bool {
@@ -106,7 +127,7 @@ pub(super) fn make(thing: Address, zone: Address, from: Address, sits: Address) 
     let hangs_by = x4s::<DataFn>(berths::DEFAULTS)(thing).offset(HANGS_BY).load_plain::<Address>();
     let world = image::load_global(&universe::global::INSTANCE);
     let ship = made(|to| {
-        x4s::<CreateFn>(CREATE)(world, to, zone, has_by, hangs_by, thing, &raw const pose);
+        unfitted(x4s::<CreateFn>(CREATE), [world, to, zone, has_by, hangs_by, thing], &pose);
     })?;
     x4s::<OwnerFn>(OWNER)(ship, from, 1, 1);
     let person = made(|to| {
@@ -122,6 +143,15 @@ pub(super) fn make(thing: Address, zone: Address, from: Address, sits: Address) 
     }
     let_go(ship);
     Some(ship)
+}
+
+/// X4's `create` with its first six arguments and the place, and nothing that the new one is fitted with.
+pub(super) fn unfitted(
+    create: CreateFn,
+    [world, to, parent, has_by, hangs_by, thing]: [Address; 6],
+    pose: &Pose,
+) {
+    create(world, to, parent, has_by, hangs_by, thing, &raw const *pose, 0, 0, 0, 0, 0, 0, Address::NULL);
 }
 
 /// What `make` puts where it is told to, which we hold then. None: nothing.

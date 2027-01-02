@@ -3149,6 +3149,18 @@ static void test_own_snap_steers(void) {
     assert(!own_snap_hands_put(ship, test_osr_agent, &hands) && test_osr_models == 7);
     own_snap_hands_none = x4sown_hands_none;
     own_snap_hands_model = x4sown_hands_model;
+    /* THE FAULT of pilotfoot605-0595w28c-red, 2,456 to 2,839, asked of the door itself: the ship is player 2's own by its slot, they are
+     * out of the chair, and what steers it is no player's controls. The first mend asked whose ship it is, and did nothing */
+    {
+        const unsigned slots_were = pilot_slot_count;
+        const pilot_slot two = pilot_slots[1];
+        pilot_slot_count = 2;
+        pilot_slots[1].object = ship;
+        pilot_slots[1].resolved = 1;
+        assert(x4sown_hands_none((uintptr_t)ship) == 1);
+        pilot_slots[1] = two;
+        pilot_slot_count = slots_were;
+    }
     own_snap_steers_settle = join_pord_drain;
     memcpy(zone, &what, 8);
     own_snap_zone_class = own_snap_is_class;

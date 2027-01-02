@@ -101,7 +101,8 @@ static struct {
     int menus, active, due;
     uint64_t reported;
     unsigned run, left; /* left: the holds of the last run that nobody claimed */
-    volatile LONG64 episodes, passes, calls, unseated, kept;
+    int seat, held;     /* player 1's seat (PFOOT_SEAT_*), and whether X4's count holds one for it */
+    volatile LONG64 episodes, passes, calls, unseated, kept, bare;
 } pfoot_recovery = {.menus = -1};
 #define pfoot_k1_unseated pfoot_recovery.unseated
 #define pfoot_lua_menus pfoot_recovery.menus
@@ -110,6 +111,9 @@ static struct {
 #define pfoot_stale_on pfoot_recovery.active
 #define pfoot_stale_left pfoot_recovery.left
 #define pfoot_stale_kept pfoot_recovery.kept
+#define pfoot_seat_kind pfoot_recovery.seat
+#define pfoot_seat_in pfoot_recovery.held
+#define pfoot_seat_bare pfoot_recovery.bare
 #define pfoot_unstuck_due pfoot_recovery.due
 #define pfoot_stale_episodes pfoot_recovery.episodes
 #define pfoot_stale_passes pfoot_recovery.passes

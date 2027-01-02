@@ -21,7 +21,7 @@ pub fn any_walking() -> bool {
     false
 }
 
-/// X4's own player holds a control position (it sits): its seat counts in X4's first-person count
+/// X4's own player holds a control position (it sits). X4's first-person count holds one for the pilot's seat alone
 /// (pfslot_canon_seated).
 pub fn canon_seated() -> bool {
     let p1 = c_api::p1_player();

@@ -864,6 +864,19 @@ static void test_conversation_owner(void) {
     tcvo_state_value = 5;
     assert(cvo_own_choices(2) && !cvo_own_choices(1) && !cvo_own_choices(3));
     assert(cvo_own_speaking(2) && !cvo_own_speaking(1) && cvo_other_speaking(1));
+    { /* X4 takes a hold on the walking keys for a talk on foot only: none from a seat (1), none beside a view (4) */
+        const int mode = cvo_mode_last;
+        const LONG64 unheld = cvo_talks_unheld;
+        for (int kind = 1; kind <= 4; kind++) {
+            cvo_mode_last = kind;
+            for (unsigned k = 1; k <= PILOT_SLOTS; k++) {
+                assert(cvo_other_speaking(k) == (k != 2 && (kind == 2 || kind == 3)));
+            }
+            assert(cvo_own_speaking(2) && cvo_own_choices(2));
+        }
+        assert(cvo_talks_unheld == unheld + 2 * (PILOT_SLOTS - 1));
+        cvo_mode_last = mode;
+    }
     tcvo_current_value = 0;
     assert(!cvo_own_choices(2) && !cvo_own_speaking(2) && !cvo_other_speaking(1));
     tcvo_state_value = 1;

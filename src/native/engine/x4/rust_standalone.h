@@ -4021,6 +4021,12 @@ void x4cvo_c_mode_scoped(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_mode_unheld(void);
+void x4cvo_c_mode_unheld(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
 void x4cvo_c_mode_unscoped(void);
 void x4cvo_c_mode_unscoped(void) {
     __builtin_trap();

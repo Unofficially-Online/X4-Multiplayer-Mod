@@ -453,9 +453,12 @@ impl Leaving {
         carried::crossed(is_everybodys, |id| {
             ships().any(|own| own.offset(component::RUNTIME_ID.offset).load_plain::<u64>() == id)
         });
-        // By a speed that is the same on every PC now, and with what a launch took from it back.
-        launch_over::crossed(ship);
-        powers::crossed(ship);
+        // A player who is aboard crosses, too, and has none of a ship's fields (row 636, `salvos`).
+        if is_ship_or_station(ship) {
+            // By a speed that is the same on every PC now, and with what a launch took from it back.
+            launch_over::crossed(ship);
+            powers::crossed(ship);
+        }
         bodied::begins(runtime);
         poses::rests_in(ship);
         poses::begins(runtime);
@@ -463,7 +466,7 @@ impl Leaving {
             just_put::puts(runtime);
             salvos::crossed(ship, self.ship());
             plans_apart::crossed(ships(), key_with_drones);
-            how_hard::anew(ships());
+            how_hard::anew(ships().filter(|&own| is_ship_or_station(own)));
         }
         way_out::crossed(ship);
         true
@@ -477,7 +480,7 @@ impl Leaving {
             wings::enters(ship, target.offset(component::RUNTIME_ID.offset).load_plain::<u64>());
             self.dispatch(ship, target, time);
             way_out::crossed(ship);
-            how_hard::anew(core::iter::once(ship));
+            how_hard::anew(core::iter::once(ship).filter(|&own| is_ship_or_station(own)));
         }
         both.is_some()
     }
@@ -1691,7 +1694,7 @@ pub(super) fn is_kept(victim: Address) -> bool {
 }
 
 /// `object` is a ship or a station.
-fn is_ship_or_station(object: Address) -> bool {
+pub(super) fn is_ship_or_station(object: Address) -> bool {
     object.component().and_then(|own| own.is_class(class_id::proposed::CONTAINER as i32)) == Some(true)
 }
 

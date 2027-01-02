@@ -175,7 +175,7 @@ static int pfslot_any_walking(void) {
     }
     return 0;
 }
-/* X4's own player holds a control position (it sits): its seat counts in X4's first-person count
+/* X4's own player holds a control position (it sits). X4's first-person count holds one for the pilot's seat alone
  * (players/on_foot/pilot_foot.h). */
 static int pfslot_canon_seated(void) {
     int position = 0, none = 0;

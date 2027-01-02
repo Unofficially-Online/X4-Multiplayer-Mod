@@ -62,6 +62,7 @@ fn counts(row: &mut Row<'_>) {
         row.append_text("/").append_i64(n(&STATE.unstuck_calls));
         row.append_text("/").append_int(STATE.lua_menus.get());
         row.i64("k1_kept", n(&STATE.stale_kept));
+        row.i64("k1_chair", n(&STATE.seat_bare));
     }
     if row.fits() {
         row.key("look").append_int(STATE.look_patched.raw()).append_text("/").append_i64(n(&STATE.look_held));

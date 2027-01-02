@@ -20,7 +20,12 @@
 //! radar has looked anew) is X4's own, as before.
 //!
 //! Row: kp= the mode, kp_site whether the call is ours, kp_told the entries written from a kept place, kp_kept the places
-//! worked out; in mode 1 kp_checked the entries compared with X4's and kp_unlike those that were not alike: must be 0.
+//! worked out; in mode 1 kp_checked the entries compared with X4's and kp_unlike those that were not alike: must be 0. Of the
+//! first one that was not: kp_first its step, its ship's number in the list and how many it has, a bit for each of its 24
+//! floats, 1 when its place was a kept one, its ship's runtime ID; then X4's place and ours (three floats each, as bits).
+//! kp_pad those of kp_unlike that differ in the fourth float of a vector alone, which is no number of X4's but padding.
+//! kp_other the entries of ANOTHER list that lay right before this list's first and were therefore not compared, and how many
+//! of those were not as foretold.
 use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -29,7 +34,7 @@ use x4::facts::{self, SiteKind};
 use x4::hook::Code;
 use x4::patch::{CodePage, Site};
 use x4::tls::ThreadLocal;
-use x4::{Address, Cell, OwnTable, Row, image};
+use x4::{Address, Cell, OwnTable, Row, gate, image};
 
 use super::calls_resolve::{call_from_x4_frame, compose_alone};
 use super::chains_read::overlaid;
@@ -59,6 +64,8 @@ const SPACE: usize = 0x60;
 const IS_ONE: usize = 0x6c;
 /// From X4's answer on, in the frame of AvoidanceCacheRefresh (its bytes are pinned whole): the asking ship's space,
 const FRAME_SPACE: usize = 0xe0;
+/// where its second argument points: the list (its begin and its end),
+const FRAME_LIST: usize = 0x1c8;
 /// and where its fourth argument points: the asking ship's matrix in that space.
 const FRAME_OWN: usize = 0x1d8;
 /// An entry of the list: its bytes, and where its matrix and speeds stand.
@@ -111,12 +118,16 @@ x4::plain_struct!(Place { stretch, ship, to, from, is_one, pad, bits, rest });
 struct Foretold {
     /// The entry; 0 none.
     entry: usize,
+    /// The stretch of work it was foretold in.
+    stretch: u64,
+    /// 1: from a kept place.
+    from_kept: u64,
     /// Fills up (0).
-    pad: [u64; 3],
+    pad: u64,
     /// Its matrix and speeds.
     bits: Bits,
 }
-x4::plain_struct!(Foretold { entry, pad, bits });
+x4::plain_struct!(Foretold { entry, stretch, from_kept, pad, bits });
 
 /// A matrix and two speeds as X4 wants them.
 #[repr(align(16))]
@@ -152,6 +163,15 @@ static KEPT: [Count; THREADS] = [const { Count(AtomicU64::new(0)) }; THREADS];
 static CHECKED: AtomicU64 = AtomicU64::new(0);
 /// and those that were not alike.
 static UNLIKE: AtomicU64 = AtomicU64::new(0);
+/// The first of them: its step, its number in the list and how many the list has, the floats, from a kept place, its ship,
+/// X4's place and ours.
+static FIRST: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+/// Those unlike in the fourth float of a vector alone.
+static PAD: AtomicU64 = AtomicU64::new(0);
+/// The fourth floats among an entry's 24 (`floats`).
+const FOURTHS: u64 = 0x0088_8888;
+/// Entries of another list right before this one's first, and those of them that were not as foretold.
+static OTHER: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The switch.
 fn mode() -> u32 {
@@ -164,8 +184,9 @@ pub(crate) fn arm() {
     for count in TOLD.iter().chain(&KEPT) {
         count.0.store(0, Relaxed);
     }
-    CHECKED.store(0, Relaxed);
-    UNLIKE.store(0, Relaxed);
+    for count in [&CHECKED, &UNLIKE, &PAD].into_iter().chain(&FIRST).chain(&OTHER) {
+        count.store(0, Relaxed);
+    }
     if mode() == 0 || SITE.installed() || !x4::pin_ok(&avoidance_cache::proposed::pin::REFRESH_WHOLE) {
         return;
     }
@@ -250,7 +271,8 @@ extern "C" fn entry_place(manager: usize, answer: usize, ship: u64, entry: usize
     let (at, compares) = (Address::new(answer), MODE.load(Relaxed) == COMPARE);
     let to = at.offset(FRAME_SPACE).load_plain::<Address>();
     let own = at.offset(FRAME_OWN).load_plain::<Address>();
-    let place = match find(table, stretch, ship, to) {
+    let kept = find(table, stretch, ship, to);
+    let place = match kept {
         Some(kept) => {
             at.offset(SPACE).store_plain(0usize);
             if compares {
@@ -270,9 +292,12 @@ extern "C" fn entry_place(manager: usize, answer: usize, ship: u64, entry: usize
     let is_one = place.offset(offset_of!(Place, is_one)).load_plain::<u64>() != 0;
     let bits = place.offset(offset_of!(Place, bits)).load_plain::<Bits>();
     if compares {
-        compare(table, entry);
+        let list = at.offset(FRAME_LIST).load_plain::<Address>().load_plain::<[usize; 2]>();
+        compare(table, stretch, entry, list);
         if is_one {
-            foretell(table, entry, turned(bits, own.load_plain()));
+            let from_kept = u64::from(kept.is_some());
+            let bits = turned(bits, own.load_plain());
+            foretell(table, Foretold { entry, stretch, from_kept, pad: 0, bits });
         }
         return answer;
     }
@@ -381,22 +406,51 @@ fn count(counts: &[Count; THREADS], table: usize) {
     count.store(count.load(Relaxed) + 1, Relaxed);
 }
 
+/// The entry foretold last is the one before `entry` in the same turn of the loop: X4 has written it since, and nobody else
+/// could. The first entry of a `list` has none before it: what lies there is another list's last, and its ship may have gone
+/// on with it since, in this step or a later one.
+fn is_next(last: &Foretold, stretch: u64, entry: usize, list: [usize; 2]) -> bool {
+    last.entry != 0 && last.stretch == stretch && last.entry + ENTRY == entry && entry != list[0]
+}
+
+/// A bit for each float that is not the same.
+fn floats(x4: &Bits, ours: &Bits) -> u64 {
+    x4.iter().zip(ours).enumerate().fold(0, |mask, (n, (x4, ours))| {
+        let apart = x4 ^ ours;
+        mask | u64::from(apart as u32 != 0) << (2 * n) | u64::from(apart >> 32 != 0) << (2 * n + 1)
+    })
+}
+
 /// Mode 1: X4 has written the entry before `entry` since: is it as foretold?
-fn compare(table: usize, entry: usize) {
+fn compare(table: usize, stretch: u64, entry: usize, list: [usize; 2]) {
     let Some(all) = FORETOLD.get() else { return };
     let last = all.at(table);
-    if last.entry != 0 && last.entry + ENTRY == entry {
+    if is_next(&last, stretch, entry, list) {
         let now = Address::new(last.entry).offset(ENTRY_PLACE).load_plain::<Bits>();
         CHECKED.fetch_add(1, Relaxed);
-        UNLIKE.fetch_add(u64::from(now != last.bits), Relaxed);
+        let floats = floats(&now, &last.bits);
+        PAD.fetch_add(u64::from(floats != 0 && floats & !FOURTHS == 0), Relaxed);
+        if floats != 0 && UNLIKE.fetch_add(1, Relaxed) == 0 {
+            let ship = Address::new(last.entry).load_plain::<u64>() & 0xffff_ffff;
+            let number = |at: usize| at.wrapping_sub(list[0]) as u64 / ENTRY as u64;
+            let place = |bits: &Bits| [bits[0] & 0xffff_ffff, bits[0] >> 32, bits[1] & 0xffff_ffff];
+            let head =
+                [gate::tick(), number(last.entry), number(list[1]), floats, last.from_kept, ship];
+            let all = head.into_iter().chain(place(&now)).chain(place(&last.bits));
+            FIRST.iter().zip(all).for_each(|(kept, word)| kept.store(word, Relaxed));
+        }
+    } else if last.entry != 0 && last.entry + ENTRY == entry {
+        let now = Address::new(last.entry).offset(ENTRY_PLACE).load_plain::<Bits>();
+        OTHER[0].fetch_add(1, Relaxed);
+        OTHER[1].fetch_add(u64::from(now != last.bits), Relaxed);
     }
     all.set_at(table, Foretold { entry: 0, ..last });
 }
 
-/// Mode 1: what X4 will write into `entry`.
-fn foretell(table: usize, entry: usize, bits: Bits) {
+/// Mode 1: what X4 will write into the entry.
+fn foretell(table: usize, entry: Foretold) {
     if let Some(all) = FORETOLD.get() {
-        all.set_at(table, Foretold { entry, pad: [0; 3], bits });
+        all.set_at(table, entry);
     }
 }
 
@@ -414,6 +468,15 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     if mode == COMPARE {
         row.u64("kp_checked", CHECKED.load(Relaxed));
         row.u64("kp_unlike", UNLIKE.load(Relaxed));
+        row.u64("kp_pad", PAD.load(Relaxed));
+        row.key("kp_other").append_u64(OTHER[0].load(Relaxed)).append_text("/");
+        row.append_u64(OTHER[1].load(Relaxed));
+        if UNLIKE.load(Relaxed) != 0 {
+            row.key("kp_first");
+            for word in &FIRST {
+                row.append_hex(word.load(Relaxed) as u32).append_text(":");
+            }
+        }
     }
 }
 
@@ -469,6 +532,30 @@ mod tests {
         assert_eq!(now[..3], [2.0, 3.0, 10.0]);
         assert_eq!([now[4], now[5], now[6]], [0.0, 0.0, 1.0]);
         assert_eq!(now[16..], other[16..]);
+    }
+
+    /// An entry is compared only from inside its own list and stretch: a list that begins right behind another one's end is
+    /// another ship's.
+    #[test]
+    fn a_list_that_begins_behind_another_is_not_compared() {
+        let last = Foretold { entry: 0x1000, stretch: 7, from_kept: 1, pad: 0, bits: [0; 12] };
+        assert!(is_next(&last, 7, 0x1080, [0xf80, 0x1200]));
+        assert!(!is_next(&last, 7, 0x1080, [0x1080, 0x1200]));
+        assert!(!is_next(&last, 8, 0x1080, [0xf80, 0x1200]));
+        assert!(!is_next(&last, 7, 0x1100, [0xf80, 0x1200]));
+        assert!(!is_next(&Foretold { entry: 0, ..last }, 7, 0x80, [0, 0x1200]));
+    }
+
+    /// Each float of an entry has its bit.
+    #[test]
+    fn the_floats_that_are_unlike_are_named() {
+        let (mut x4, ours) = ([0; 12], [0; 12]);
+        assert_eq!(floats(&x4, &ours), 0);
+        (x4[0], x4[11]) = (1 << 32, 1);
+        assert_eq!(floats(&x4, &ours), 1 << 1 | 1 << 22);
+        x4 = [0; 12];
+        (x4[1], x4[9]) = (1 << 32, 1 << 63);
+        assert_eq!(floats(&x4, &ours) & !FOURTHS, 0);
     }
 
     /// Outside a stretch of work the call is X4's.

@@ -122,6 +122,10 @@ int *x4pfoot_state_pfoot_stale_on(void);
 #define pfoot_stale_on (*x4pfoot_state_pfoot_stale_on())
 unsigned *x4pfoot_state_pfoot_stale_left(void);
 #define pfoot_stale_left (*x4pfoot_state_pfoot_stale_left())
+int *x4pfoot_state_pfoot_seat_kind(void);
+#define pfoot_seat_kind (*x4pfoot_state_pfoot_seat_kind())
+int *x4pfoot_state_pfoot_seat_in(void);
+#define pfoot_seat_in (*x4pfoot_state_pfoot_seat_in())
 int *x4pfoot_state_pfoot_unstuck_due(void);
 #define pfoot_unstuck_due (*x4pfoot_state_pfoot_unstuck_due())
 int *x4pfoot_state_pfoot_load_enabled(void);
@@ -132,6 +136,8 @@ volatile int64_t *x4pfoot_state_pfoot_stale_passes(void);
 #define pfoot_stale_passes (*x4pfoot_state_pfoot_stale_passes())
 volatile int64_t *x4pfoot_state_pfoot_stale_kept(void);
 #define pfoot_stale_kept (*x4pfoot_state_pfoot_stale_kept())
+volatile int64_t *x4pfoot_state_pfoot_seat_bare(void);
+#define pfoot_seat_bare (*x4pfoot_state_pfoot_seat_bare())
 volatile int64_t *x4pfoot_state_pfoot_unstuck_calls(void);
 #define pfoot_unstuck_calls (*x4pfoot_state_pfoot_unstuck_calls())
 volatile int64_t *x4pfoot_state_pfoot_k1_ignored(void);
